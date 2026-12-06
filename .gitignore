@@ -1,0 +1,14 @@
+node_modules/
+out/
+dist/
+release/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.env
+.env.*
+coverage/
+*.tsbuildinfo
+docs/imgs
+
