@@ -1,18 +1,49 @@
 import type { Message } from "@agent-meal/protocol";
 
-const CJK_CHAR_REGEX = /[\u3400-\u9fff\uf900-\ufaff]/g;
+const STRUCTURAL_CHARS = new Set([..."{}[]\":,;()<>|/"]);
 
+/**
+ * Lightweight zero-dependency token estimator calibrated for mixed CJK,
+ * English prose, and structured JSON tool payloads (Q03):
+ * - CJK ideographs: 1.2 tokens/char (safe upper bound across DeepSeek & cl100k BPE)
+ * - CJK punctuation & full-width symbols: 1.0 tokens/char
+ * - ASCII digits & JSON structural punctuation: 0.5 tokens/char
+ * - Other ASCII / whitespace: 0.28 tokens/char
+ */
 export function estimateTokens(text: string): number {
   if (!text) return 0;
-  const cjkMatches = text.match(CJK_CHAR_REGEX);
-  const cjkCount = cjkMatches ? cjkMatches.length : 0;
-  const nonCjkCount = Math.max(0, text.length - cjkCount);
-  return Math.ceil(cjkCount * 1.5 + nonCjkCount * 0.28);
+
+  let score = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (
+      (code >= 0x3400 && code <= 0x9fff) ||
+      (code >= 0xf900 && code <= 0xfaff)
+    ) {
+      score += 1.2;
+    } else if (
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0xff00 && code <= 0xffef)
+    ) {
+      score += 1.0;
+    } else if (
+      (code >= 0x30 && code <= 0x39) ||
+      STRUCTURAL_CHARS.has(text[i]!)
+    ) {
+      score += 0.5;
+    } else {
+      score += 0.28;
+    }
+  }
+
+  return Math.ceil(score);
 }
 
 export function estimateMessageTokens(message: Message): number {
   const baseOverhead = 8;
-  const toolOverhead = message.toolName ? estimateTokens(message.toolName) + 4 : 0;
+  const toolOverhead = message.toolName
+    ? estimateTokens(message.toolName) + 4
+    : 0;
   return baseOverhead + toolOverhead + estimateTokens(message.content);
 }
 

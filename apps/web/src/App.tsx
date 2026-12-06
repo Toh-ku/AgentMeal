@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ChefHat,
+  Lock,
   MessageSquareHeart,
   Refrigerator,
   UserRoundCog,
   Wifi,
   WifiOff,
 } from "lucide-react";
-import type { InventoryItem, ProviderSettingsView } from "@agent-meal/protocol";
-import { api } from "./lib/api";
+import type {
+  AuthStatusView,
+  InventoryItem,
+  ProviderSettingsView,
+} from "@agent-meal/protocol";
+import { api, setUnauthorizedHandler } from "./lib/api";
 import { getDaysRemaining } from "./lib/format";
+import { LanAuthGate } from "./components/LanAuthGate";
 import { ChatView } from "./views/ChatView";
 import { InventoryView } from "./views/InventoryView";
 import { ProfileSettingsView } from "./views/ProfileSettingsView";
@@ -19,6 +25,7 @@ type TabId = "chat" | "inventory" | "profile";
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>("chat");
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthStatusView | null>(null);
   const [providerSettings, setProviderSettings] =
     useState<ProviderSettingsView | null>(null);
   const [expiringCount, setExpiringCount] = useState(0);
@@ -28,6 +35,11 @@ export function App() {
     try {
       await api.getHealth();
       setServerOnline(true);
+      const auth = await api.getAuthStatus();
+      setAuthStatus(auth);
+      if (auth.authRequired && !auth.authenticated) {
+        return;
+      }
       const [settings, items] = await Promise.all([
         api.getProviderSettings(),
         api.listInventory(),
@@ -40,11 +52,58 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthStatus({
+        lanMode: true,
+        authRequired: true,
+        authenticated: false,
+      });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
     void refreshGlobalStatus();
   }, [refreshGlobalStatus, refreshToken]);
 
   function handleDataMutated() {
     setRefreshToken((n) => n + 1);
+  }
+
+  async function handleLock() {
+    try {
+      const next = await api.logout();
+      setAuthStatus(next);
+    } catch {
+      setAuthStatus({
+        lanMode: true,
+        authRequired: true,
+        authenticated: false,
+      });
+    }
+  }
+
+  if (authStatus === null && serverOnline !== false) {
+    return (
+      <div className="flex min-h-full items-center justify-center bg-[#FAF8F5] p-6">
+        <p className="text-sm text-stone-500">正在连接本地 AgentMeal 服务...</p>
+      </div>
+    );
+  }
+
+  if (authStatus?.authRequired && !authStatus.authenticated) {
+    return (
+      <LanAuthGate
+        onUnlocked={() => {
+          setAuthStatus({
+            lanMode: true,
+            authRequired: true,
+            authenticated: true,
+          });
+          setRefreshToken((n) => n + 1);
+        }}
+      />
+    );
   }
 
   const navItems: Array<{
@@ -132,6 +191,16 @@ export function App() {
               {providerSettings.apiKeyConfigured ? "Key 已配置" : "未配置 Key"}
             </p>
           ) : null}
+          {authStatus?.lanMode ? (
+            <button
+              type="button"
+              onClick={() => void handleLock()}
+              className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-700 transition hover:bg-stone-100"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              锁定局域网会话
+            </button>
+          ) : null}
         </div>
       </aside>
 
@@ -144,6 +213,16 @@ export function App() {
           <span className="text-sm font-bold text-stone-900">AgentMeal</span>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
+          {authStatus?.lanMode ? (
+            <button
+              type="button"
+              onClick={() => void handleLock()}
+              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 text-stone-700"
+            >
+              <Lock className="h-3 w-3" />
+              锁定
+            </button>
+          ) : null}
           {serverOnline === false ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-rose-700">
               <WifiOff className="h-3 w-3" />

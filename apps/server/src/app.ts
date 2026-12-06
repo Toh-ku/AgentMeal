@@ -5,10 +5,12 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { ZodError } from "zod";
 import {
+  AuthLoginInputSchema,
   CreateIntakeDraftFromImageMetaSchema,
   PROTOCOL_VERSION,
   SendMessageInputSchema,
 } from "@agent-meal/protocol";
+import { LanAuthManager, type LanAuthOptions } from "./lan-auth.js";
 import {
   AgentService,
   AppError,
@@ -68,6 +70,7 @@ class FileAndConsoleLogSink implements LogSink {
 export interface CreateServerAppOptions {
   dataDir: string;
   webDistDir?: string;
+  lanAuth?: LanAuthOptions;
   visionProvider?: VisionIntakeProvider;
   agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
@@ -89,6 +92,7 @@ export interface ServerAppContext {
 export function createServerApp(
   options: CreateServerAppOptions,
 ): ServerAppContext {
+  const lanAuth = new LanAuthManager(options.lanAuth);
   const dbPath = path.resolve(options.dataDir, "agentmeal.db");
   const sqlite = new SqliteDatabase(dbPath);
   const inventoryRepo = new SqliteInventoryRepository(sqlite);
@@ -251,6 +255,103 @@ export function createServerApp(
   app.get("/api/v1/health", (c) =>
     c.json({ status: "ok", version: PROTOCOL_VERSION }),
   );
+
+  app.get("/api/v1/auth/status", (c) => {
+    const authenticated = lanAuth.isRequestAuthenticated(
+      c.req.raw.headers,
+      clock.now().getTime(),
+    );
+    return c.json({
+      lanMode: lanAuth.enabled,
+      authRequired: lanAuth.enabled,
+      authenticated,
+    });
+  });
+
+  app.post("/api/v1/auth/login", async (c) => {
+    if (!lanAuth.enabled) {
+      return c.json({
+        lanMode: false,
+        authRequired: false,
+        authenticated: true,
+      });
+    }
+
+    const body = await c.req.json();
+    const { passphrase } = AuthLoginInputSchema.parse(body);
+    const now = clock.now();
+    const valid = lanAuth.verifyPassphrase(passphrase);
+
+    if (!valid) {
+      auditRepo.append({
+        id: ids.nextId("aud"),
+        eventType: "auth.login_failed",
+        actor: "user",
+        entityType: "Session",
+        entityId: null,
+        payload: { mode: "lan" },
+        createdAt: now.toISOString(),
+      });
+      throw new AppError({
+        code: "UNAUTHORIZED",
+        message: "访问口令不正确，请重试。",
+        statusCode: 401,
+      });
+    }
+
+    auditRepo.append({
+      id: ids.nextId("aud"),
+      eventType: "auth.login_succeeded",
+      actor: "user",
+      entityType: "Session",
+      entityId: null,
+      payload: { mode: "lan" },
+      createdAt: now.toISOString(),
+    });
+
+    c.header("Set-Cookie", lanAuth.issueSessionCookie(now.getTime()));
+    return c.json({
+      lanMode: true,
+      authRequired: true,
+      authenticated: true,
+    });
+  });
+
+  app.post("/api/v1/auth/logout", (c) => {
+    c.header("Set-Cookie", lanAuth.clearSessionCookie());
+    return c.json({
+      lanMode: lanAuth.enabled,
+      authRequired: lanAuth.enabled,
+      authenticated: !lanAuth.enabled,
+    });
+  });
+
+  app.use("/api/v1/*", async (c, next) => {
+    const reqPath = c.req.path;
+    if (
+      !lanAuth.enabled ||
+      reqPath === "/api/v1/health" ||
+      reqPath.startsWith("/api/v1/auth/")
+    ) {
+      await next();
+      return;
+    }
+
+    if (
+      !lanAuth.isRequestAuthenticated(
+        c.req.raw.headers,
+        clock.now().getTime(),
+      )
+    ) {
+      throw new AppError({
+        code: "UNAUTHORIZED",
+        message: "局域网模式需要先输入访问口令解锁。",
+        statusCode: 401,
+      });
+    }
+
+    await next();
+  });
 
   app.post("/api/v1/intake-drafts/from-image", async (c) => {
     const formData = await c.req.formData();
