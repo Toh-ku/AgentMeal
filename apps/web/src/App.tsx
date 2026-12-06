@@ -12,6 +12,7 @@ import { api } from "./lib/api";
 import { getDaysRemaining } from "./lib/format";
 import { ChatView } from "./views/ChatView";
 import { InventoryView } from "./views/InventoryView";
+import { ProfileSettingsView } from "./views/ProfileSettingsView";
 
 type TabId = "chat" | "inventory" | "profile";
 
@@ -168,9 +169,7 @@ export function App() {
         ) : activeTab === "inventory" ? (
           <InventoryView onDataMutated={handleDataMutated} />
         ) : (
-          <div className="flex h-full items-center justify-center p-6 text-sm text-stone-500">
-            画像与设置加载中...
-          </div>
+          <ProfileSettingsView onSettingsUpdated={handleDataMutated} />
         )}
       </main>
 

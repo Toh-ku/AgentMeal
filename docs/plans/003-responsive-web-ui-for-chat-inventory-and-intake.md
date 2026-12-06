@@ -130,10 +130,10 @@ node scripts/typecheck-all.mjs
 
 ## 完成标准（Done criteria）
 
-- [ ] `node scripts/check-deps.mjs`（含 `apps/web` 边界检查）、`node scripts/typecheck-all.mjs`（含 `apps/web`）与 `.\node_modules\.bin\vitest run` 全部实际运行并通过
-- [ ] `apps/web` 生产构建成功生成 `apps/web/dist`，且 `apps/server` 单进程可正常托管前端与 `/api/v1/*`
-- [ ] 前端代码经静态检查确认无任何 `localStorage`/`sessionStorage` 存储 API Key 行为
-- [ ] 已在 [README.md](README.md) 将本计划状态更新为 `DONE`
+- [x] `node scripts/check-deps.mjs`（含 `apps/web` 边界检查）、`node scripts/typecheck-all.mjs`（含 `apps/web`）与 `.\node_modules\.bin\vitest run` 全部实际运行并通过
+- [x] `apps/web` 生产构建成功生成 `apps/web/dist`，且 `apps/server` 单进程可正常托管前端与 `/api/v1/*`
+- [x] 前端代码经静态检查确认无任何 `localStorage`/`sessionStorage` 存储 API Key 行为
+- [x] 已在 [README.md](README.md) 将本计划状态更新为 `DONE`
 
 ## STOP 条件
 
