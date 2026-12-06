@@ -24,4 +24,4 @@
 | [004](004-lan-auth-q03-calibration-and-web-e2e.md) | 补齐局域网口令鉴权、关闭 Q03 Token 校准并落地浏览器 E2E（完成 M2） | M2 | M | plan 003, Q03 | DONE |
 | [005](005-release-readiness-privacy-purge-logging-and-docs.md) | 补齐原图清理、轮转脱敏日志、离线夹具与完整发布文档（完成 M3） | M3 | M | plan 004 | DONE |
 | [006](006-minipc-multi-user-control-plane-tenant-pool-and-quota.md) | 实现 MiniPC 多用户控制面、物理分目录租户池、邀请码认证与共享配额（完成 M4） | M4 | L | 基线 0.2.0, ADR 0006, plan 005 | DONE |
-| [007](007-end-user-pwa-admin-console-and-cloudflare-tunnel-guide.md) | 实现免部署终端 PWA、管理员轻运维后台与 Cloudflare Tunnel 部署指南（完成 M5） | M5 | M | plan 006 | TODO |
+| [007](007-end-user-pwa-admin-console-and-cloudflare-tunnel-guide.md) | 实现免部署终端 PWA、管理员轻运维后台与 Cloudflare Tunnel 部署指南（完成 M5） | M5 | M | plan 006 | IN PROGRESS |

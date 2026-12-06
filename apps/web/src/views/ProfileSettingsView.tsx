@@ -694,30 +694,117 @@ export function ProfileSettingsView({
           )}
         </section>
 
-        {/* Section 3: Model Provider Settings (Zero plaintext browser storage) */}
+        {/* Section 3: Model Quota & Optional Personal BYOK Provider Settings */}
         <section className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-amber-600" />
               <h3 className="text-sm font-bold text-stone-900">
-                模型 Provider 设置
+                模型额度与个人 Key 设置
               </h3>
             </div>
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                providerView?.apiKeyConfigured
+                providerView?.quota?.source === "personal_key"
                   ? "bg-emerald-100 text-emerald-800"
-                  : "bg-amber-100 text-amber-900"
+                  : providerView?.quota?.source === "shared_quota"
+                    ? "bg-amber-100 text-amber-900"
+                    : "bg-stone-100 text-stone-700"
               }`}
             >
-              {providerView?.apiKeyConfigured
-                ? `已配置 (${providerView.apiKeyMasked ?? "***"})`
-                : "未配置 API Key"}
+              {providerView?.quota?.source === "personal_key"
+                ? `个人 BYOK Key (${providerView.apiKeyMasked ?? "***"})`
+                : providerView?.quota?.source === "shared_quota"
+                  ? "系统共享配额"
+                  : "未配置模型 Key"}
             </span>
           </div>
 
+          {providerView?.quota ? (
+            <div
+              className={`rounded-xl border p-3.5 text-xs ${
+                providerView.quota.source === "personal_key"
+                  ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
+                  : providerView.quota.source === "shared_quota"
+                    ? "border-amber-200 bg-amber-50/70 text-amber-950"
+                    : "border-stone-200 bg-stone-50 text-stone-700"
+              }`}
+            >
+              {providerView.quota.source === "personal_key" ? (
+                <p className="font-medium">
+                  当前优先使用你的个人自带 API Key（BYOK），对话与小票识别不消耗系统共享配额。
+                </p>
+              ) : providerView.quota.source === "shared_quota" ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      正在使用系统共享配额（免填 API Key 即可直接使用）
+                    </span>
+                    <span className="text-[11px] opacity-80">
+                      按 UTC 日期重置：{providerView.quota.resetDate}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-lg bg-white/80 px-3 py-2">
+                      <div className="flex items-center justify-between text-[11px] text-stone-600">
+                        <span>今日对话额度</span>
+                        <span className="font-bold text-stone-900">
+                          {providerView.quota.dailyChatUsed} /{" "}
+                          {providerView.quota.dailyChatLimit}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-amber-100">
+                        <div
+                          className="h-full rounded-full bg-amber-600 transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              providerView.quota.dailyChatLimit > 0
+                                ? (providerView.quota.dailyChatUsed /
+                                    providerView.quota.dailyChatLimit) *
+                                    100
+                                : 100,
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white/80 px-3 py-2">
+                      <div className="flex items-center justify-between text-[11px] text-stone-600">
+                        <span>今日小票识别额度</span>
+                        <span className="font-bold text-stone-900">
+                          {providerView.quota.dailyVisionUsed} /{" "}
+                          {providerView.quota.dailyVisionLimit}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-amber-100">
+                        <div
+                          className="h-full rounded-full bg-amber-600 transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              providerView.quota.dailyVisionLimit > 0
+                                ? (providerView.quota.dailyVisionUsed /
+                                    providerView.quota.dailyVisionLimit) *
+                                    100
+                                : 100,
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p>
+                  系统管理员尚未配置共享模型 Key。你可以联系管理员，或在下方填写个人 API Key（BYOK）直接使用。
+                </p>
+              )}
+            </div>
+          ) : null}
+
           <p className="text-xs text-stone-500">
-            API Key 仅通过本地后端写入隔离文件（secrets.json），浏览器不保存也不回显明文密钥。
+            下方为可选的个人 BYOK 配置：填入个人 API Key 后仅保存在你的独立隔离目录中（secrets.json），浏览器不保存也不回显明文密钥。
           </p>
 
           <form

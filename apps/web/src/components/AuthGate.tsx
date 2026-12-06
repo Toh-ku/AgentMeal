@@ -8,14 +8,34 @@ interface AuthGateProps {
   onAuthenticated: (status: AuthStatusView) => void;
 }
 
+function readInviteParamFromUrl(): string {
+  if (typeof window === "undefined") return "";
+  const params = new URLSearchParams(window.location.search);
+  return params.get("invite")?.trim() ?? "";
+}
+
+function clearInviteParamFromUrl(): void {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("invite")) {
+    url.searchParams.delete("invite");
+    const nextSearch = url.searchParams.toString();
+    const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ""}${url.hash}`;
+    window.history.replaceState({}, "", nextUrl);
+  }
+}
+
 export function AuthGate({
   bootstrapRequired,
   onAuthenticated,
 }: AuthGateProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const initialInvite = readInviteParamFromUrl();
+  const [mode, setMode] = useState<"login" | "register">(
+    !bootstrapRequired && initialInvite ? "register" : "login",
+  );
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [inviteCode, setInviteCode] = useState("");
+  const [inviteCode, setInviteCode] = useState(initialInvite);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -43,6 +63,7 @@ export function AuthGate({
         });
       }
       setPassword("");
+      clearInviteParamFromUrl();
       onAuthenticated(status);
     } catch (err) {
       setErrorMsg(
