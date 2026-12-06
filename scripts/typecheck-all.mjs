@@ -15,6 +15,7 @@ const configs = [
   "packages/adapters/tsconfig.json",
   "packages/fakes/tsconfig.json",
   "apps/server/tsconfig.json",
+  "apps/web/tsconfig.json",
   "tsconfig.tests.json",
 ];
 

@@ -16,7 +16,7 @@ function listTsFiles(dirRel) {
     const entryRel = path.join(dirRel, entry.name);
     if (entry.isDirectory()) {
       results.push(...listTsFiles(entryRel));
-    } else if (entry.name.endsWith(".ts")) {
+    } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
       results.push(entryRel);
     }
   }
@@ -74,6 +74,47 @@ for (const peer of adapterPeers) {
       if (other === peer) continue;
       if (content.includes(`../${other}/`) || content.includes(`../${other}"`) || content.includes(`../${other}'`)) {
         errors.push(`${file} must not import peer adapter "${other}"`);
+      }
+    }
+  }
+}
+
+if (fs.existsSync(path.join(rootDir, "apps/web/package.json"))) {
+  const webPkg = readJson("apps/web/package.json");
+  const webDeps = Object.keys({
+    ...webPkg.dependencies,
+    ...webPkg.peerDependencies,
+    ...webPkg.devDependencies,
+  });
+  const forbiddenWebDeps = [
+    "@agent-meal/core",
+    "@agent-meal/adapters",
+    "@agent-meal/server",
+    "@agent-meal/fakes",
+    "hono",
+    "@hono/node-server",
+    "@earendil-works/pi-agent-core",
+    "@earendil-works/pi-ai",
+  ];
+  for (const dep of webDeps) {
+    if (forbiddenWebDeps.includes(dep)) {
+      errors.push(`apps/web must not depend on forbidden package: ${dep}`);
+    }
+  }
+
+  for (const file of listTsFiles("apps/web/src")) {
+    const content = fs.readFileSync(path.join(rootDir, file), "utf8");
+    const forbiddenWebImports = [
+      "@agent-meal/core",
+      "@agent-meal/adapters",
+      "@agent-meal/server",
+      "@agent-meal/fakes",
+      "node:sqlite",
+      "hono",
+    ];
+    for (const imp of forbiddenWebImports) {
+      if (content.includes(`"${imp}"`) || content.includes(`'${imp}'`)) {
+        errors.push(`${file} must not import "${imp}"`);
       }
     }
   }
