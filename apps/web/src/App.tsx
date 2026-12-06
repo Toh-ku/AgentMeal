@@ -4,6 +4,7 @@ import {
   LogOut,
   MessageSquareHeart,
   Refrigerator,
+  ShieldCheck,
   UserRoundCog,
   Wifi,
   WifiOff,
@@ -16,11 +17,12 @@ import type {
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { getDaysRemaining } from "./lib/format";
 import { AuthGate } from "./components/AuthGate";
+import { AdminView } from "./views/AdminView";
 import { ChatView } from "./views/ChatView";
 import { InventoryView } from "./views/InventoryView";
 import { ProfileSettingsView } from "./views/ProfileSettingsView";
 
-type TabId = "chat" | "inventory" | "profile";
+type TabId = "chat" | "inventory" | "profile" | "admin";
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>("chat");
@@ -108,6 +110,10 @@ export function App() {
       providerSettings?.quota?.source === "shared_quota",
   );
 
+  const isAdmin = authStatus?.user?.role === "admin";
+  const effectiveTab: TabId =
+    activeTab === "admin" && !isAdmin ? "chat" : activeTab;
+
   const navItems: Array<{
     id: TabId;
     label: string;
@@ -122,6 +128,9 @@ export function App() {
       badge: expiringCount > 0 ? expiringCount : undefined,
     },
     { id: "profile", label: "画像与设置", icon: UserRoundCog },
+    ...(isAdmin
+      ? [{ id: "admin" as const, label: "管理后台", icon: ShieldCheck }]
+      : []),
   ];
 
   return (
@@ -143,7 +152,7 @@ export function App() {
         <nav className="flex-1 space-y-1 p-3">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = effectiveTab === item.id;
             return (
               <button
                 key={item.id}
@@ -251,24 +260,33 @@ export function App() {
 
       {/* Main content */}
       <main className="min-h-0 flex-1 overflow-hidden">
-        {activeTab === "chat" ? (
+        {effectiveTab === "chat" ? (
           <ChatView
             apiKeyConfigured={aiReady}
             onGoToSettings={() => setActiveTab("profile")}
             onDataMutated={handleDataMutated}
           />
-        ) : activeTab === "inventory" ? (
+        ) : effectiveTab === "inventory" ? (
           <InventoryView onDataMutated={handleDataMutated} />
+        ) : effectiveTab === "admin" && isAdmin && authStatus?.user ? (
+          <AdminView
+            currentUserId={authStatus.user.id}
+            onSharedSettingsUpdated={handleDataMutated}
+          />
         ) : (
           <ProfileSettingsView onSettingsUpdated={handleDataMutated} />
         )}
       </main>
 
       {/* Mobile bottom tab bar */}
-      <nav className="grid grid-cols-3 border-t border-stone-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
+      <nav
+        className={`grid border-t border-stone-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden ${
+          navItems.length === 4 ? "grid-cols-4" : "grid-cols-3"
+        }`}
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
-          const active = activeTab === item.id;
+          const active = effectiveTab === item.id;
           return (
             <button
               key={item.id}
