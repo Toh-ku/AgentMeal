@@ -1,0 +1,175 @@
+import {
+  InventoryListExpiringInputSchema,
+  InventoryProposeConsumeInputSchema,
+  InventorySearchInputSchema,
+  MealLogProposeRecordInputSchema,
+  MealLogRecentInputSchema,
+  ProfileGetInputSchema,
+  ProfileProposeUpdateInputSchema,
+  WorkingContextPatchInputSchema,
+} from "@agent-meal/protocol";
+import type { ConversationService } from "../conversation/conversation-service.js";
+import type { InventoryService } from "../inventory/inventory-service.js";
+import type { MealLogService } from "../meal-log/meal-log-service.js";
+import type { PendingActionService } from "../pending-action/pending-action-service.js";
+import type { AgentToolDefinition } from "../ports/index.js";
+import type { ProfileService } from "../profile/profile-service.js";
+
+export interface AgentToolDeps {
+  inventoryService: InventoryService;
+  mealLogService: MealLogService;
+  profileService: ProfileService;
+  conversationService: ConversationService;
+  pendingActionService: PendingActionService;
+}
+
+export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
+  return [
+    {
+      name: "inventory_search",
+      description:
+        "按关键词、分类、存储位置或状态分页检索用户当前真实食材库存，推荐菜品前应调用核实库存。",
+      permissionLevel: "read",
+      execute(rawArgs) {
+        const input = InventorySearchInputSchema.parse(rawArgs ?? {});
+        const all = deps.inventoryService.list({
+          query: input.query,
+          category: input.category,
+          location: input.location,
+          status: input.status,
+        });
+        const sliced = all.slice(0, input.limit);
+        return {
+          content: {
+            items: sliced,
+            total: all.length,
+            truncated: all.length > sliced.length,
+          },
+        };
+      },
+    },
+    {
+      name: "inventory_list_expiring",
+      description: "查询指定天数内临期或已过期食材，优先推荐消耗快过期食材。",
+      permissionLevel: "read",
+      execute(rawArgs) {
+        const input = InventoryListExpiringInputSchema.parse(rawArgs ?? {});
+        const items = deps.inventoryService.listExpiring({
+          withinDays: input.withinDays,
+          includeExpired: input.includeExpired,
+          limit: input.limit,
+        });
+        return { content: { items } };
+      },
+    },
+    {
+      name: "meal_log_recent",
+      description: "查询近 N 天的餐食记录（菜名、食材与备注），避免重复推荐。",
+      permissionLevel: "read",
+      execute(rawArgs) {
+        const input = MealLogRecentInputSchema.parse(rawArgs ?? {});
+        const logs = deps.mealLogService.listRecent({
+          days: input.days,
+          limit: input.limit,
+        });
+        return { content: { logs } };
+      },
+    },
+    {
+      name: "profile_get",
+      description: "读取完整用户画像（过敏原、忌口、口味、人数、厨具与全部常备调料）。",
+      permissionLevel: "read",
+      execute(rawArgs) {
+        ProfileGetInputSchema.parse(rawArgs ?? {});
+        const profile = deps.profileService.get();
+        return { content: { profile } };
+      },
+    },
+    {
+      name: "working_context_patch",
+      description:
+        "增量更新当前会话的当餐工作记忆（餐次、人数、耗时上限、想吃方向、临时排除项与候选/已拒菜品状态）。",
+      permissionLevel: "session_write",
+      execute(rawArgs, ctx) {
+        const input = WorkingContextPatchInputSchema.parse(rawArgs ?? {});
+        const workingContext = deps.conversationService.patchWorkingContext(
+          ctx.conversationId,
+          input,
+        );
+        return {
+          content: { workingContext },
+          workingContext,
+        };
+      },
+    },
+    {
+      name: "inventory_propose_consume",
+      description:
+        "当用户决定做某道菜时，提议扣减对应食材库存。不会直接修改库存，而是生成待用户确认的 PendingAction 卡片。",
+      permissionLevel: "mutate_proposal",
+      execute(rawArgs, ctx) {
+        const input = InventoryProposeConsumeInputSchema.parse(rawArgs ?? {});
+        const title = input.mealTitle
+          ? `扣减库存：${input.mealTitle}`
+          : `扣减 ${input.items.length} 项食材库存`;
+        const pendingAction = deps.pendingActionService.propose({
+          conversationId: ctx.conversationId,
+          actionType: "inventory_consume",
+          title,
+          payload: input as unknown as Record<string, unknown>,
+        });
+        return {
+          content: {
+            pendingAction,
+            requiresUserConfirmation: true,
+          },
+          createdPendingAction: pendingAction,
+        };
+      },
+    },
+    {
+      name: "meal_log_propose_record",
+      description:
+        "提议记录用户采纳的一顿餐食。不会直接写入餐史，而是生成待用户确认的 PendingAction 卡片。",
+      permissionLevel: "mutate_proposal",
+      execute(rawArgs, ctx) {
+        const input = MealLogProposeRecordInputSchema.parse(rawArgs ?? {});
+        const pendingAction = deps.pendingActionService.propose({
+          conversationId: ctx.conversationId,
+          actionType: "meal_log_record",
+          title: `记录餐食：${input.title}`,
+          payload: input as unknown as Record<string, unknown>,
+        });
+        return {
+          content: {
+            pendingAction,
+            requiresUserConfirmation: true,
+          },
+          createdPendingAction: pendingAction,
+        };
+      },
+    },
+    {
+      name: "profile_propose_update",
+      description:
+        "当用户表达长期偏好、厨具或过敏原变化时，提议更新长期用户画像。不会直接修改画像，而是生成待确认的 PendingAction 卡片。",
+      permissionLevel: "mutate_proposal",
+      execute(rawArgs, ctx) {
+        const input = ProfileProposeUpdateInputSchema.parse(rawArgs ?? {});
+        const pendingAction = deps.pendingActionService.propose({
+          conversationId: ctx.conversationId,
+          actionType: "profile_update",
+          title: `更新长期画像：${input.reason}`,
+          payload: input as unknown as Record<string, unknown>,
+        });
+        return {
+          content: {
+            pendingAction,
+            requiresUserConfirmation: true,
+          },
+          createdPendingAction: pendingAction,
+        };
+      },
+    },
+  ];
+}
