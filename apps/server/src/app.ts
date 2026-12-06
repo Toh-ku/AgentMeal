@@ -11,6 +11,7 @@ import {
   SendMessageInputSchema,
 } from "@agent-meal/protocol";
 import { LanAuthManager, type LanAuthOptions } from "./lan-auth.js";
+import { RotatingFileLogSink, type LogSink } from "./rotating-log-sink.js";
 import {
   AgentService,
   AppError,
@@ -48,24 +49,7 @@ import {
   type PiAgentRuntimeOptions,
 } from "@agent-meal/adapters";
 
-export interface LogSink {
-  write(entry: Record<string, unknown>): void;
-}
-
-class FileAndConsoleLogSink implements LogSink {
-  private readonly logPath: string;
-
-  constructor(dataDir: string) {
-    this.logPath = path.resolve(dataDir, "logs", "server.log");
-  }
-
-  write(entry: Record<string, unknown>): void {
-    const safe = redact(entry);
-    const line = `${JSON.stringify(safe)}\n`;
-    fs.mkdirSync(path.dirname(this.logPath), { recursive: true });
-    fs.appendFileSync(this.logPath, line, "utf8");
-  }
-}
+export type { LogSink } from "./rotating-log-sink.js";
 
 export interface CreateServerAppOptions {
   dataDir: string;
@@ -111,7 +95,7 @@ export function createServerApp(
       `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`,
   };
   const logSink: LogSink =
-    options.logSink ?? new FileAndConsoleLogSink(options.dataDir);
+    options.logSink ?? new RotatingFileLogSink(options.dataDir);
   const visionProvider =
     options.visionProvider ?? new PiVisionIntakeProvider(secretStore);
 
