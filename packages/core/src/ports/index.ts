@@ -7,6 +7,7 @@ import type {
   Conversation,
   IntakeDraft,
   InventoryItem,
+  InviteCode,
   ListInventoryQuery,
   MealLog,
   Message,
@@ -15,7 +16,9 @@ import type {
   ProviderKind,
   ReceiptImage,
   ReceiptSourceType,
+  UserAccount,
   UserProfile,
+  UserStatus,
   WorkingContext,
 } from "@agent-meal/protocol";
 
@@ -186,4 +189,77 @@ export interface AgentTurnOutput {
 
 export interface AgentRuntime {
   runTurn(input: AgentTurnInput): Promise<AgentTurnOutput>;
+}
+
+export interface StoredUserRecord extends UserAccount {
+  passwordHash: string;
+}
+
+export interface StoredSessionRecord {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+}
+
+export interface DailyQuotaUsage {
+  userId: string;
+  usageDate: string;
+  chatCount: number;
+  visionCount: number;
+}
+
+export interface ControlRepository {
+  countUsers(): number;
+  countAdmins(): number;
+  createUser(user: StoredUserRecord): StoredUserRecord;
+  findUserById(id: string): StoredUserRecord | null;
+  findUserByUsername(username: string): StoredUserRecord | null;
+  listUsers(): StoredUserRecord[];
+  updateUser(
+    id: string,
+    patch: {
+      status?: UserStatus;
+      dailyChatQuota?: number;
+      dailyVisionQuota?: number;
+      updatedAt: string;
+    },
+  ): StoredUserRecord | null;
+
+  createSession(session: StoredSessionRecord): StoredSessionRecord;
+  findSessionByTokenHash(tokenHash: string): StoredSessionRecord | null;
+  revokeSessionByTokenHash(tokenHash: string, revokedAt: string): void;
+  revokeAllSessionsForUser(userId: string, revokedAt: string): void;
+
+  createInvite(invite: InviteCode): InviteCode;
+  findInviteByCode(code: string): InviteCode | null;
+  findInviteById(id: string): InviteCode | null;
+  listInvites(): InviteCode[];
+  revokeInvite(id: string, revokedAt: string): InviteCode | null;
+  incrementInviteUsedCount(id: string): InviteCode | null;
+
+  getDailyQuotaUsage(userId: string, usageDate: string): DailyQuotaUsage;
+  listDailyQuotaUsageByDate(usageDate: string): DailyQuotaUsage[];
+  incrementDailyQuotaUsage(
+    userId: string,
+    usageDate: string,
+    kind: "chat" | "vision",
+  ): DailyQuotaUsage;
+
+  appendAdminAudit(event: AuditEvent): AuditEvent;
+  listRecentAdminAudits(limit?: number): AuditEvent[];
+}
+
+export interface PasswordHasher {
+  hash(password: string): string;
+  verify(password: string, storedHash: string): boolean;
+}
+
+export interface TenantStorageInspector {
+  inspectUser(userId: string): {
+    storageBytes: number;
+    hasPersonalApiKey: boolean;
+  };
 }
