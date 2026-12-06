@@ -1,6 +1,7 @@
 import {
   ApiErrorSchema,
   type AgentSseEvent,
+  type AuthStatusView,
   type ConfirmIntakeDraftInput,
   type ConfirmIntakeDraftOutput,
   type ContextSummary,
@@ -62,6 +63,12 @@ export interface ConversationDetail {
   pendingActions: PendingAction[];
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 async function parseErrorResponse(res: Response): Promise<ApiClientError> {
   const text = await res.text().catch(() => "");
   if (text.length > 0) {
@@ -96,7 +103,10 @@ async function requestJson<T>(
 ): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(input, init);
+    res = await fetch(input, {
+      ...init,
+      credentials: "same-origin",
+    });
   } catch {
     throw new ApiClientError({
       code: "NETWORK_ERROR",
@@ -107,7 +117,15 @@ async function requestJson<T>(
   }
 
   if (!res.ok) {
-    throw await parseErrorResponse(res);
+    const err = await parseErrorResponse(res);
+    if (
+      err.status === 401 &&
+      !input.startsWith("/api/v1/auth/") &&
+      unauthorizedHandler
+    ) {
+      unauthorizedHandler();
+    }
+    throw err;
   }
 
   return (await res.json()) as T;
@@ -116,6 +134,24 @@ async function requestJson<T>(
 export const api = {
   getHealth(): Promise<HealthResponse> {
     return requestJson<HealthResponse>("/api/v1/health");
+  },
+
+  getAuthStatus(): Promise<AuthStatusView> {
+    return requestJson<AuthStatusView>("/api/v1/auth/status");
+  },
+
+  loginWithPassphrase(passphrase: string): Promise<AuthStatusView> {
+    return requestJson<AuthStatusView>("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase }),
+    });
+  },
+
+  logout(): Promise<AuthStatusView> {
+    return requestJson<AuthStatusView>("/api/v1/auth/logout", {
+      method: "POST",
+    });
   },
 
   async listInventory(query: ListInventoryQuery = {}): Promise<InventoryItem[]> {
@@ -296,6 +332,7 @@ export const api = {
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
         {
           method: "POST",
+          credentials: "same-origin",
           headers: {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
@@ -317,7 +354,11 @@ export const api = {
     }
 
     if (!res.ok) {
-      throw await parseErrorResponse(res);
+      const err = await parseErrorResponse(res);
+      if (err.status === 401 && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+      throw err;
     }
 
     if (!res.body) {
