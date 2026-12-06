@@ -530,8 +530,8 @@ export function ChatView({
                 void handleSend();
               }
             }}
-            placeholder="说说今晚几个人、想吃什么、有多少时间..."
-            className="max-h-32 min-h-[44px] flex-1 resize-none rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-amber-500 focus:bg-white focus:outline-none disabled:opacity-60"
+            placeholder="今晚吃什么？说说人数、耗时或口味"
+            className="max-h-32 min-h-[44px] flex-1 resize-none overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm leading-5 text-stone-900 placeholder:truncate placeholder:text-stone-400 focus:border-amber-500 focus:bg-white focus:outline-none disabled:opacity-60"
           />
           {streaming ? (
             <button
