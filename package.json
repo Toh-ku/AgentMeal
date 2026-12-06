@@ -8,7 +8,6 @@
   "scripts": {
     "build": "node apps/web/node_modules/vite/bin/vite.js build apps/web",
     "start": "node scripts/start-local.mjs",
-    "start:lan": "node scripts/start-local.mjs --lan",
     "dev:server": "pnpm --filter @agent-meal/server dev",
     "dev:web": "pnpm --filter @agent-meal/web dev",
     "build:web": "pnpm --filter @agent-meal/web build",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ChefHat,
-  Lock,
+  LogOut,
   MessageSquareHeart,
   Refrigerator,
   UserRoundCog,
@@ -15,7 +15,7 @@ import type {
 } from "@agent-meal/protocol";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { getDaysRemaining } from "./lib/format";
-import { LanAuthGate } from "./components/LanAuthGate";
+import { AuthGate } from "./components/AuthGate";
 import { ChatView } from "./views/ChatView";
 import { InventoryView } from "./views/InventoryView";
 import { ProfileSettingsView } from "./views/ProfileSettingsView";
@@ -37,7 +37,7 @@ export function App() {
       setServerOnline(true);
       const auth = await api.getAuthStatus();
       setAuthStatus(auth);
-      if (auth.authRequired && !auth.authenticated) {
+      if (!auth.authenticated) {
         return;
       }
       const [settings, items] = await Promise.all([
@@ -53,11 +53,11 @@ export function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      setAuthStatus({
-        lanMode: true,
-        authRequired: true,
+      setAuthStatus((prev) => ({
         authenticated: false,
-      });
+        bootstrapRequired: prev?.bootstrapRequired ?? false,
+        user: null,
+      }));
     });
     return () => setUnauthorizedHandler(null);
   }, []);
@@ -70,15 +70,15 @@ export function App() {
     setRefreshToken((n) => n + 1);
   }
 
-  async function handleLock() {
+  async function handleLogout() {
     try {
       const next = await api.logout();
       setAuthStatus(next);
     } catch {
       setAuthStatus({
-        lanMode: true,
-        authRequired: true,
         authenticated: false,
+        bootstrapRequired: false,
+        user: null,
       });
     }
   }
@@ -86,25 +86,27 @@ export function App() {
   if (authStatus === null && serverOnline !== false) {
     return (
       <div className="flex min-h-full items-center justify-center bg-[#FAF8F5] p-6">
-        <p className="text-sm text-stone-500">正在连接本地 AgentMeal 服务...</p>
+        <p className="text-sm text-stone-500">正在连接 AgentMeal 服务...</p>
       </div>
     );
   }
 
-  if (authStatus?.authRequired && !authStatus.authenticated) {
+  if (authStatus && !authStatus.authenticated) {
     return (
-      <LanAuthGate
-        onUnlocked={() => {
-          setAuthStatus({
-            lanMode: true,
-            authRequired: true,
-            authenticated: true,
-          });
+      <AuthGate
+        bootstrapRequired={authStatus.bootstrapRequired}
+        onAuthenticated={(next) => {
+          setAuthStatus(next);
           setRefreshToken((n) => n + 1);
         }}
       />
     );
   }
+
+  const aiReady = Boolean(
+    providerSettings?.apiKeyConfigured ||
+      providerSettings?.quota?.source === "shared_quota",
+  );
 
   const navItems: Array<{
     id: TabId;
@@ -188,18 +190,28 @@ export function App() {
           {providerSettings ? (
             <p className="mt-1.5 truncate text-[11px] text-stone-500">
               模型：{providerSettings.chatModel} ·{" "}
-              {providerSettings.apiKeyConfigured ? "Key 已配置" : "未配置 Key"}
+              {providerSettings.quota?.source === "personal_key"
+                ? "个人 Key"
+                : providerSettings.quota?.source === "shared_quota"
+                  ? "共享配额"
+                  : "未配置 Key"}
             </p>
           ) : null}
-          {authStatus?.lanMode ? (
-            <button
-              type="button"
-              onClick={() => void handleLock()}
-              className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-700 transition hover:bg-stone-100"
-            >
-              <Lock className="h-3.5 w-3.5" />
-              锁定局域网会话
-            </button>
+          {authStatus?.user ? (
+            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-stone-100 pt-2.5">
+              <span className="truncate text-[11px] font-medium text-stone-700">
+                {authStatus.user.username}
+                {authStatus.user.role === "admin" ? "（管理员）" : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2 py-1 text-[11px] font-medium text-stone-700 transition hover:bg-stone-100"
+              >
+                <LogOut className="h-3 w-3" />
+                退出
+              </button>
+            </div>
           ) : null}
         </div>
       </aside>
@@ -213,14 +225,14 @@ export function App() {
           <span className="text-sm font-bold text-stone-900">AgentMeal</span>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
-          {authStatus?.lanMode ? (
+          {authStatus?.user ? (
             <button
               type="button"
-              onClick={() => void handleLock()}
+              onClick={() => void handleLogout()}
               className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 text-stone-700"
             >
-              <Lock className="h-3 w-3" />
-              锁定
+              <LogOut className="h-3 w-3" />
+              退出
             </button>
           ) : null}
           {serverOnline === false ? (
@@ -241,7 +253,7 @@ export function App() {
       <main className="min-h-0 flex-1 overflow-hidden">
         {activeTab === "chat" ? (
           <ChatView
-            apiKeyConfigured={providerSettings?.apiKeyConfigured ?? true}
+            apiKeyConfigured={aiReady}
             onGoToSettings={() => setActiveTab("profile")}
             onDataMutated={handleDataMutated}
           />

@@ -60,7 +60,13 @@ describe("apps/server static webDistDir hosting", () => {
       expect(healthRes.status).toBe(200);
       expect(await healthRes.json()).toMatchObject({ status: "ok" });
 
-      const unknownApiRes = await ctx.app.request("/api/v1/nonexistent");
+      const unknownV1ApiRes = await ctx.app.request("/api/v1/nonexistent");
+      expect(unknownV1ApiRes.status).toBe(401);
+      expect(await unknownV1ApiRes.json()).toMatchObject({
+        error: { code: "UNAUTHORIZED" },
+      });
+
+      const unknownApiRes = await ctx.app.request("/api/nonexistent");
       expect(unknownApiRes.status).toBe(404);
       expect(await unknownApiRes.json()).toMatchObject({
         error: { code: "NOT_FOUND" },
