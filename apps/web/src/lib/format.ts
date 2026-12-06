@@ -1,0 +1,107 @@
+import type {
+  InventoryStatus,
+  MealSlot,
+  PendingActionStatus,
+  PendingActionType,
+  StorageLocation,
+} from "@agent-meal/protocol";
+
+export const LOCATION_LABELS: Record<StorageLocation, string> = {
+  fridge: "冷藏",
+  freezer: "冷冻",
+  pantry: "常温/干货",
+};
+
+export const STATUS_LABELS: Record<InventoryStatus, string> = {
+  active: "充足",
+  low: "偏少",
+  consumed: "已用完",
+  discarded: "已丢弃",
+};
+
+export const MEAL_SLOT_LABELS: Record<MealSlot, string> = {
+  breakfast: "早餐",
+  lunch: "午餐",
+  dinner: "晚餐",
+  snack: "加餐",
+  unspecified: "未指定餐次",
+};
+
+export const TOOL_LABELS: Record<string, string> = {
+  inventory_search: "搜索库存",
+  inventory_list_expiring: "查询临期食材",
+  meal_log_recent: "查阅近期餐史",
+  profile_get: "读取饮食画像",
+  working_context_patch: "更新当餐约束",
+  inventory_propose_consume: "起草库存扣减",
+  meal_log_propose_record: "起草餐食记录",
+  profile_propose_update: "起草画像变更",
+};
+
+export const PENDING_ACTION_TYPE_LABELS: Record<PendingActionType, string> = {
+  inventory_consume: "库存扣减建议",
+  meal_log_record: "餐食记录建议",
+  profile_update: "饮食画像变更建议",
+};
+
+export const PENDING_ACTION_STATUS_LABELS: Record<PendingActionStatus, string> = {
+  pending: "待确认",
+  approved: "已生效",
+  rejected: "已取消",
+  expired: "已过期",
+};
+
+export function getToolLabel(toolName: string): string {
+  return TOOL_LABELS[toolName] ?? toolName;
+}
+
+export function getDaysRemaining(expiresAt: string | null): number | null {
+  if (!expiresAt) return null;
+  const target = new Date(expiresAt);
+  if (Number.isNaN(target.getTime())) return null;
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const targetDay = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate(),
+  ).getTime();
+  return Math.floor((targetDay - startOfToday) / 86_400_000);
+}
+
+export function formatDateShort(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function formatTimeShort(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const h = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${h}:${min}`;
+}
+
+export function toDateInputValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const match = iso.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (match?.[1]) return match[1];
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return formatDateShort(iso);
+}
+
+export function fromDateInputValue(dateStr: string): string | null {
+  const trimmed = dateStr.trim();
+  if (!trimmed) return null;
+  return `${trimmed}T23:59:59.000Z`;
+}
