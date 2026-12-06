@@ -1,5 +1,50 @@
 @import "tailwindcss";
 
+/*
+ * AgentMeal 极简设计系统（Minimal Design System）
+ *
+ * 原则：大量留白、中性色为主、单一强调色、细边框代替阴影。
+ * 所有页面统一使用下方语义 Token 与组件类，避免在视图里散落硬编码色值。
+ */
+
+@theme {
+  --font-sans:
+    "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui,
+    -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 表面 Surface */
+  --color-canvas: #ffffff;
+  --color-subtle: #fafafa;
+  --color-muted: #f4f4f5;
+  --color-hover: #efeff1;
+
+  /* 线条 Line */
+  --color-line: #e8e8eb;
+  --color-line-strong: #d4d4d8;
+
+  /* 文字 Ink */
+  --color-ink: #18181b;
+  --color-ink-2: #52525b;
+  --color-ink-3: #a1a1aa;
+
+  /* 强调色 Accent（克制使用：焦点、激活态、链接） */
+  --color-accent: #2f7a55;
+  --color-accent-soft: #eef6f1;
+
+  /* 状态色 Status */
+  --color-danger: #c2410c;
+  --color-danger-strong: #b91c1c;
+  --color-danger-soft: #fef2f2;
+  --color-warn: #a16207;
+  --color-warn-soft: #fefce8;
+  --color-ok: #15803d;
+  --color-ok-soft: #f0fdf4;
+  --color-info: #1d4ed8;
+  --color-info-soft: #eff6ff;
+}
+
 @layer base {
   html,
   body,
@@ -8,16 +53,172 @@
   }
 
   body {
-    font-family:
-      "PingFang SC",
-      "Hiragino Sans GB",
-      "Microsoft YaHei",
-      system-ui,
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      sans-serif;
-    background-color: #faf8f5;
-    color: #292524;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+}
+
+@layer components {
+  /* ---------- 布局 Layout ---------- */
+  .page {
+    @apply mx-auto w-full max-w-4xl px-4 py-6 md:px-10 md:py-10;
+  }
+  .page-header {
+    @apply mb-6 flex flex-wrap items-end justify-between gap-3 md:mb-8;
+  }
+  .page-title {
+    @apply text-xl font-semibold tracking-tight text-ink md:text-2xl;
+  }
+  .page-desc {
+    @apply mt-1 text-sm text-ink-2;
+  }
+  .section {
+    @apply mb-8;
+  }
+  .section-title {
+    @apply text-[13px] font-semibold text-ink;
+  }
+  .section-desc {
+    @apply mt-0.5 text-xs text-ink-3;
+  }
+
+  /* ---------- 容器 Card ---------- */
+  .card {
+    @apply rounded-lg border border-line bg-canvas;
+  }
+  .card-pad {
+    @apply p-4 md:p-5;
+  }
+  .card-row {
+    @apply flex items-center justify-between gap-3 border-b border-line px-4 py-3 last:border-b-0;
+  }
+  .divider {
+    @apply h-px w-full bg-line;
+  }
+
+  /* ---------- 按钮 Button ---------- */
+  .btn {
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-medium whitespace-nowrap transition-colors select-none focus-visible:ring-2 focus-visible:ring-accent/30 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45;
+  }
+  .btn-primary {
+    @apply bg-ink text-white hover:bg-ink/85;
+  }
+  .btn-secondary {
+    @apply border border-line bg-canvas text-ink hover:border-line-strong hover:bg-subtle;
+  }
+  .btn-ghost {
+    @apply text-ink-2 hover:bg-muted hover:text-ink;
+  }
+  .btn-danger {
+    @apply border border-line bg-canvas text-danger-strong hover:border-danger-strong/30 hover:bg-danger-soft;
+  }
+  .btn-accent {
+    @apply bg-accent text-white hover:bg-accent/90;
+  }
+  .btn-sm {
+    @apply h-7 gap-1 px-2.5 text-xs;
+  }
+  .btn-lg {
+    @apply h-10 px-4 text-sm;
+  }
+  .btn-icon {
+    @apply h-8 w-8 px-0;
+  }
+
+  /* ---------- 表单 Form ---------- */
+  .label {
+    @apply mb-1.5 block text-xs font-medium text-ink-2;
+  }
+  .hint {
+    @apply mt-1 text-xs text-ink-3;
+  }
+  .input {
+    @apply h-9 w-full rounded-md border border-line bg-canvas px-3 text-sm text-ink transition-colors outline-none placeholder:text-ink-3 hover:border-line-strong focus:border-ink-3 focus:ring-2 focus:ring-accent/15 disabled:cursor-not-allowed disabled:bg-subtle disabled:text-ink-3;
+  }
+  textarea.input {
+    @apply h-auto py-2 leading-relaxed;
+  }
+  .checkbox {
+    @apply h-4 w-4 cursor-pointer rounded border-line-strong accent-ink;
+  }
+
+  /* ---------- 标签 Badge / Chip ---------- */
+  .badge {
+    @apply inline-flex h-5 items-center gap-1 rounded px-1.5 text-[11px] font-medium whitespace-nowrap bg-muted text-ink-2;
+  }
+  .badge-accent {
+    @apply bg-accent-soft text-accent;
+  }
+  .badge-ok {
+    @apply bg-ok-soft text-ok;
+  }
+  .badge-warn {
+    @apply bg-warn-soft text-warn;
+  }
+  .badge-danger {
+    @apply bg-danger-soft text-danger-strong;
+  }
+  .badge-info {
+    @apply bg-info-soft text-info;
+  }
+  .chip {
+    @apply inline-flex h-7 items-center gap-1 rounded-full border border-line bg-canvas pr-1 pl-2.5 text-xs text-ink-2;
+  }
+
+  /* ---------- 提示条 Notice ---------- */
+  .notice {
+    @apply flex items-start gap-2 rounded-md border border-line bg-subtle px-3 py-2.5 text-[13px] text-ink-2;
+  }
+  .notice-ok {
+    @apply border-ok/20 bg-ok-soft text-ok;
+  }
+  .notice-warn {
+    @apply border-warn/20 bg-warn-soft text-warn;
+  }
+  .notice-danger {
+    @apply border-danger-strong/20 bg-danger-soft text-danger-strong;
+  }
+
+  /* ---------- 弹窗 Modal ---------- */
+  .modal-backdrop {
+    @apply fixed inset-0 z-50 flex items-end justify-center bg-black/25 backdrop-blur-[2px] md:items-center md:p-6;
+  }
+  .modal-panel {
+    @apply flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-xl border border-line bg-canvas shadow-2xl md:max-w-2xl md:rounded-xl;
+  }
+  .modal-header {
+    @apply flex items-start justify-between gap-3 border-b border-line px-5 py-4;
+  }
+  .modal-body {
+    @apply min-h-0 flex-1 overflow-y-auto px-5 py-4;
+  }
+  .modal-footer {
+    @apply flex items-center justify-end gap-2 border-t border-line bg-subtle px-5 py-3;
+  }
+
+  /* ---------- 其他 ---------- */
+  .kbd {
+    @apply inline-flex h-5 min-w-5 items-center justify-center rounded border border-line bg-subtle px-1 font-mono text-[10px] text-ink-3;
+  }
+  .empty {
+    @apply flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line px-6 py-12 text-center text-sm text-ink-3;
+  }
+  .stat-value {
+    @apply text-lg font-semibold tracking-tight text-ink tabular-nums;
   }
 }

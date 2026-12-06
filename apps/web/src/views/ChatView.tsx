@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   Bot,
   Check,
+  ChefHat,
   Loader2,
   MessageSquarePlus,
   Send,
-  Sparkles,
   Square,
   Wrench,
 } from "lucide-react";
@@ -309,17 +310,16 @@ export function ChatView({
   );
 
   return (
-    <div className="flex h-full flex-col bg-[#FAF8F5]">
+    <div className="flex h-full flex-col bg-canvas">
       {/* Top session bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-white px-4 py-3">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-canvas px-4 md:px-6">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Sparkles className="h-4 w-4 shrink-0 text-amber-600" />
           <select
             aria-label="选择对话会话"
             disabled={loadingList || streaming}
             value={activeId ?? ""}
             onChange={(e) => void handleSelectConversation(e.target.value)}
-            className="min-w-0 max-w-[260px] flex-1 truncate rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-sm font-medium text-stone-800 focus:border-amber-500 focus:outline-none"
+            className="input h-8 max-w-[260px] flex-1 truncate bg-subtle py-0 text-[13px] font-medium"
           >
             {conversations.map((conv) => (
               <option key={conv.id} value={conv.id}>
@@ -332,7 +332,7 @@ export function ChatView({
           type="button"
           disabled={streaming}
           onClick={() => void handleNewConversation()}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50 disabled:opacity-40"
+          className="btn btn-secondary"
         >
           <MessageSquarePlus className="h-3.5 w-3.5" />
           新对话
@@ -341,15 +341,17 @@ export function ChatView({
 
       {/* Model key notice */}
       {!apiKeyConfigured ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          <div className="flex items-center gap-1.5">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-            <span>尚未配置模型 API Key，请先在「画像与设置」填写 DeepSeek Key 后开始对话。</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warn/20 bg-warn-soft px-4 py-2 text-xs text-warn md:px-6">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              尚未配置模型 API Key，请先在「画像与设置」填写 DeepSeek Key 后开始对话。
+            </span>
           </div>
           <button
             type="button"
             onClick={onGoToSettings}
-            className="rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white transition hover:bg-amber-700"
+            className="btn btn-primary btn-sm"
           >
             去配置
           </button>
@@ -364,33 +366,34 @@ export function ChatView({
       />
 
       {/* Message stream */}
-      <div className="flex-1 overflow-y-auto px-4 py-4">
-        <div className="mx-auto max-w-3xl space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 py-6 md:px-6">
+        <div className="mx-auto max-w-3xl space-y-5">
           {loadingList || loadingDetail ? (
-            <div className="flex items-center justify-center py-12 text-sm text-stone-500">
+            <div className="flex items-center justify-center py-16 text-[13px] text-ink-3">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               正在加载会话...
             </div>
           ) : visibleMessages.length === 0 && !streaming ? (
-            <div className="rounded-2xl border border-stone-200/80 bg-white p-6 text-center shadow-xs">
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
-                <Bot className="h-6 w-6" />
+            <div className="mx-auto max-w-xl py-8 md:py-14">
+              <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-ink text-white">
+                <ChefHat className="h-5 w-5" strokeWidth={1.75} />
               </div>
-              <h2 className="text-base font-semibold text-stone-900">
+              <h2 className="text-xl font-semibold tracking-tight text-ink">
                 今天想吃点什么？
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-stone-500">
+              <p className="mt-1.5 text-sm leading-relaxed text-ink-2">
                 我会优先查看你的现有库存、临期食材、近 5 天餐史和过敏原红线，再给出具体可做的方案。
               </p>
-              <div className="mt-4 grid gap-2 text-left sm:grid-cols-1">
+              <div className="mt-6 space-y-2">
                 {STARTER_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => void handleSend(prompt)}
-                    className="rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2.5 text-xs text-stone-700 transition hover:border-amber-300 hover:bg-amber-50/50 hover:text-stone-900"
+                    className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-4 py-3 text-left text-[13px] text-ink-2 transition-colors hover:border-line-strong hover:bg-subtle hover:text-ink"
                   >
-                    {prompt}
+                    <span>{prompt}</span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-ink-3 transition-colors group-hover:text-ink" />
                   </button>
                 ))}
               </div>
@@ -401,9 +404,9 @@ export function ChatView({
             if (msg.role === "user") {
               return (
                 <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-amber-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-xs">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-ink px-4 py-2.5 text-sm leading-relaxed text-white">
                     <p className="whitespace-pre-wrap">{msg.content}</p>
-                    <p className="mt-1 text-right text-[10px] text-amber-100/90">
+                    <p className="mt-1 text-right text-[10px] text-white/55 tabular-nums">
                       {formatTimeShort(msg.createdAt)}
                     </p>
                   </div>
@@ -413,23 +416,20 @@ export function ChatView({
 
             if (msg.role === "system_note") {
               return (
-                <div
-                  key={msg.id}
-                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800"
-                >
+                <div key={msg.id} className="notice notice-danger text-xs">
                   {msg.content}
                 </div>
               );
             }
 
             return (
-              <div key={msg.id} className="flex items-start gap-2.5">
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
-                  <Bot className="h-4 w-4" />
+              <div key={msg.id} className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-ink-2">
+                  <Bot className="h-4 w-4" strokeWidth={1.75} />
                 </div>
-                <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm border border-stone-200/90 bg-white px-4 py-3 shadow-xs">
+                <div className="min-w-0 flex-1 rounded-xl border border-line bg-canvas px-4 py-3">
                   <MarkdownMessage content={msg.content} />
-                  <p className="mt-1.5 text-[10px] text-stone-400">
+                  <p className="mt-2 text-[10px] text-ink-3 tabular-nums">
                     {formatTimeShort(msg.createdAt)}
                   </p>
                 </div>
@@ -439,22 +439,22 @@ export function ChatView({
 
           {/* Live tool trace + streaming assistant bubble */}
           {streaming ? (
-            <div className="flex items-start gap-2.5">
-              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
-                <Bot className="h-4 w-4" />
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-ink-2">
+                <Bot className="h-4 w-4" strokeWidth={1.75} />
               </div>
-              <div className="min-w-0 flex-1 space-y-2.5 rounded-2xl rounded-tl-sm border border-amber-200 bg-white px-4 py-3 shadow-xs">
+              <div className="min-w-0 flex-1 space-y-2.5 rounded-xl border border-line-strong bg-canvas px-4 py-3">
                 {toolTraces.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5">
                     {toolTraces.map((trace) => (
                       <span
                         key={trace.toolCallId}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs ${
+                        className={`badge ${
                           trace.status === "running"
-                            ? "border-amber-200 bg-amber-50 text-amber-800"
+                            ? "badge-warn"
                             : trace.status === "error"
-                              ? "border-rose-200 bg-rose-50 text-rose-700"
-                              : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                              ? "badge-danger"
+                              : "badge-ok"
                         }`}
                       >
                         {trace.status === "running" ? (
@@ -474,8 +474,8 @@ export function ChatView({
                 {streamingText ? (
                   <MarkdownMessage content={streamingText} />
                 ) : (
-                  <div className="flex items-center gap-2 text-xs text-stone-500">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
+                  <div className="flex items-center gap-2 text-xs text-ink-3">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                     <span>正在结合库存与画像思考方案...</span>
                   </div>
                 )}
@@ -485,8 +485,8 @@ export function ChatView({
 
           {/* PendingAction cards */}
           {pendingActions.length > 0 ? (
-            <div className="space-y-2.5 pt-1">
-              <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+            <div className="space-y-2.5 pt-2">
+              <p className="text-xs font-medium text-ink-3">
                 待确认写操作（需你确认后才会修改本地数据）
               </p>
               {pendingActions.map((pa) => (
@@ -500,8 +500,8 @@ export function ChatView({
           ) : null}
 
           {errorBanner ? (
-            <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            <div className="notice notice-danger text-xs">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{errorBanner}</span>
             </div>
           ) : null}
@@ -511,7 +511,7 @@ export function ChatView({
       </div>
 
       {/* Composer */}
-      <div className="border-t border-stone-200 bg-white px-4 py-3">
+      <div className="shrink-0 border-t border-line bg-canvas px-4 py-3 md:px-6">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -531,13 +531,13 @@ export function ChatView({
               }
             }}
             placeholder="今晚吃什么？说说人数、耗时或口味"
-            className="max-h-32 min-h-[44px] flex-1 resize-none overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm leading-5 text-stone-900 placeholder:truncate placeholder:text-stone-400 focus:border-amber-500 focus:bg-white focus:outline-none disabled:opacity-60"
+            className="input max-h-32 min-h-[42px] flex-1 resize-none overflow-y-auto bg-subtle py-2.5 leading-5 placeholder:truncate focus:bg-canvas"
           />
           {streaming ? (
             <button
               type="button"
               onClick={handleStop}
-              className="inline-flex h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-stone-800 px-4 text-xs font-semibold text-white transition hover:bg-stone-900"
+              className="btn btn-secondary h-[42px] px-4"
             >
               <Square className="h-3.5 w-3.5" />
               停止
@@ -546,7 +546,7 @@ export function ChatView({
             <button
               type="submit"
               disabled={input.trim().length === 0}
-              className="inline-flex h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:bg-stone-300"
+              className="btn btn-primary h-[42px] px-4"
             >
               <Send className="h-3.5 w-3.5" />
               发送

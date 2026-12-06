@@ -74,7 +74,7 @@ function TagEditor({
   hint?: string;
   values: string[];
   placeholder: string;
-  tone?: "danger" | "neutral" | "warm";
+  tone?: "danger" | "neutral" | "accent";
   onChange: (next: string[]) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -90,36 +90,38 @@ function TagEditor({
 
   const chipStyle =
     tone === "danger"
-      ? "border-rose-300 bg-rose-100 text-rose-900"
-      : tone === "warm"
-        ? "border-amber-200 bg-amber-50 text-amber-900"
-        : "border-stone-200 bg-stone-100 text-stone-800";
+      ? "border-danger-strong/25 bg-danger-soft text-danger-strong"
+      : tone === "accent"
+        ? "border-accent/25 bg-accent-soft text-accent"
+        : "border-line bg-subtle text-ink";
 
   return (
     <div className="space-y-2">
-      <div>
-        <label className="text-xs font-semibold text-stone-800">{label}</label>
-        {hint ? <p className="text-[11px] text-stone-500">{hint}</p> : null}
-      </div>
-      <div className="flex flex-wrap gap-1.5">
+      {label || hint ? (
+        <div>
+          {label ? <label className="label mb-0.5">{label}</label> : null}
+          {hint ? <p className="hint mt-0">{hint}</p> : null}
+        </div>
+      ) : null}
+      <div className="flex min-h-[28px] flex-wrap items-center gap-1.5">
         {values.map((val) => (
           <span
             key={val}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${chipStyle}`}
+            className={`chip font-medium ${chipStyle}`}
           >
             {val}
             <button
               type="button"
               onClick={() => onChange(values.filter((v) => v !== val))}
               aria-label={`移除 ${val}`}
-              className="rounded-full p-0.5 hover:bg-black/10"
+              className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/10"
             >
               <X className="h-3 w-3" />
             </button>
           </span>
         ))}
         {values.length === 0 ? (
-          <span className="text-xs text-stone-400">暂无</span>
+          <span className="text-xs text-ink-3">暂无</span>
         ) : null}
       </div>
       <div className="flex gap-2">
@@ -134,12 +136,12 @@ function TagEditor({
             }
           }}
           placeholder={placeholder}
-          className="flex-1 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs focus:border-amber-500 focus:outline-none"
+          className="input h-8 flex-1 text-xs"
         />
         <button
           type="button"
           onClick={addValue}
-          className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 text-xs font-medium text-stone-700 hover:bg-stone-50"
+          className="btn btn-secondary"
         >
           <Plus className="h-3.5 w-3.5" />
           添加
@@ -334,9 +336,7 @@ export function ProfileSettingsView({
         chatModel: chatModel.trim() || "deepseek-chat",
         visionModel: visionModel.trim() || "deepseek-flash",
         apiKey: apiKeyInput.trim() || undefined,
-        visionProvider: showVisionOverride
-          ? visionProvider || null
-          : null,
+        visionProvider: showVisionOverride ? visionProvider || null : null,
         visionBaseUrl: showVisionOverride
           ? visionBaseUrl.trim() || null
           : null,
@@ -378,7 +378,7 @@ export function ProfileSettingsView({
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center text-sm text-stone-500">
+      <div className="flex h-full items-center justify-center bg-canvas text-[13px] text-ink-3">
         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
         正在加载画像与设置...
       </div>
@@ -386,663 +386,648 @@ export function ProfileSettingsView({
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-[#FAF8F5]">
-      <div className="mx-auto max-w-4xl space-y-5 p-4 sm:p-6">
-        <div>
-          <h2 className="text-lg font-bold text-stone-900">
-            我的画像、餐史与模型设置
-          </h2>
-          <p className="text-xs text-stone-500">
-            长期饮食画像与近 5 天餐史会自动参与每轮推荐，过敏原由核心层强制拦截。
-          </p>
+    <div className="h-full overflow-y-auto bg-canvas">
+      <div className="page">
+        <div className="page-header">
+          <div>
+            <h2 className="page-title">我的画像、餐史与模型设置</h2>
+            <p className="page-desc">
+              长期饮食画像与近 5 天餐史会自动参与每轮推荐，过敏原由核心层强制拦截。
+            </p>
+          </div>
         </div>
 
         {toastMsg ? (
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <div className="notice notice-ok mb-5 text-xs font-medium">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{toastMsg}</span>
           </div>
         ) : null}
 
         {errorMsg ? (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
+          <div className="notice notice-danger mb-5 text-xs">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         ) : null}
 
-        {/* Section 1: User Profile & Allergen Redline */}
-        {profile ? (
-          <section className="space-y-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-stone-900">
-                饮食画像与安全红线
-              </h3>
-              <button
-                type="button"
-                disabled={savingProfile}
-                onClick={() => void handleSaveProfile()}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
-              >
-                {savingProfile ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5" />
-                )}
-                保存画像
-              </button>
-            </div>
-
-            {/* Allergen redline box */}
-            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4">
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-rose-800">
-                <ShieldAlert className="h-4 w-4 text-rose-600" />
-                过敏原红线（硬性禁止推荐与拦截）
-              </div>
-              <TagEditor
-                label=""
-                hint="例如：花生、虾、牛奶、麸质。系统核心层会对已知过敏原执行确定性拦截。"
-                values={profile.allergens}
-                placeholder="输入过敏原后回车添加"
-                tone="danger"
-                onChange={(allergens) => setProfile({ ...profile, allergens })}
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TagEditor
-                label="长期忌口"
-                values={profile.dislikes}
-                placeholder="例如：香菜、内脏、苦瓜"
-                onChange={(dislikes) => setProfile({ ...profile, dislikes })}
-              />
-              <TagEditor
-                label="口味偏好"
-                values={profile.tastes}
-                placeholder="例如：清淡、微辣、家常、低脂"
-                tone="warm"
-                onChange={(tastes) => setProfile({ ...profile, tastes })}
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-800">
-                  默认用餐人数
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={profile.defaultServings}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      defaultServings: Math.max(
-                        1,
-                        Math.min(20, Number(e.target.value) || 1),
-                      ),
-                    })
-                  }
-                  className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-800">
-                  默认烹饪耗时上限（分钟，留空不限）
-                </label>
-                <input
-                  type="number"
-                  min={5}
-                  max={240}
-                  value={profile.defaultMaxPrepMinutes ?? ""}
-                  onChange={(e) => {
-                    const val = e.target.value.trim();
-                    setProfile({
-                      ...profile,
-                      defaultMaxPrepMinutes: val ? Number(val) : null,
-                    });
-                  }}
-                  placeholder="例如：30"
-                  className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Appliances */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-stone-800">
-                可用厨具
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_APPLIANCES.map((app) => {
-                  const active = profile.appliances.includes(app);
-                  return (
-                    <button
-                      key={app}
-                      type="button"
-                      onClick={() =>
-                        setProfile({
-                          ...profile,
-                          appliances: active
-                            ? profile.appliances.filter((a) => a !== app)
-                            : [...profile.appliances, app],
-                        })
-                      }
-                      className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                        active
-                          ? "border-amber-400 bg-amber-50 text-amber-900"
-                          : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
-                      }`}
-                    >
-                      {app}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Pantry staples */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-stone-800">
-                常备基础调料（点选标记家里是否有）
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                {Array.from(
-                  new Set([
-                    ...QUICK_STAPLES,
-                    ...profile.pantryStaples.map((s) => s.name),
-                  ]),
-                ).map((stapleName) => {
-                  const found = profile.pantryStaples.find(
-                    (s) => s.name === stapleName,
-                  );
-                  const active = found?.available === true;
-                  return (
-                    <button
-                      key={stapleName}
-                      type="button"
-                      onClick={() => toggleStaple(stapleName)}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                        active
-                          ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                          : "border-stone-200 bg-white text-stone-500 hover:bg-stone-50"
-                      }`}
-                    >
-                      {active ? "✓ " : ""}
-                      {stapleName}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="flex gap-2 pt-1">
-                <input
-                  type="text"
-                  value={newStapleName}
-                  onChange={(e) => setNewStapleName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addCustomStaple();
-                    }
-                  }}
-                  placeholder="补充其他常备调料（如豆瓣酱、黑胡椒）"
-                  className="flex-1 rounded-xl border border-stone-200 px-3 py-1.5 text-xs focus:border-amber-500 focus:outline-none"
-                />
+        <div className="space-y-6">
+          {/* Section 1: User Profile & Allergen Redline */}
+          {profile ? (
+            <section className="card card-pad space-y-5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="section-title">饮食画像与安全红线</h3>
+                  <p className="section-desc">
+                    过敏原、忌口、厨具与常备调料会在推荐时自动生效。
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={addCustomStaple}
-                  className="rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                  disabled={savingProfile}
+                  onClick={() => void handleSaveProfile()}
+                  className="btn btn-primary"
                 >
-                  添加调料
+                  {savingProfile ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  保存画像
                 </button>
               </div>
-            </div>
-          </section>
-        ) : null}
 
-        {/* Section 2: Recent Meal Logs */}
-        <section className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <Utensils className="h-4 w-4 text-amber-600" />
-            <h3 className="text-sm font-bold text-stone-900">
-              近 14 天餐食记录
-            </h3>
-          </div>
+              {/* Allergen redline box */}
+              <div className="rounded-lg border border-danger-strong/20 bg-danger-soft/60 p-4">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-danger-strong">
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                  过敏原红线（硬性禁止推荐与拦截）
+                </div>
+                <TagEditor
+                  label=""
+                  hint="例如：花生、虾、牛奶、麸质。系统核心层会对已知过敏原执行确定性拦截。"
+                  values={profile.allergens}
+                  placeholder="输入过敏原后回车添加"
+                  tone="danger"
+                  onChange={(allergens) =>
+                    setProfile({ ...profile, allergens })
+                  }
+                />
+              </div>
 
-          <form
-            onSubmit={(e) => void handleAddMealLog(e)}
-            className="grid gap-2 sm:grid-cols-6"
-          >
-            <input
-              type="text"
-              value={mealTitle}
-              onChange={(e) => setMealTitle(e.target.value)}
-              placeholder="补录一餐菜名（如：番茄炒蛋）"
-              className="rounded-xl border border-stone-200 px-3 py-2 text-xs focus:border-amber-500 focus:outline-none sm:col-span-2"
-            />
-            <select
-              value={mealSlot}
-              onChange={(e) => setMealSlot(e.target.value as MealSlot)}
-              className="rounded-xl border border-stone-200 bg-white px-2.5 py-2 text-xs focus:border-amber-500 focus:outline-none"
-            >
-              {(Object.keys(MEAL_SLOT_LABELS) as MealSlot[]).map((slot) => (
-                <option key={slot} value={slot}>
-                  {MEAL_SLOT_LABELS[slot]}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={mealNotes}
-              onChange={(e) => setMealNotes(e.target.value)}
-              placeholder="备注（可选）"
-              className="rounded-xl border border-stone-200 px-3 py-2 text-xs focus:border-amber-500 focus:outline-none sm:col-span-2"
-            />
-            <button
-              type="submit"
-              disabled={addingMeal || !mealTitle.trim()}
-              className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl bg-stone-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-stone-800 disabled:bg-stone-300"
-            >
-              {addingMeal ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" />
-              )}
-              补录
-            </button>
-          </form>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <TagEditor
+                  label="长期忌口"
+                  values={profile.dislikes}
+                  placeholder="例如：香菜、内脏、苦瓜"
+                  onChange={(dislikes) => setProfile({ ...profile, dislikes })}
+                />
+                <TagEditor
+                  label="口味偏好"
+                  values={profile.tastes}
+                  placeholder="例如：清淡、微辣、家常、低脂"
+                  tone="accent"
+                  onChange={(tastes) => setProfile({ ...profile, tastes })}
+                />
+              </div>
 
-          {mealLogs.length === 0 ? (
-            <p className="py-3 text-center text-xs text-stone-400">
-              近 14 天暂无餐食记录
-            </p>
-          ) : (
-            <ul className="divide-y divide-stone-100">
-              {mealLogs.map((log) => (
-                <li
-                  key={log.id}
-                  className="flex items-center justify-between gap-2 py-2.5 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-stone-900">
-                        {log.title}
-                      </span>
-                      <span className="rounded bg-stone-100 px-2 py-0.5 text-[11px] text-stone-600">
-                        {MEAL_SLOT_LABELS[log.mealSlot]}
-                      </span>
-                      <span className="text-[11px] text-stone-400">
-                        {formatDateShort(log.mealDate)}
-                      </span>
-                    </div>
-                    {log.notes ? (
-                      <p className="mt-0.5 text-stone-500">{log.notes}</p>
-                    ) : null}
-                  </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="label">默认用餐人数</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={profile.defaultServings}
+                    onChange={(e) =>
+                      setProfile({
+                        ...profile,
+                        defaultServings: Math.max(
+                          1,
+                          Math.min(20, Number(e.target.value) || 1),
+                        ),
+                      })
+                    }
+                    className="input tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="label">
+                    默认烹饪耗时上限（分钟，留空不限）
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={240}
+                    value={profile.defaultMaxPrepMinutes ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value.trim();
+                      setProfile({
+                        ...profile,
+                        defaultMaxPrepMinutes: val ? Number(val) : null,
+                      });
+                    }}
+                    placeholder="例如：30"
+                    className="input tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {/* Appliances */}
+              <div className="space-y-2">
+                <label className="label mb-0">可用厨具</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_APPLIANCES.map((app) => {
+                    const active = profile.appliances.includes(app);
+                    return (
+                      <button
+                        key={app}
+                        type="button"
+                        onClick={() =>
+                          setProfile({
+                            ...profile,
+                            appliances: active
+                              ? profile.appliances.filter((a) => a !== app)
+                              : [...profile.appliances, app],
+                          })
+                        }
+                        className={`h-7 cursor-pointer rounded-full border px-3 text-xs font-medium transition-colors ${
+                          active
+                            ? "border-ink bg-ink text-white"
+                            : "border-line bg-canvas text-ink-2 hover:border-line-strong hover:text-ink"
+                        }`}
+                      >
+                        {app}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Pantry staples */}
+              <div className="space-y-2">
+                <label className="label mb-0">
+                  常备基础调料（点选标记家里是否有）
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {Array.from(
+                    new Set([
+                      ...QUICK_STAPLES,
+                      ...profile.pantryStaples.map((s) => s.name),
+                    ]),
+                  ).map((stapleName) => {
+                    const found = profile.pantryStaples.find(
+                      (s) => s.name === stapleName,
+                    );
+                    const active = found?.available === true;
+                    return (
+                      <button
+                        key={stapleName}
+                        type="button"
+                        onClick={() => toggleStaple(stapleName)}
+                        className={`h-7 cursor-pointer rounded-full border px-3 text-xs font-medium transition-colors ${
+                          active
+                            ? "border-accent/30 bg-accent-soft text-accent"
+                            : "border-line bg-canvas text-ink-3 hover:border-line-strong hover:text-ink-2"
+                        }`}
+                      >
+                        {active ? "✓ " : ""}
+                        {stapleName}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={newStapleName}
+                    onChange={(e) => setNewStapleName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomStaple();
+                      }
+                    }}
+                    placeholder="补充其他常备调料（如豆瓣酱、黑胡椒）"
+                    className="input h-8 flex-1 text-xs"
+                  />
                   <button
                     type="button"
-                    onClick={() => void handleDeleteMealLog(log.id)}
-                    aria-label={`删除餐食记录 ${log.title}`}
-                    className="rounded-lg p-1.5 text-stone-400 transition hover:bg-rose-50 hover:text-rose-600"
+                    onClick={addCustomStaple}
+                    className="btn btn-secondary"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    添加调料
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {/* Section 3: Model Quota & Optional Personal BYOK Provider Settings */}
-        <section className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-amber-600" />
-              <h3 className="text-sm font-bold text-stone-900">
-                模型额度与个人 Key 设置
-              </h3>
-            </div>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                providerView?.quota?.source === "personal_key"
-                  ? "bg-emerald-100 text-emerald-800"
-                  : providerView?.quota?.source === "shared_quota"
-                    ? "bg-amber-100 text-amber-900"
-                    : "bg-stone-100 text-stone-700"
-              }`}
-            >
-              {providerView?.quota?.source === "personal_key"
-                ? `个人 BYOK Key (${providerView.apiKeyMasked ?? "***"})`
-                : providerView?.quota?.source === "shared_quota"
-                  ? "系统共享配额"
-                  : "未配置模型 Key"}
-            </span>
-          </div>
-
-          {providerView?.quota ? (
-            <div
-              className={`rounded-xl border p-3.5 text-xs ${
-                providerView.quota.source === "personal_key"
-                  ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
-                  : providerView.quota.source === "shared_quota"
-                    ? "border-amber-200 bg-amber-50/70 text-amber-950"
-                    : "border-stone-200 bg-stone-50 text-stone-700"
-              }`}
-            >
-              {providerView.quota.source === "personal_key" ? (
-                <p className="font-medium">
-                  当前优先使用你的个人自带 API Key（BYOK），对话与小票识别不消耗系统共享配额。
-                </p>
-              ) : providerView.quota.source === "shared_quota" ? (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold">
-                      正在使用系统共享配额（免填 API Key 即可直接使用）
-                    </span>
-                    <span className="text-[11px] opacity-80">
-                      按 UTC 日期重置：{providerView.quota.resetDate}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="rounded-lg bg-white/80 px-3 py-2">
-                      <div className="flex items-center justify-between text-[11px] text-stone-600">
-                        <span>今日对话额度</span>
-                        <span className="font-bold text-stone-900">
-                          {providerView.quota.dailyChatUsed} /{" "}
-                          {providerView.quota.dailyChatLimit}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-amber-100">
-                        <div
-                          className="h-full rounded-full bg-amber-600 transition-all"
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              providerView.quota.dailyChatLimit > 0
-                                ? (providerView.quota.dailyChatUsed /
-                                    providerView.quota.dailyChatLimit) *
-                                    100
-                                : 100,
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-white/80 px-3 py-2">
-                      <div className="flex items-center justify-between text-[11px] text-stone-600">
-                        <span>今日小票识别额度</span>
-                        <span className="font-bold text-stone-900">
-                          {providerView.quota.dailyVisionUsed} /{" "}
-                          {providerView.quota.dailyVisionLimit}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-amber-100">
-                        <div
-                          className="h-full rounded-full bg-amber-600 transition-all"
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              providerView.quota.dailyVisionLimit > 0
-                                ? (providerView.quota.dailyVisionUsed /
-                                    providerView.quota.dailyVisionLimit) *
-                                    100
-                                : 100,
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
                 </div>
-              ) : (
-                <p>
-                  系统管理员尚未配置共享模型 Key。你可以联系管理员，或在下方填写个人 API Key（BYOK）直接使用。
-                </p>
-              )}
-            </div>
+              </div>
+            </section>
           ) : null}
 
-          <p className="text-xs text-stone-500">
-            下方为可选的个人 BYOK 配置：填入个人 API Key 后仅保存在你的独立隔离目录中（secrets.json），浏览器不保存也不回显明文密钥。
-          </p>
-
-          <form
-            onSubmit={(e) => void handleSaveProvider(e)}
-            className="space-y-3.5"
-          >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-stone-700">
-                  Provider
-                </label>
-                <select
-                  value={providerKind}
-                  onChange={(e) =>
-                    setProviderKind(e.target.value as ProviderKind)
-                  }
-                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs focus:border-amber-500 focus:outline-none"
-                >
-                  {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map(
-                    (kind) => (
-                      <option key={kind} value={kind}>
-                        {PROVIDER_LABELS[kind]}
-                      </option>
-                    ),
-                  )}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-stone-700">
-                  自定义 Base URL（可选，DeepSeek 留空默认官方端点）
-                </label>
-                <input
-                  type="url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://api.deepseek.com"
-                  className="w-full rounded-xl border border-stone-200 px-3 py-2 text-xs focus:border-amber-500 focus:outline-none"
-                />
-              </div>
+          {/* Section 2: Recent Meal Logs */}
+          <section className="card card-pad space-y-4">
+            <div className="flex items-center gap-2">
+              <Utensils className="h-4 w-4 text-ink-3" strokeWidth={1.75} />
+              <h3 className="section-title">近 14 天餐食记录</h3>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-stone-700">
-                  对话模型（chatModel）
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={chatModel}
-                  onChange={(e) => setChatModel(e.target.value)}
-                  placeholder="deepseek-chat"
-                  className="w-full rounded-xl border border-stone-200 px-3 py-2 text-xs focus:border-amber-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-stone-700">
-                  小票视觉模型（visionModel）
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={visionModel}
-                  onChange={(e) => setVisionModel(e.target.value)}
-                  placeholder="deepseek-flash"
-                  className="w-full rounded-xl border border-stone-200 px-3 py-2 text-xs focus:border-amber-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-stone-700">
-                API Key（只写提交；留空表示保持当前密钥不变）
-              </label>
+            <form
+              onSubmit={(e) => void handleAddMealLog(e)}
+              className="grid gap-2 sm:grid-cols-6"
+            >
               <input
-                type="password"
-                autoComplete="off"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder={
-                  providerView?.apiKeyConfigured
-                    ? `当前已保存：${providerView.apiKeyMasked ?? "***"}（留空不修改）`
-                    : "sk-..."
-                }
-                className="w-full rounded-xl border border-stone-200 px-3 py-2 text-xs focus:border-amber-500 focus:outline-none"
+                type="text"
+                value={mealTitle}
+                onChange={(e) => setMealTitle(e.target.value)}
+                placeholder="补录一餐菜名（如：番茄炒蛋）"
+                className="input h-8 text-xs sm:col-span-2"
               />
-            </div>
-
-            {/* Optional vision provider override */}
-            <div className="rounded-xl border border-stone-200/80 bg-stone-50/70 p-3">
-              <button
-                type="button"
-                onClick={() => setShowVisionOverride((v) => !v)}
-                className="flex w-full items-center justify-between text-xs font-medium text-stone-700"
+              <select
+                value={mealSlot}
+                onChange={(e) => setMealSlot(e.target.value as MealSlot)}
+                className="input h-8 px-2.5 text-xs"
               >
-                <span>高级：为小票视觉识别单独指定不同 Provider（可选）</span>
-                {showVisionOverride ? (
-                  <ChevronUp className="h-4 w-4 text-stone-400" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-stone-400" />
-                )}
-              </button>
-
-              {showVisionOverride ? (
-                <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                  <div>
-                    <label className="mb-1 block text-[11px] text-stone-600">
-                      视觉 Provider
-                    </label>
-                    <select
-                      value={visionProvider}
-                      onChange={(e) =>
-                        setVisionProvider(
-                          e.target.value as ProviderKind | "",
-                        )
-                      }
-                      className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs"
-                    >
-                      <option value="">跟随主 Provider</option>
-                      {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map(
-                        (kind) => (
-                          <option key={kind} value={kind}>
-                            {PROVIDER_LABELS[kind]}
-                          </option>
-                        ),
-                      )}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-stone-600">
-                      视觉 Base URL
-                    </label>
-                    <input
-                      type="url"
-                      value={visionBaseUrl}
-                      onChange={(e) => setVisionBaseUrl(e.target.value)}
-                      placeholder="留空跟随默认"
-                      className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-stone-600">
-                      独立视觉 API Key（可选）
-                    </label>
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      value={visionApiKeyInput}
-                      onChange={(e) => setVisionApiKeyInput(e.target.value)}
-                      placeholder={
-                        providerView?.visionApiKeyConfigured
-                          ? `已保存 ${providerView.visionApiKeyMasked ?? "***"}`
-                          : "留空复用主 Key"
-                      }
-                      className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="flex justify-end">
+                {(Object.keys(MEAL_SLOT_LABELS) as MealSlot[]).map((slot) => (
+                  <option key={slot} value={slot}>
+                    {MEAL_SLOT_LABELS[slot]}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={mealNotes}
+                onChange={(e) => setMealNotes(e.target.value)}
+                placeholder="备注（可选）"
+                className="input h-8 text-xs sm:col-span-2"
+              />
               <button
                 type="submit"
-                disabled={savingProvider}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                disabled={addingMeal || !mealTitle.trim()}
+                className="btn btn-primary w-full"
               >
-                {savingProvider ? (
+                {addingMeal ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Save className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5" />
                 )}
-                保存模型配置
+                补录
+              </button>
+            </form>
+
+            {mealLogs.length === 0 ? (
+              <p className="py-4 text-center text-xs text-ink-3">
+                近 14 天暂无餐食记录
+              </p>
+            ) : (
+              <ul className="divide-y divide-line">
+                {mealLogs.map((log) => (
+                  <li
+                    key={log.id}
+                    className="flex items-center justify-between gap-2 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-ink">
+                          {log.title}
+                        </span>
+                        <span className="badge">
+                          {MEAL_SLOT_LABELS[log.mealSlot]}
+                        </span>
+                        <span className="text-[11px] text-ink-3 tabular-nums">
+                          {formatDateShort(log.mealDate)}
+                        </span>
+                      </div>
+                      {log.notes ? (
+                        <p className="mt-0.5 text-ink-2">{log.notes}</p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteMealLog(log.id)}
+                      aria-label={`删除餐食记录 ${log.title}`}
+                      className="btn btn-ghost btn-icon text-ink-3 hover:bg-danger-soft hover:text-danger-strong"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Section 3: Model Quota & Optional Personal BYOK Provider Settings */}
+          <section className="card card-pad space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-ink-3" strokeWidth={1.75} />
+                <h3 className="section-title">模型额度与个人 Key 设置</h3>
+              </div>
+              <span
+                className={`badge ${
+                  providerView?.quota?.source === "personal_key"
+                    ? "badge-ok"
+                    : providerView?.quota?.source === "shared_quota"
+                      ? "badge-accent"
+                      : ""
+                }`}
+              >
+                {providerView?.quota?.source === "personal_key"
+                  ? `个人 BYOK Key (${providerView.apiKeyMasked ?? "***"})`
+                  : providerView?.quota?.source === "shared_quota"
+                    ? "系统共享配额"
+                    : "未配置模型 Key"}
+              </span>
+            </div>
+
+            {providerView?.quota ? (
+              <div
+                className={`rounded-lg border p-3.5 text-xs ${
+                  providerView.quota.source === "personal_key"
+                    ? "border-ok/20 bg-ok-soft text-ok"
+                    : providerView.quota.source === "shared_quota"
+                      ? "border-line bg-subtle text-ink"
+                      : "border-line bg-subtle text-ink-2"
+                }`}
+              >
+                {providerView.quota.source === "personal_key" ? (
+                  <p className="font-medium">
+                    当前优先使用你的个人自带 API Key（BYOK），对话与小票识别不消耗系统共享配额。
+                  </p>
+                ) : providerView.quota.source === "shared_quota" ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-ink">
+                        正在使用系统共享配额（免填 API Key 即可直接使用）
+                      </span>
+                      <span className="text-[11px] text-ink-3 tabular-nums">
+                        按 UTC 日期重置：{providerView.quota.resetDate}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-md border border-line bg-canvas px-3 py-2.5">
+                        <div className="flex items-center justify-between text-[11px] text-ink-2">
+                          <span>今日对话额度</span>
+                          <span className="font-semibold text-ink tabular-nums">
+                            {providerView.quota.dailyChatUsed} /{" "}
+                            {providerView.quota.dailyChatLimit}
+                          </span>
+                        </div>
+                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-accent transition-all"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                providerView.quota.dailyChatLimit > 0
+                                  ? (providerView.quota.dailyChatUsed /
+                                      providerView.quota.dailyChatLimit) *
+                                      100
+                                  : 100,
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="rounded-md border border-line bg-canvas px-3 py-2.5">
+                        <div className="flex items-center justify-between text-[11px] text-ink-2">
+                          <span>今日小票识别额度</span>
+                          <span className="font-semibold text-ink tabular-nums">
+                            {providerView.quota.dailyVisionUsed} /{" "}
+                            {providerView.quota.dailyVisionLimit}
+                          </span>
+                        </div>
+                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-accent transition-all"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                providerView.quota.dailyVisionLimit > 0
+                                  ? (providerView.quota.dailyVisionUsed /
+                                      providerView.quota.dailyVisionLimit) *
+                                      100
+                                  : 100,
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p>
+                    系统管理员尚未配置共享模型 Key。你可以联系管理员，或在下方填写个人 API Key（BYOK）直接使用。
+                  </p>
+                )}
+              </div>
+            ) : null}
+
+            <p className="text-xs text-ink-3">
+              下方为可选的个人 BYOK 配置：填入个人 API Key 后仅保存在你的独立隔离目录中（secrets.json），浏览器不保存也不回显明文密钥。
+            </p>
+
+            <form
+              onSubmit={(e) => void handleSaveProvider(e)}
+              className="space-y-4"
+            >
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                <div>
+                  <label className="label">Provider</label>
+                  <select
+                    value={providerKind}
+                    onChange={(e) =>
+                      setProviderKind(e.target.value as ProviderKind)
+                    }
+                    className="input text-xs"
+                  >
+                    {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map(
+                      (kind) => (
+                        <option key={kind} value={kind}>
+                          {PROVIDER_LABELS[kind]}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="label">
+                    自定义 Base URL（可选，DeepSeek 留空默认官方端点）
+                  </label>
+                  <input
+                    type="url"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder="https://api.deepseek.com"
+                    className="input text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                <div>
+                  <label className="label">对话模型（chatModel）</label>
+                  <input
+                    type="text"
+                    required
+                    value={chatModel}
+                    onChange={(e) => setChatModel(e.target.value)}
+                    placeholder="deepseek-chat"
+                    className="input font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="label">小票视觉模型（visionModel）</label>
+                  <input
+                    type="text"
+                    required
+                    value={visionModel}
+                    onChange={(e) => setVisionModel(e.target.value)}
+                    placeholder="deepseek-flash"
+                    className="input font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="label">
+                  API Key（只写提交；留空表示保持当前密钥不变）
+                </label>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder={
+                    providerView?.apiKeyConfigured
+                      ? `当前已保存：${providerView.apiKeyMasked ?? "***"}（留空不修改）`
+                      : "sk-..."
+                  }
+                  className="input font-mono text-xs"
+                />
+              </div>
+
+              {/* Optional vision provider override */}
+              <div className="rounded-lg border border-line bg-subtle p-3.5">
+                <button
+                  type="button"
+                  onClick={() => setShowVisionOverride((v) => !v)}
+                  className="flex w-full cursor-pointer items-center justify-between text-xs font-medium text-ink-2 hover:text-ink"
+                >
+                  <span>高级：为小票视觉识别单独指定不同 Provider（可选）</span>
+                  {showVisionOverride ? (
+                    <ChevronUp className="h-4 w-4 text-ink-3" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-ink-3" />
+                  )}
+                </button>
+
+                {showVisionOverride ? (
+                  <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="label">视觉 Provider</label>
+                      <select
+                        value={visionProvider}
+                        onChange={(e) =>
+                          setVisionProvider(
+                            e.target.value as ProviderKind | "",
+                          )
+                        }
+                        className="input h-8 text-xs"
+                      >
+                        <option value="">跟随主 Provider</option>
+                        {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map(
+                          (kind) => (
+                            <option key={kind} value={kind}>
+                              {PROVIDER_LABELS[kind]}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label">视觉 Base URL</label>
+                      <input
+                        type="url"
+                        value={visionBaseUrl}
+                        onChange={(e) => setVisionBaseUrl(e.target.value)}
+                        placeholder="留空跟随默认"
+                        className="input h-8 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="label">独立视觉 API Key（可选）</label>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={visionApiKeyInput}
+                        onChange={(e) => setVisionApiKeyInput(e.target.value)}
+                        placeholder={
+                          providerView?.visionApiKeyConfigured
+                            ? `已保存 ${providerView.visionApiKeyMasked ?? "***"}`
+                            : "留空复用主 Key"
+                        }
+                        className="input h-8 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingProvider}
+                  className="btn btn-primary"
+                >
+                  {savingProvider ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  保存模型配置
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Section 4: Privacy & Receipt Image Purge */}
+          <section className="card card-pad space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="section-title">隐私与小票原图清理</h3>
+                <p className="section-desc">
+                  清理已确认或失败草稿对应的本地小票原图文件（待核对中的草稿受保护，已入库食材与历史记录不受影响）。
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={
+                  purgingReceipts ||
+                  !receiptStats ||
+                  receiptStats.purgeableCount === 0
+                }
+                onClick={() => void handlePurgeReceipts()}
+                className="btn btn-danger"
+              >
+                {purgingReceipts ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+                一键清理已确认原图
               </button>
             </div>
-          </form>
-        </section>
 
-        {/* Section 4: Privacy & Receipt Image Purge */}
-        <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-stone-900">
-                隐私与小票原图清理
-              </h3>
-              <p className="mt-0.5 text-xs text-stone-500">
-                清理已确认或失败草稿对应的本地小票原图文件（待核对中的草稿受保护，已入库食材与历史记录不受影响）。
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={
-                purgingReceipts ||
-                !receiptStats ||
-                receiptStats.purgeableCount === 0
-              }
-              onClick={() => void handlePurgeReceipts()}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-45"
-            >
-              {purgingReceipts ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="h-3.5 w-3.5" />
-              )}
-              一键清理已确认原图
-            </button>
-          </div>
-
-          {receiptStats ? (
-            <div className="grid grid-cols-3 gap-2.5 rounded-xl bg-stone-50 p-3 text-center text-xs">
-              <div>
-                <p className="text-stone-500">本地留存原图</p>
-                <p className="mt-0.5 text-sm font-bold text-stone-900">
-                  {receiptStats.unpurgedCount} 张
-                </p>
-                <p className="text-[11px] text-stone-400">
-                  {formatBytes(receiptStats.unpurgedBytes)}
-                </p>
+            {receiptStats ? (
+              <div className="grid grid-cols-3 divide-x divide-line rounded-lg border border-line bg-subtle text-center text-xs">
+                <div className="px-3 py-3">
+                  <p className="text-ink-3">本地留存原图</p>
+                  <p className="stat-value mt-1 text-base">
+                    {receiptStats.unpurgedCount} 张
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink-3 tabular-nums">
+                    {formatBytes(receiptStats.unpurgedBytes)}
+                  </p>
+                </div>
+                <div className="px-3 py-3">
+                  <p className="text-ink-3">当前可安全清理</p>
+                  <p className="stat-value mt-1 text-base text-warn">
+                    {receiptStats.purgeableCount} 张
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink-3 tabular-nums">
+                    {formatBytes(receiptStats.purgeableBytes)}
+                  </p>
+                </div>
+                <div className="px-3 py-3">
+                  <p className="text-ink-3">累计已清理</p>
+                  <p className="stat-value mt-1 text-base text-ok">
+                    {receiptStats.purgedCount} 张
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink-3">元数据已保留</p>
+                </div>
               </div>
-              <div>
-                <p className="text-stone-500">当前可安全清理</p>
-                <p className="mt-0.5 text-sm font-bold text-amber-700">
-                  {receiptStats.purgeableCount} 张
-                </p>
-                <p className="text-[11px] text-stone-400">
-                  {formatBytes(receiptStats.purgeableBytes)}
-                </p>
-              </div>
-              <div>
-                <p className="text-stone-500">累计已清理</p>
-                <p className="mt-0.5 text-sm font-bold text-emerald-700">
-                  {receiptStats.purgedCount} 张
-                </p>
-                <p className="text-[11px] text-stone-400">元数据已保留</p>
-              </div>
-            </div>
-          ) : null}
-        </section>
+            ) : null}
+          </section>
+        </div>
       </div>
     </div>
   );

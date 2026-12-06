@@ -102,7 +102,8 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
           return false;
         }
         if (q.length > 0) {
-          const hay = `${item.name} ${item.category} ${item.notes ?? ""}`.toLowerCase();
+          const hay =
+            `${item.name} ${item.category} ${item.notes ?? ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -160,13 +161,13 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto bg-[#FAF8F5]">
-      <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6">
+    <div className="h-full overflow-y-auto bg-canvas">
+      <div className="page">
         {/* Header & primary actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="page-header">
           <div>
-            <h2 className="text-lg font-bold text-stone-900">食材库存</h2>
-            <p className="text-xs text-stone-500">
+            <h2 className="page-title">食材库存</h2>
+            <p className="page-desc">
               按批次记录采购与保质期，临期食材自动排在前面。
             </p>
           </div>
@@ -174,9 +175,9 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
             <button
               type="button"
               onClick={() => setShowReceiptModal(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700"
+              className="btn btn-primary"
             >
-              <Camera className="h-4 w-4" />
+              <Camera className="h-3.5 w-3.5" />
               拍照/小票录入
             </button>
             <button
@@ -185,9 +186,9 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
                 setEditingItem(null);
                 setShowManualModal(true);
               }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 transition hover:bg-stone-50"
+              className="btn btn-secondary"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
               手动添加
             </button>
           </div>
@@ -195,33 +196,33 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
 
         {/* Toast */}
         {toastMsg ? (
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <div className="notice notice-ok mb-5 text-xs font-medium">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{toastMsg}</span>
           </div>
         ) : null}
 
         {/* Expiring / expired summary banner */}
         {expiredItems.length > 0 || expiringSoonItems.length > 0 ? (
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="mb-5 grid gap-3 sm:grid-cols-2">
             {expiredItems.length > 0 ? (
-              <div className="rounded-2xl border border-rose-200 bg-rose-50/90 p-3.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-800">
-                  <AlertTriangle className="h-4 w-4 text-rose-600" />
+              <div className="notice notice-danger flex-col gap-1">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   已过期 {expiredItems.length} 项（请检查是否可继续食用）
                 </div>
-                <p className="mt-1.5 truncate text-xs text-rose-700">
+                <p className="w-full truncate text-xs opacity-85">
                   {expiredItems.map((i) => i.name).join("、")}
                 </p>
               </div>
             ) : null}
             {expiringSoonItems.length > 0 ? (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-3.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
-                  <Clock className="h-4 w-4 text-amber-600" />
+              <div className="notice notice-warn flex-col gap-1">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
                   3 天内临期 {expiringSoonItems.length} 项（建议优先消耗）
                 </div>
-                <p className="mt-1.5 truncate text-xs text-amber-800">
+                <p className="w-full truncate text-xs opacity-85">
                   {expiringSoonItems.map((i) => i.name).join("、")}
                 </p>
               </div>
@@ -230,28 +231,28 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
         ) : null}
 
         {/* Filters */}
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-stone-200/80 bg-white p-3">
-          <div className="relative min-w-[180px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索食材名或备注..."
-              className="w-full rounded-xl border border-stone-200 bg-stone-50 py-1.5 pr-3 pl-9 text-xs focus:border-amber-500 focus:bg-white focus:outline-none"
+              className="input h-8 bg-subtle pl-8 text-[13px] focus:bg-canvas"
             />
           </div>
 
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap items-center rounded-md border border-line bg-subtle p-0.5">
             {(["all", "fridge", "freezer", "pantry"] as const).map((loc) => (
               <button
                 key={loc}
                 type="button"
                 onClick={() => setLocationFilter(loc)}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`h-7 cursor-pointer rounded px-2.5 text-xs transition-colors ${
                   locationFilter === loc
-                    ? "bg-amber-100 text-amber-900"
-                    : "text-stone-600 hover:bg-stone-100"
+                    ? "bg-canvas font-medium text-ink shadow-2xs"
+                    : "text-ink-2 hover:text-ink"
                 }`}
               >
                 {loc === "all" ? "全部位置" : LOCATION_LABELS[loc]}
@@ -267,7 +268,7 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
                 e.target.value as "in_stock" | "all" | InventoryStatus,
               )
             }
-            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-700 focus:border-amber-500 focus:outline-none"
+            className="input h-8 w-auto bg-canvas py-0 text-xs"
           >
             <option value="in_stock">在库（充足/偏少）</option>
             <option value="all">全部状态</option>
@@ -279,106 +280,103 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
         </div>
 
         {errorMsg ? (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
-            {errorMsg}
+          <div className="notice notice-danger mb-5 text-xs">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{errorMsg}</span>
           </div>
         ) : null}
 
         {/* Inventory list */}
         {loading ? (
-          <div className="flex items-center justify-center py-12 text-sm text-stone-500">
+          <div className="flex items-center justify-center py-16 text-[13px] text-ink-3">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             正在读取库存...
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
-            <p className="text-sm font-medium text-stone-700">
+          <div className="empty">
+            <p className="font-medium text-ink-2">
               {items.length === 0
                 ? "冰箱还是空的"
                 : "当前筛选条件下没有匹配的食材"}
             </p>
-            <p className="mt-1 text-xs text-stone-500">
+            <p className="text-xs text-ink-3">
               {items.length === 0
                 ? "上传一张买菜小票或订单截图，几秒就能批量入库。"
                 : "试试切换存储位置或清空搜索词。"}
             </p>
           </div>
         ) : (
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
             {filteredItems.map((item) => {
               const days = getDaysRemaining(item.expiresAt);
               const isInactive =
                 item.status === "consumed" || item.status === "discarded";
               const expiryBadge =
                 isInactive || days === null ? null : days < 0 ? (
-                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                  <span className="badge badge-danger tabular-nums">
                     已过期 {Math.abs(days)} 天
                   </span>
                 ) : days === 0 ? (
-                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
-                    今天到期
-                  </span>
+                  <span className="badge badge-danger">今天到期</span>
                 ) : days <= 3 ? (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  <span className="badge badge-warn tabular-nums">
                     剩 {days} 天
                   </span>
                 ) : (
-                  <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] text-stone-600">
-                    剩 {days} 天
-                  </span>
+                  <span className="badge tabular-nums">剩 {days} 天</span>
                 );
 
               return (
                 <div
                   key={item.id}
-                  className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-2xs transition ${
+                  className={`card flex flex-col justify-between p-4 transition-colors ${
                     !isInactive && days !== null && days < 0
-                      ? "border-rose-200"
+                      ? "border-danger-strong/30"
                       : !isInactive && days !== null && days <= 3
-                        ? "border-amber-200"
-                        : "border-stone-200/80"
+                        ? "border-warn/35"
+                        : "hover:border-line-strong"
                   }`}
                 >
                   <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-semibold text-stone-900">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-ink">
                           {item.name}
                         </h3>
-                        <p className="mt-0.5 text-xs text-stone-500">
+                        <p className="mt-0.5 text-xs text-ink-3">
                           {LOCATION_LABELS[item.location]} ·{" "}
                           {STATUS_LABELS[item.status]} · 购于{" "}
                           {formatDateShort(item.purchasedAt)}
                         </p>
                       </div>
-                      <span className="shrink-0 rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-bold text-stone-800">
+                      <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-xs font-semibold text-ink tabular-nums">
                         {item.quantity} {item.unit}
                       </span>
                     </div>
 
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
                       {expiryBadge}
                       {item.expiresAt ? (
-                        <span className="text-[11px] text-stone-400">
+                        <span className="text-[11px] text-ink-3 tabular-nums">
                           保质期 {formatDateShort(item.expiresAt)}
                         </span>
                       ) : null}
                     </div>
 
                     {item.notes ? (
-                      <p className="mt-2 rounded-lg bg-stone-50 px-2.5 py-1.5 text-xs text-stone-600">
+                      <p className="mt-2.5 rounded-md bg-subtle px-2.5 py-1.5 text-xs text-ink-2">
                         {item.notes}
                       </p>
                     ) : null}
                   </div>
 
-                  <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-stone-100 pt-2.5">
+                  <div className="mt-3.5 flex items-center justify-end gap-1 border-t border-line pt-2.5">
                     {!isInactive ? (
                       <button
                         type="button"
                         disabled={busyId === item.id}
                         onClick={() => void handleQuickMarkConsumed(item)}
-                        className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-50 disabled:opacity-40"
+                        className="btn btn-ghost btn-sm text-accent hover:bg-accent-soft hover:text-accent"
                       >
                         标为用完
                       </button>
@@ -390,18 +388,18 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
                         setEditingItem(item);
                         setShowManualModal(true);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-stone-600 transition hover:bg-stone-100"
+                      className="btn btn-ghost btn-sm"
                     >
-                      <Pencil className="h-3.5 w-3.5" />
+                      <Pencil className="h-3 w-3" />
                       编辑
                     </button>
                     <button
                       type="button"
                       disabled={busyId === item.id}
                       onClick={() => void handleDelete(item)}
-                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-40"
+                      className="btn btn-ghost btn-sm text-danger-strong hover:bg-danger-soft hover:text-danger-strong"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3 w-3" />
                       删除
                     </button>
                   </div>

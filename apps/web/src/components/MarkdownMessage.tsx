@@ -14,7 +14,7 @@ function renderInline(text: string): ReactNode[] {
     const token = match[0];
     if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(
-        <strong key={key++} className="font-semibold text-stone-900">
+        <strong key={key++} className="font-semibold text-ink">
           {token.slice(2, -2)}
         </strong>,
       );
@@ -22,7 +22,7 @@ function renderInline(text: string): ReactNode[] {
       nodes.push(
         <code
           key={key++}
-          className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[0.85em] text-stone-800"
+          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-ink"
         >
           {token.slice(1, -1)}
         </code>,
@@ -82,26 +82,26 @@ export function MarkdownMessage({ content }: { content: string }) {
       blocks.push(
         <div
           key={key++}
-          className="my-2 overflow-x-auto rounded-lg border border-stone-200"
+          className="my-2.5 overflow-x-auto rounded-lg border border-line"
         >
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="bg-stone-100/80 text-stone-700">
+            <thead className="bg-subtle text-ink-2">
               <tr>
                 {headers.map((h, idx) => (
                   <th
                     key={idx}
-                    className="border-b border-stone-200 px-2.5 py-1.5 font-medium"
+                    className="border-b border-line px-3 py-2 font-medium"
                   >
                     {renderInline(h)}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-stone-100 bg-white">
+            <tbody className="divide-y divide-line bg-canvas">
               {rows.map((row, rIdx) => (
                 <tr key={rIdx}>
                   {row.map((cell, cIdx) => (
-                    <td key={cIdx} className="px-2.5 py-1.5 text-stone-700">
+                    <td key={cIdx} className="px-3 py-2 text-ink-2">
                       {renderInline(cell)}
                     </td>
                   ))}
@@ -121,10 +121,10 @@ export function MarkdownMessage({ content }: { content: string }) {
       const text = headingMatch[2];
       const cls =
         level === 1
-          ? "mt-3 mb-1.5 text-base font-semibold text-stone-900"
+          ? "mt-3.5 mb-1.5 text-[15px] font-semibold tracking-tight text-ink"
           : level === 2
-            ? "mt-2.5 mb-1 text-sm font-semibold text-stone-900"
-            : "mt-2 mb-1 text-sm font-medium text-stone-800";
+            ? "mt-3 mb-1 text-sm font-semibold text-ink"
+            : "mt-2.5 mb-1 text-sm font-medium text-ink";
       blocks.push(
         <p key={key++} className={cls}>
           {renderInline(text)}
@@ -144,7 +144,7 @@ export function MarkdownMessage({ content }: { content: string }) {
       blocks.push(
         <ul
           key={key++}
-          className="my-1.5 list-disc space-y-1 pl-5 text-sm leading-relaxed text-stone-700"
+          className="my-1.5 list-disc space-y-1 pl-5 text-sm leading-relaxed text-ink-2 marker:text-ink-3"
         >
           {items.map((item, idx) => (
             <li key={idx}>{renderInline(item)}</li>
@@ -164,7 +164,7 @@ export function MarkdownMessage({ content }: { content: string }) {
       blocks.push(
         <ol
           key={key++}
-          className="my-1.5 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-stone-700"
+          className="my-1.5 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-ink-2 marker:text-ink-3"
         >
           {items.map((item, idx) => (
             <li key={idx}>{renderInline(item)}</li>
@@ -196,12 +196,12 @@ export function MarkdownMessage({ content }: { content: string }) {
     blocks.push(
       <p
         key={key++}
-        className="my-1 whitespace-pre-wrap text-sm leading-relaxed text-stone-800"
+        className="my-1 whitespace-pre-wrap text-sm leading-relaxed text-ink"
       >
         {renderInline(paraLines.join("\n"))}
       </p>,
     );
   }
 
-  return <div className="space-y-0.5">{blocks}</div>;
+  return <div className="space-y-1">{blocks}</div>;
 }
