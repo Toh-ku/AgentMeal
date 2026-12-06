@@ -161,8 +161,8 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-canvas">
-      <div className="page">
+    <div className="relative h-full overflow-y-auto bg-canvas">
+      <div className="page pb-24 md:pb-10">
         {/* Header & primary actions */}
         <div className="page-header">
           <div>
@@ -175,7 +175,7 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
             <button
               type="button"
               onClick={() => setShowReceiptModal(true)}
-              className="btn btn-primary"
+              className="btn btn-primary hidden md:inline-flex"
             >
               <Camera className="h-3.5 w-3.5" />
               拍照/小票录入
@@ -231,52 +231,54 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
         ) : null}
 
         {/* Filters */}
-        <div className="mb-5 flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
+        <div className="mb-5 flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:gap-2">
+          <div className="relative w-full md:min-w-[200px] md:flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-ink-3 md:left-3.5 md:h-3.5 md:w-3.5" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索食材名或备注..."
-              className="input h-8 bg-subtle pl-8 text-[13px] focus:bg-canvas"
+              className="input h-10 rounded-full bg-muted pl-10 focus:bg-canvas md:h-9 md:pl-9 md:text-[13.5px]"
             />
           </div>
 
-          <div className="flex flex-wrap items-center rounded-md border border-line bg-subtle p-0.5">
-            {(["all", "fridge", "freezer", "pantry"] as const).map((loc) => (
-              <button
-                key={loc}
-                type="button"
-                onClick={() => setLocationFilter(loc)}
-                className={`h-7 cursor-pointer rounded px-2.5 text-xs transition-colors ${
-                  locationFilter === loc
-                    ? "bg-canvas font-medium text-ink shadow-2xs"
-                    : "text-ink-2 hover:text-ink"
-                }`}
-              >
-                {loc === "all" ? "全部位置" : LOCATION_LABELS[loc]}
-              </button>
-            ))}
-          </div>
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto md:overflow-visible">
+            <div className="flex shrink-0 items-center rounded-full bg-muted p-1">
+              {(["all", "fridge", "freezer", "pantry"] as const).map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => setLocationFilter(loc)}
+                  className={`h-8 shrink-0 cursor-pointer rounded-full px-3 text-xs whitespace-nowrap transition-colors md:h-7 md:px-3 ${
+                    locationFilter === loc
+                      ? "bg-canvas font-medium text-ink shadow-2xs"
+                      : "text-ink-2 hover:text-ink"
+                  }`}
+                >
+                  {loc === "all" ? "全部位置" : LOCATION_LABELS[loc]}
+                </button>
+              ))}
+            </div>
 
-          <select
-            aria-label="按库存状态筛选"
-            value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(
-                e.target.value as "in_stock" | "all" | InventoryStatus,
-              )
-            }
-            className="input h-8 w-auto bg-canvas py-0 text-xs"
-          >
-            <option value="in_stock">在库（充足/偏少）</option>
-            <option value="all">全部状态</option>
-            <option value="active">仅充足</option>
-            <option value="low">仅偏少</option>
-            <option value="consumed">已用完</option>
-            <option value="discarded">已丢弃</option>
-          </select>
+            <select
+              aria-label="按库存状态筛选"
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(
+                  e.target.value as "in_stock" | "all" | InventoryStatus,
+                )
+              }
+              className="input h-9 w-auto shrink-0 rounded-full bg-canvas py-0 text-xs md:h-9"
+            >
+              <option value="in_stock">在库（充足/偏少）</option>
+              <option value="all">全部状态</option>
+              <option value="active">仅充足</option>
+              <option value="low">仅偏少</option>
+              <option value="consumed">已用完</option>
+              <option value="discarded">已丢弃</option>
+            </select>
+          </div>
         </div>
 
         {errorMsg ? (
@@ -409,6 +411,16 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
           </div>
         )}
       </div>
+
+      {/* Mobile thumb-zone primary action */}
+      <button
+        type="button"
+        onClick={() => setShowReceiptModal(true)}
+        className="btn btn-primary fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-5 text-sm shadow-lg md:hidden"
+      >
+        <Camera className="h-4 w-4" />
+        拍照/小票录入
+      </button>
 
       {showManualModal ? (
         <ManualInventoryModal

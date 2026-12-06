@@ -22,7 +22,7 @@ function renderInline(text: string): ReactNode[] {
       nodes.push(
         <code
           key={key++}
-          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-ink"
+          className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-ink"
         >
           {token.slice(1, -1)}
         </code>,
@@ -66,7 +66,7 @@ export function MarkdownMessage({ content }: { content: string }) {
       continue;
     }
 
-    // Markdown table
+    // Markdown table (ChatGPT clean horizontal-rule table)
     if (
       trimmed.includes("|") &&
       i + 1 < lines.length &&
@@ -82,15 +82,15 @@ export function MarkdownMessage({ content }: { content: string }) {
       blocks.push(
         <div
           key={key++}
-          className="my-2.5 overflow-x-auto rounded-lg border border-line"
+          className="my-3.5 overflow-x-auto rounded-xl border border-line"
         >
-          <table className="w-full border-collapse text-left text-xs">
-            <thead className="bg-subtle text-ink-2">
+          <table className="w-full border-collapse text-left text-[13.5px]">
+            <thead className="bg-subtle text-ink">
               <tr>
                 {headers.map((h, idx) => (
                   <th
                     key={idx}
-                    className="border-b border-line px-3 py-2 font-medium"
+                    className="border-b border-line px-3.5 py-2.5 font-semibold"
                   >
                     {renderInline(h)}
                   </th>
@@ -101,7 +101,7 @@ export function MarkdownMessage({ content }: { content: string }) {
               {rows.map((row, rIdx) => (
                 <tr key={rIdx}>
                   {row.map((cell, cIdx) => (
-                    <td key={cIdx} className="px-3 py-2 text-ink-2">
+                    <td key={cIdx} className="px-3.5 py-2.5 text-ink-2">
                       {renderInline(cell)}
                     </td>
                   ))}
@@ -121,10 +121,10 @@ export function MarkdownMessage({ content }: { content: string }) {
       const text = headingMatch[2];
       const cls =
         level === 1
-          ? "mt-3.5 mb-1.5 text-[15px] font-semibold tracking-tight text-ink"
+          ? "mt-5 mb-2 text-[19px] font-semibold tracking-[-0.02em] text-ink"
           : level === 2
-            ? "mt-3 mb-1 text-sm font-semibold text-ink"
-            : "mt-2.5 mb-1 text-sm font-medium text-ink";
+            ? "mt-4 mb-1.5 text-[16.5px] font-semibold tracking-[-0.015em] text-ink"
+            : "mt-3.5 mb-1 text-[15.5px] font-semibold text-ink";
       blocks.push(
         <p key={key++} className={cls}>
           {renderInline(text)}
@@ -144,7 +144,7 @@ export function MarkdownMessage({ content }: { content: string }) {
       blocks.push(
         <ul
           key={key++}
-          className="my-1.5 list-disc space-y-1 pl-5 text-sm leading-relaxed text-ink-2 marker:text-ink-3"
+          className="my-2.5 list-disc space-y-1.5 pl-5 text-[15.5px] leading-[1.7] text-ink marker:text-ink-3"
         >
           {items.map((item, idx) => (
             <li key={idx}>{renderInline(item)}</li>
@@ -164,7 +164,7 @@ export function MarkdownMessage({ content }: { content: string }) {
       blocks.push(
         <ol
           key={key++}
-          className="my-1.5 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-ink-2 marker:text-ink-3"
+          className="my-2.5 list-decimal space-y-1.5 pl-5 text-[15.5px] leading-[1.7] text-ink marker:font-medium marker:text-ink-2"
         >
           {items.map((item, idx) => (
             <li key={idx}>{renderInline(item)}</li>
@@ -196,7 +196,7 @@ export function MarkdownMessage({ content }: { content: string }) {
     blocks.push(
       <p
         key={key++}
-        className="my-1 whitespace-pre-wrap text-sm leading-relaxed text-ink"
+        className="my-2 whitespace-pre-wrap text-[15.5px] leading-[1.7] text-ink"
       >
         {renderInline(paraLines.join("\n"))}
       </p>,

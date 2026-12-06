@@ -160,6 +160,7 @@ export function ReceiptIntakeModal({
   return (
     <div className="modal-backdrop">
       <div className="modal-panel">
+        <div className="modal-handle" />
         {/* Header */}
         <div className="modal-header">
           <div>
@@ -190,7 +191,7 @@ export function ReceiptIntakeModal({
                   type="button"
                   disabled={uploading}
                   onClick={() => setSourceType("receipt_photo")}
-                  className={`flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-45 ${
+                  className={`flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors active:scale-[0.99] disabled:opacity-45 md:h-10 ${
                     sourceType === "receipt_photo"
                       ? "border-ink bg-subtle text-ink"
                       : "border-line bg-canvas text-ink-2 hover:border-line-strong hover:text-ink"
@@ -203,7 +204,7 @@ export function ReceiptIntakeModal({
                   type="button"
                   disabled={uploading}
                   onClick={() => setSourceType("app_order_screenshot")}
-                  className={`flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-45 ${
+                  className={`flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors active:scale-[0.99] disabled:opacity-45 md:h-10 ${
                     sourceType === "app_order_screenshot"
                       ? "border-ink bg-subtle text-ink"
                       : "border-line bg-canvas text-ink-2 hover:border-line-strong hover:text-ink"
@@ -360,9 +361,9 @@ export function ReceiptIntakeModal({
                             updateRow(row.id, { name: e.target.value })
                           }
                           placeholder="食材名"
-                          className="input col-span-2 h-8 px-2.5 text-xs sm:col-span-2"
+                          className="input col-span-2 h-10 px-3 text-base sm:col-span-2 md:h-8 md:px-2.5 md:text-xs"
                         />
-                        <div className="flex gap-1.5">
+                        <div className="col-span-2 flex gap-2 sm:col-span-1 sm:gap-1.5">
                           <input
                             type="number"
                             step="any"
@@ -371,7 +372,7 @@ export function ReceiptIntakeModal({
                             onChange={(e) =>
                               updateRow(row.id, { quantity: e.target.value })
                             }
-                            className="input h-8 w-16 px-2 text-xs tabular-nums"
+                            className="input h-10 flex-1 px-2.5 text-base tabular-nums sm:w-16 sm:flex-none md:h-8 md:px-2 md:text-xs"
                           />
                           <input
                             type="text"
@@ -379,7 +380,7 @@ export function ReceiptIntakeModal({
                             onChange={(e) =>
                               updateRow(row.id, { unit: e.target.value })
                             }
-                            className="input h-8 w-14 px-2 text-xs"
+                            className="input h-10 w-24 px-2.5 text-base sm:w-14 md:h-8 md:px-2 md:text-xs"
                           />
                         </div>
                         <select
@@ -389,7 +390,7 @@ export function ReceiptIntakeModal({
                               location: e.target.value as StorageLocation,
                             })
                           }
-                          className="input h-8 px-2 text-xs"
+                          className="input h-10 px-2.5 text-base md:h-8 md:px-2 md:text-xs"
                         >
                           {(
                             Object.keys(LOCATION_LABELS) as StorageLocation[]
@@ -406,7 +407,7 @@ export function ReceiptIntakeModal({
                             updateRow(row.id, { expiresDate: e.target.value })
                           }
                           title="保质期"
-                          className="input h-8 px-2 text-xs"
+                          className="input h-10 px-2.5 text-base md:h-8 md:px-2 md:text-xs"
                         />
                       </div>
                     </div>

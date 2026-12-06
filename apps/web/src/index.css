@@ -1,47 +1,49 @@
 @import "tailwindcss";
 
 /*
- * AgentMeal 极简设计系统（Minimal Design System）
+ * AgentMeal 设计系统（参考 ChatGPT PC & Mobile 视觉规范）
  *
- * 原则：大量留白、中性色为主、单一强调色、细边框代替阴影。
- * 所有页面统一使用下方语义 Token 与组件类，避免在视图里散落硬编码色值。
+ * 原则：纯白画布、#f9f9f9 侧栏与 #f4f4f4 柔和灰胶囊、#0d0d0d 锐利主字色、
+ *       克制的 #10a37f 翡翠强调色、圆角胶囊按钮（rounded-full）与 15.5–16px 舒适阅读排版。
  */
 
 @theme {
   --font-sans:
-    "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui,
-    -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    "Inter", "Noto Sans SC", ui-sans-serif, -apple-system, BlinkMacSystemFont,
+    "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei",
+    Helvetica, Arial, sans-serif;
   --font-mono:
-    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    monospace;
 
-  /* 表面 Surface */
+  /* 表面 Surface（ChatGPT Light） */
   --color-canvas: #ffffff;
-  --color-subtle: #fafafa;
-  --color-muted: #f4f4f5;
-  --color-hover: #efeff1;
+  --color-subtle: #f9f9f9;
+  --color-muted: #f4f4f4;
+  --color-hover: #ececec;
 
-  /* 线条 Line */
-  --color-line: #e8e8eb;
-  --color-line-strong: #d4d4d8;
+  /* 线条 Line（极细低对比描边） */
+  --color-line: #ebebeb;
+  --color-line-strong: #d9d9d9;
 
   /* 文字 Ink */
-  --color-ink: #18181b;
-  --color-ink-2: #52525b;
-  --color-ink-3: #a1a1aa;
+  --color-ink: #0d0d0d;
+  --color-ink-2: #5d5d5d;
+  --color-ink-3: #8f8f8f;
 
-  /* 强调色 Accent（克制使用：焦点、激活态、链接） */
-  --color-accent: #2f7a55;
-  --color-accent-soft: #eef6f1;
+  /* 强调色 Accent（ChatGPT Emerald） */
+  --color-accent: #10a37f;
+  --color-accent-soft: #eefaf6;
 
   /* 状态色 Status */
   --color-danger: #c2410c;
-  --color-danger-strong: #b91c1c;
+  --color-danger-strong: #dc2626;
   --color-danger-soft: #fef2f2;
-  --color-warn: #a16207;
-  --color-warn-soft: #fefce8;
-  --color-ok: #15803d;
-  --color-ok-soft: #f0fdf4;
-  --color-info: #1d4ed8;
+  --color-warn: #b45309;
+  --color-warn-soft: #fffbeb;
+  --color-ok: #10a37f;
+  --color-ok-soft: #eefaf6;
+  --color-info: #2563eb;
   --color-info-soft: #eff6ff;
 }
 
@@ -50,17 +52,20 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
   }
 
   body {
     font-family: var(--font-sans);
-    font-size: 14px;
-    line-height: 1.55;
+    font-size: 15px;
+    line-height: 1.6;
     background-color: var(--color-canvas);
     color: var(--color-ink);
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    font-feature-settings: "cv11", "ss01";
+    text-rendering: optimizeLegibility;
   }
 
   ::selection {
@@ -76,13 +81,13 @@
 @layer components {
   /* ---------- 布局 Layout ---------- */
   .page {
-    @apply mx-auto w-full max-w-4xl px-4 py-6 md:px-10 md:py-10;
+    @apply mx-auto w-full max-w-4xl px-4 pt-5 pb-10 md:px-10 md:py-10;
   }
   .page-header {
-    @apply mb-6 flex flex-wrap items-end justify-between gap-3 md:mb-8;
+    @apply mb-5 flex flex-wrap items-end justify-between gap-3 md:mb-8;
   }
   .page-title {
-    @apply text-xl font-semibold tracking-tight text-ink md:text-2xl;
+    @apply text-xl font-semibold tracking-[-0.02em] text-ink md:text-2xl;
   }
   .page-desc {
     @apply mt-1 text-sm text-ink-2;
@@ -91,35 +96,35 @@
     @apply mb-8;
   }
   .section-title {
-    @apply text-[13px] font-semibold text-ink;
+    @apply text-[15px] font-semibold tracking-[-0.01em] text-ink;
   }
   .section-desc {
-    @apply mt-0.5 text-xs text-ink-3;
+    @apply mt-0.5 text-xs text-ink-2;
   }
 
   /* ---------- 容器 Card ---------- */
   .card {
-    @apply rounded-lg border border-line bg-canvas;
+    @apply rounded-2xl border border-line bg-canvas;
   }
   .card-pad {
-    @apply p-4 md:p-5;
+    @apply p-4 md:p-6;
   }
   .card-row {
-    @apply flex items-center justify-between gap-3 border-b border-line px-4 py-3 last:border-b-0;
+    @apply flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 last:border-b-0;
   }
   .divider {
     @apply h-px w-full bg-line;
   }
 
-  /* ---------- 按钮 Button ---------- */
+  /* ---------- 按钮 Button（ChatGPT 风格胶囊按钮） ---------- */
   .btn {
-    @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-medium whitespace-nowrap transition-colors select-none focus-visible:ring-2 focus-visible:ring-accent/30 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45;
+    @apply inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-sm font-medium whitespace-nowrap transition-[background-color,border-color,color,transform] select-none active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ink/20 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40 md:h-9 md:px-4 md:text-[13.5px];
   }
   .btn-primary {
     @apply bg-ink text-white hover:bg-ink/85;
   }
   .btn-secondary {
-    @apply border border-line bg-canvas text-ink hover:border-line-strong hover:bg-subtle;
+    @apply border border-line-strong bg-canvas text-ink hover:bg-muted;
   }
   .btn-ghost {
     @apply text-ink-2 hover:bg-muted hover:text-ink;
@@ -131,13 +136,13 @@
     @apply bg-accent text-white hover:bg-accent/90;
   }
   .btn-sm {
-    @apply h-7 gap-1 px-2.5 text-xs;
+    @apply h-9 gap-1 px-3 text-xs md:h-8 md:px-3;
   }
   .btn-lg {
-    @apply h-10 px-4 text-sm;
+    @apply h-11 px-5 text-sm md:h-11;
   }
   .btn-icon {
-    @apply h-8 w-8 px-0;
+    @apply h-10 w-10 px-0 md:h-9 md:w-9;
   }
 
   /* ---------- 表单 Form ---------- */
@@ -148,18 +153,18 @@
     @apply mt-1 text-xs text-ink-3;
   }
   .input {
-    @apply h-9 w-full rounded-md border border-line bg-canvas px-3 text-sm text-ink transition-colors outline-none placeholder:text-ink-3 hover:border-line-strong focus:border-ink-3 focus:ring-2 focus:ring-accent/15 disabled:cursor-not-allowed disabled:bg-subtle disabled:text-ink-3;
+    @apply h-11 w-full rounded-xl border border-line-strong/80 bg-canvas px-3.5 text-base text-ink transition-colors outline-none placeholder:text-ink-3 hover:border-line-strong focus:border-ink/40 focus:ring-2 focus:ring-ink/8 disabled:cursor-not-allowed disabled:bg-subtle disabled:text-ink-3 md:h-10 md:px-3.5 md:text-sm;
   }
   textarea.input {
-    @apply h-auto py-2 leading-relaxed;
+    @apply h-auto py-2.5 leading-relaxed;
   }
   .checkbox {
-    @apply h-4 w-4 cursor-pointer rounded border-line-strong accent-ink;
+    @apply h-5 w-5 cursor-pointer rounded border-line-strong accent-ink md:h-4 md:w-4;
   }
 
   /* ---------- 标签 Badge / Chip ---------- */
   .badge {
-    @apply inline-flex h-5 items-center gap-1 rounded px-1.5 text-[11px] font-medium whitespace-nowrap bg-muted text-ink-2;
+    @apply inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium whitespace-nowrap bg-muted text-ink-2;
   }
   .badge-accent {
     @apply bg-accent-soft text-accent;
@@ -177,12 +182,12 @@
     @apply bg-info-soft text-info;
   }
   .chip {
-    @apply inline-flex h-7 items-center gap-1 rounded-full border border-line bg-canvas pr-1 pl-2.5 text-xs text-ink-2;
+    @apply inline-flex h-8 items-center gap-1 rounded-full border border-line bg-canvas pr-1.5 pl-3 text-xs text-ink-2 md:h-7 md:pr-1.5 md:pl-2.5;
   }
 
   /* ---------- 提示条 Notice ---------- */
   .notice {
-    @apply flex items-start gap-2 rounded-md border border-line bg-subtle px-3 py-2.5 text-[13px] text-ink-2;
+    @apply flex items-start gap-2.5 rounded-2xl border border-line bg-subtle px-4 py-3 text-[13.5px] text-ink-2;
   }
   .notice-ok {
     @apply border-ok/20 bg-ok-soft text-ok;
@@ -194,12 +199,15 @@
     @apply border-danger-strong/20 bg-danger-soft text-danger-strong;
   }
 
-  /* ---------- 弹窗 Modal ---------- */
+  /* ---------- 弹窗 Modal / Bottom Sheet ---------- */
   .modal-backdrop {
-    @apply fixed inset-0 z-50 flex items-end justify-center bg-black/25 backdrop-blur-[2px] md:items-center md:p-6;
+    @apply fixed inset-0 z-50 flex items-end justify-center bg-black/35 backdrop-blur-[2px] md:items-center md:p-6;
   }
   .modal-panel {
-    @apply flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-xl border border-line bg-canvas shadow-2xl md:max-w-2xl md:rounded-xl;
+    @apply flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-line bg-canvas shadow-2xl md:max-h-[88vh] md:max-w-2xl md:rounded-2xl;
+  }
+  .modal-handle {
+    @apply mx-auto mt-2.5 mb-0.5 h-1 w-9 shrink-0 rounded-full bg-line-strong md:hidden;
   }
   .modal-header {
     @apply flex items-start justify-between gap-3 border-b border-line px-5 py-4;
@@ -208,17 +216,24 @@
     @apply min-h-0 flex-1 overflow-y-auto px-5 py-4;
   }
   .modal-footer {
-    @apply flex items-center justify-end gap-2 border-t border-line bg-subtle px-5 py-3;
+    @apply flex items-center justify-end gap-2 border-t border-line bg-subtle px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:py-3.5;
   }
 
   /* ---------- 其他 ---------- */
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
   .kbd {
     @apply inline-flex h-5 min-w-5 items-center justify-center rounded border border-line bg-subtle px-1 font-mono text-[10px] text-ink-3;
   }
   .empty {
-    @apply flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line px-6 py-12 text-center text-sm text-ink-3;
+    @apply flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong px-6 py-12 text-center text-sm text-ink-3;
   }
   .stat-value {
-    @apply text-lg font-semibold tracking-tight text-ink tabular-nums;
+    @apply text-xl font-semibold tracking-[-0.02em] text-ink tabular-nums;
   }
 }

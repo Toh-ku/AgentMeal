@@ -136,7 +136,7 @@ function TagEditor({
             }
           }}
           placeholder={placeholder}
-          className="input h-8 flex-1 text-xs"
+          className="input h-10 flex-1 text-base md:h-8 md:text-xs"
         />
         <button
           type="button"
@@ -397,6 +397,29 @@ export function ProfileSettingsView({
           </div>
         </div>
 
+        {/* Mobile quick-jump anchor bar */}
+        <div className="no-scrollbar sticky top-0 z-20 -mx-4 mb-5 flex items-center gap-1.5 overflow-x-auto border-y border-line bg-canvas/95 px-4 py-2 backdrop-blur-md md:hidden">
+          {[
+            { id: "section-profile", label: "饮食画像" },
+            { id: "section-meals", label: "餐食记录" },
+            { id: "section-provider", label: "额度与 Key" },
+            { id: "section-privacy", label: "原图清理" },
+          ].map((nav) => (
+            <button
+              key={nav.id}
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById(nav.id)
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+              className="h-8 shrink-0 cursor-pointer rounded-full border border-line bg-subtle px-3 text-xs font-medium text-ink-2 transition-colors active:bg-muted"
+            >
+              {nav.label}
+            </button>
+          ))}
+        </div>
+
         {toastMsg ? (
           <div className="notice notice-ok mb-5 text-xs font-medium">
             <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -414,7 +437,7 @@ export function ProfileSettingsView({
         <div className="space-y-6">
           {/* Section 1: User Profile & Allergen Redline */}
           {profile ? (
-            <section className="card card-pad space-y-5">
+            <section id="section-profile" className="card card-pad scroll-mt-14 space-y-5">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h3 className="section-title">饮食画像与安全红线</h3>
@@ -531,7 +554,7 @@ export function ProfileSettingsView({
                               : [...profile.appliances, app],
                           })
                         }
-                        className={`h-7 cursor-pointer rounded-full border px-3 text-xs font-medium transition-colors ${
+                        className={`h-9 cursor-pointer rounded-full border px-3.5 text-xs font-medium transition-colors active:scale-95 md:h-7 md:px-3 ${
                           active
                             ? "border-ink bg-ink text-white"
                             : "border-line bg-canvas text-ink-2 hover:border-line-strong hover:text-ink"
@@ -565,7 +588,7 @@ export function ProfileSettingsView({
                         key={stapleName}
                         type="button"
                         onClick={() => toggleStaple(stapleName)}
-                        className={`h-7 cursor-pointer rounded-full border px-3 text-xs font-medium transition-colors ${
+                        className={`h-9 cursor-pointer rounded-full border px-3.5 text-xs font-medium transition-colors active:scale-95 md:h-7 md:px-3 ${
                           active
                             ? "border-accent/30 bg-accent-soft text-accent"
                             : "border-line bg-canvas text-ink-3 hover:border-line-strong hover:text-ink-2"
@@ -589,7 +612,7 @@ export function ProfileSettingsView({
                       }
                     }}
                     placeholder="补充其他常备调料（如豆瓣酱、黑胡椒）"
-                    className="input h-8 flex-1 text-xs"
+                    className="input h-10 flex-1 text-base md:h-8 md:text-xs"
                   />
                   <button
                     type="button"
@@ -604,7 +627,7 @@ export function ProfileSettingsView({
           ) : null}
 
           {/* Section 2: Recent Meal Logs */}
-          <section className="card card-pad space-y-4">
+          <section id="section-meals" className="card card-pad scroll-mt-14 space-y-4">
             <div className="flex items-center gap-2">
               <Utensils className="h-4 w-4 text-ink-3" strokeWidth={1.75} />
               <h3 className="section-title">近 14 天餐食记录</h3>
@@ -612,19 +635,19 @@ export function ProfileSettingsView({
 
             <form
               onSubmit={(e) => void handleAddMealLog(e)}
-              className="grid gap-2 sm:grid-cols-6"
+              className="grid gap-2.5 sm:grid-cols-6 md:gap-2"
             >
               <input
                 type="text"
                 value={mealTitle}
                 onChange={(e) => setMealTitle(e.target.value)}
                 placeholder="补录一餐菜名（如：番茄炒蛋）"
-                className="input h-8 text-xs sm:col-span-2"
+                className="input h-10 text-base sm:col-span-2 md:h-8 md:text-xs"
               />
               <select
                 value={mealSlot}
                 onChange={(e) => setMealSlot(e.target.value as MealSlot)}
-                className="input h-8 px-2.5 text-xs"
+                className="input h-10 px-3 text-base md:h-8 md:px-2.5 md:text-xs"
               >
                 {(Object.keys(MEAL_SLOT_LABELS) as MealSlot[]).map((slot) => (
                   <option key={slot} value={slot}>
@@ -637,7 +660,7 @@ export function ProfileSettingsView({
                 value={mealNotes}
                 onChange={(e) => setMealNotes(e.target.value)}
                 placeholder="备注（可选）"
-                className="input h-8 text-xs sm:col-span-2"
+                className="input h-10 text-base sm:col-span-2 md:h-8 md:text-xs"
               />
               <button
                 type="submit"
@@ -695,7 +718,7 @@ export function ProfileSettingsView({
           </section>
 
           {/* Section 3: Model Quota & Optional Personal BYOK Provider Settings */}
-          <section className="card card-pad space-y-4">
+          <section id="section-provider" className="card card-pad scroll-mt-14 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-ink-3" strokeWidth={1.75} />
@@ -817,7 +840,7 @@ export function ProfileSettingsView({
                     onChange={(e) =>
                       setProviderKind(e.target.value as ProviderKind)
                     }
-                    className="input text-xs"
+                    className="input text-base md:text-xs"
                   >
                     {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map(
                       (kind) => (
@@ -837,7 +860,7 @@ export function ProfileSettingsView({
                     value={baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
                     placeholder="https://api.deepseek.com"
-                    className="input text-xs"
+                    className="input text-base md:text-xs"
                   />
                 </div>
               </div>
@@ -851,7 +874,7 @@ export function ProfileSettingsView({
                     value={chatModel}
                     onChange={(e) => setChatModel(e.target.value)}
                     placeholder="deepseek-chat"
-                    className="input font-mono text-xs"
+                    className="input font-mono text-base md:text-xs"
                   />
                 </div>
                 <div>
@@ -862,7 +885,7 @@ export function ProfileSettingsView({
                     value={visionModel}
                     onChange={(e) => setVisionModel(e.target.value)}
                     placeholder="deepseek-flash"
-                    className="input font-mono text-xs"
+                    className="input font-mono text-base md:text-xs"
                   />
                 </div>
               </div>
@@ -881,7 +904,7 @@ export function ProfileSettingsView({
                       ? `当前已保存：${providerView.apiKeyMasked ?? "***"}（留空不修改）`
                       : "sk-..."
                   }
-                  className="input font-mono text-xs"
+                  className="input font-mono text-base md:text-xs"
                 />
               </div>
 
@@ -956,7 +979,7 @@ export function ProfileSettingsView({
                 <button
                   type="submit"
                   disabled={savingProvider}
-                  className="btn btn-primary"
+                  className="btn btn-primary w-full sm:w-auto"
                 >
                   {savingProvider ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -970,7 +993,7 @@ export function ProfileSettingsView({
           </section>
 
           {/* Section 4: Privacy & Receipt Image Purge */}
-          <section className="card card-pad space-y-4">
+          <section id="section-privacy" className="card card-pad scroll-mt-14 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="section-title">隐私与小票原图清理</h3>

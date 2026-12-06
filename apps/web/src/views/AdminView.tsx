@@ -267,6 +267,29 @@ export function AdminView({
           </button>
         </div>
 
+        {/* Mobile quick-jump anchor bar */}
+        <div className="no-scrollbar sticky top-0 z-20 -mx-4 mb-5 flex items-center gap-1.5 overflow-x-auto border-y border-line bg-canvas/95 px-4 py-2 backdrop-blur-md md:hidden">
+          {[
+            { id: "admin-overview", label: "概览" },
+            { id: "admin-shared", label: "共享 Key" },
+            { id: "admin-invites", label: "邀请码" },
+            { id: "admin-users", label: "用户列表" },
+          ].map((nav) => (
+            <button
+              key={nav.id}
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById(nav.id)
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+              className="h-8 shrink-0 cursor-pointer rounded-full border border-line bg-subtle px-3 text-xs font-medium text-ink-2 transition-colors active:bg-muted"
+            >
+              {nav.label}
+            </button>
+          ))}
+        </div>
+
         {toastMsg ? (
           <div className="notice notice-ok mb-5 text-xs font-medium">
             <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -284,7 +307,7 @@ export function AdminView({
         <div className="space-y-6">
           {/* Section 1: Overview stats */}
           {overview ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div id="admin-overview" className="grid scroll-mt-14 grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="card card-pad">
                 <div className="flex items-center gap-1.5 text-xs text-ink-3">
                   <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -324,7 +347,7 @@ export function AdminView({
           ) : null}
 
           {/* Section 2: Shared Provider Key */}
-          <section className="card card-pad space-y-4">
+          <section id="admin-shared" className="card card-pad scroll-mt-14 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="section-title">
@@ -356,7 +379,7 @@ export function AdminView({
                   onChange={(e) =>
                     setProviderKind(e.target.value as ProviderKind)
                   }
-                  className="input text-xs"
+                  className="input text-base md:text-xs"
                 >
                   {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map((k) => (
                     <option key={k} value={k}>
@@ -372,7 +395,7 @@ export function AdminView({
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                   placeholder="https://api.deepseek.com"
-                  className="input text-xs"
+                  className="input text-base md:text-xs"
                 />
               </div>
               <div>
@@ -382,7 +405,7 @@ export function AdminView({
                   required
                   value={chatModel}
                   onChange={(e) => setChatModel(e.target.value)}
-                  className="input font-mono text-xs"
+                  className="input font-mono text-base md:text-xs"
                 />
               </div>
               <div>
@@ -392,14 +415,14 @@ export function AdminView({
                   required
                   value={visionModel}
                   onChange={(e) => setVisionModel(e.target.value)}
-                  className="input font-mono text-xs"
+                  className="input font-mono text-base md:text-xs"
                 />
               </div>
               <div className="sm:col-span-2">
                 <label htmlFor="admin-shared-api-key" className="label">
                   共享 API Key（只写提交，留空保持当前密钥不变）
                 </label>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
                   <input
                     id="admin-shared-api-key"
                     type="password"
@@ -411,12 +434,12 @@ export function AdminView({
                         ? `当前已保存：${sharedView.apiKeyMasked ?? "***"}`
                         : "sk-..."
                     }
-                    className="input min-w-[220px] flex-1 font-mono text-xs"
+                    className="input min-w-0 flex-1 font-mono text-base md:text-xs"
                   />
                   <button
                     type="submit"
                     disabled={savingShared}
-                    className="btn btn-primary h-9 px-4"
+                    className="btn btn-primary w-full px-4 sm:w-auto md:h-9"
                   >
                     {savingShared ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -431,7 +454,7 @@ export function AdminView({
           </section>
 
           {/* Section 3: Invite Codes */}
-          <section className="card card-pad space-y-4">
+          <section id="admin-invites" className="card card-pad scroll-mt-14 space-y-4">
             <div>
               <h3 className="section-title">邀请码管理</h3>
               <p className="section-desc">
@@ -441,7 +464,7 @@ export function AdminView({
 
             <form
               onSubmit={(e) => void handleCreateInvite(e)}
-              className="grid gap-2.5 sm:grid-cols-6"
+              className="grid grid-cols-2 gap-2.5 sm:grid-cols-6"
             >
               <div>
                 <label htmlFor="invite-max-uses" className="label">
@@ -454,7 +477,7 @@ export function AdminView({
                   max={1000}
                   value={maxUses}
                   onChange={(e) => setMaxUses(e.target.value)}
-                  className="input h-8 text-xs tabular-nums"
+                  className="input h-10 text-base tabular-nums md:h-8 md:text-xs"
                 />
               </div>
               <div>
@@ -468,10 +491,10 @@ export function AdminView({
                   max={365}
                   value={expiresInDays}
                   onChange={(e) => setExpiresInDays(e.target.value)}
-                  className="input h-8 text-xs tabular-nums"
+                  className="input h-10 text-base tabular-nums md:h-8 md:text-xs"
                 />
               </div>
-              <div className="sm:col-span-3">
+              <div className="col-span-2 sm:col-span-3">
                 <label htmlFor="invite-note" className="label">
                   备注（可选）
                 </label>
@@ -481,10 +504,10 @@ export function AdminView({
                   value={inviteNote}
                   onChange={(e) => setInviteNote(e.target.value)}
                   placeholder="例如：家人群 / 朋友试用"
-                  className="input h-8 text-xs"
+                  className="input h-10 text-base md:h-8 md:text-xs"
                 />
               </div>
-              <div className="flex items-end">
+              <div className="col-span-2 flex items-end sm:col-span-1">
                 <button
                   type="submit"
                   disabled={creatingInvite}
@@ -584,7 +607,7 @@ export function AdminView({
           </section>
 
           {/* Section 4: User Ops Table */}
-          <section className="card card-pad space-y-4">
+          <section id="admin-users" className="card card-pad scroll-mt-14 space-y-4">
             <div>
               <h3 className="section-title">用户列表、磁盘占用与每日配额</h3>
               <p className="section-desc">
@@ -604,7 +627,7 @@ export function AdminView({
                   <div
                     key={u.id}
                     data-testid={`admin-user-row-${u.username}`}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-xs"
+                    className="flex flex-col gap-3 px-4 py-3.5 text-xs md:flex-row md:flex-wrap md:items-center md:justify-between"
                   >
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -639,61 +662,69 @@ export function AdminView({
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-ink-3">对话限额</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={10000}
-                          aria-label={`${u.username} 对话限额`}
-                          value={draft.chat}
-                          onChange={(e) =>
-                            setQuotaDrafts((prev) => ({
-                              ...prev,
-                              [u.id]: { ...draft, chat: e.target.value },
-                            }))
-                          }
-                          className="input h-7 w-16 px-2 text-xs tabular-nums"
-                        />
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                        <div className="flex items-center gap-1.5">
+                          <span className="shrink-0 text-[11px] text-ink-3">
+                            对话限额
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000}
+                            aria-label={`${u.username} 对话限额`}
+                            value={draft.chat}
+                            onChange={(e) =>
+                              setQuotaDrafts((prev) => ({
+                                ...prev,
+                                [u.id]: { ...draft, chat: e.target.value },
+                              }))
+                            }
+                            className="input h-9 flex-1 px-2 text-base tabular-nums sm:w-16 sm:flex-none md:h-7 md:text-xs"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="shrink-0 text-[11px] text-ink-3">
+                            小票限额
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={1000}
+                            aria-label={`${u.username} 小票限额`}
+                            value={draft.vision}
+                            onChange={(e) =>
+                              setQuotaDrafts((prev) => ({
+                                ...prev,
+                                [u.id]: { ...draft, vision: e.target.value },
+                              }))
+                            }
+                            className="input h-9 flex-1 px-2 text-base tabular-nums sm:w-16 sm:flex-none md:h-7 md:text-xs"
+                          />
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-ink-3">小票限额</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={1000}
-                          aria-label={`${u.username} 小票限额`}
-                          value={draft.vision}
-                          onChange={(e) =>
-                            setQuotaDrafts((prev) => ({
-                              ...prev,
-                              [u.id]: { ...draft, vision: e.target.value },
-                            }))
-                          }
-                          className="input h-7 w-16 px-2 text-xs tabular-nums"
-                        />
+                      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                        <button
+                          type="button"
+                          disabled={busyUserId === u.id}
+                          onClick={() => void handleSaveUserQuota(u.id)}
+                          className="btn btn-secondary btn-sm w-full sm:w-auto"
+                        >
+                          保存配额
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSelf || busyUserId === u.id}
+                          onClick={() => void handleToggleUserStatus(u)}
+                          className={`btn btn-sm w-full sm:w-auto ${
+                            u.status === "active"
+                              ? "btn-danger"
+                              : "btn-secondary text-ok"
+                          }`}
+                        >
+                          {u.status === "active" ? "禁用" : "恢复"}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        disabled={busyUserId === u.id}
-                        onClick={() => void handleSaveUserQuota(u.id)}
-                        className="btn btn-secondary btn-sm"
-                      >
-                        保存配额
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isSelf || busyUserId === u.id}
-                        onClick={() => void handleToggleUserStatus(u)}
-                        className={`btn btn-sm ${
-                          u.status === "active"
-                            ? "btn-danger"
-                            : "btn-secondary text-ok"
-                        }`}
-                      >
-                        {u.status === "active" ? "禁用" : "恢复"}
-                      </button>
                     </div>
                   </div>
                 );

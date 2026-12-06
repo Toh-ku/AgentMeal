@@ -114,6 +114,7 @@ export function ManualInventoryModal({
   return (
     <div className="modal-backdrop">
       <div className="modal-panel md:max-w-md">
+        <div className="modal-handle" />
         <div className="modal-header">
           <h3 className="text-[15px] font-semibold text-ink">
             {isEdit ? "编辑食材" : "手动新增食材"}

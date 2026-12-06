@@ -207,12 +207,14 @@ export function PendingActionCard({
   return (
     <div
       className={`rounded-xl border bg-canvas p-4 ${
-        action.status === "pending" ? "border-line-strong" : "border-line"
+        action.status === "pending"
+          ? "border-line-strong shadow-[0_2px_10px_rgba(0,0,0,0.04)]"
+          : "border-line"
       }`}
     >
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-subtle">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-subtle">
             {icon}
           </div>
           <div>

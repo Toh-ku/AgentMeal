@@ -75,25 +75,25 @@ export function AuthGate({
   }
 
   return (
-    <div className="flex min-h-full flex-col items-center justify-center bg-subtle px-4 py-10">
-      <div className="w-full max-w-sm">
-        <div className="card card-pad md:p-7">
-          <div className="mb-6">
-            <div className="mb-4 flex h-8 w-8 items-center justify-center rounded-md bg-ink text-white">
-              <ChefHat className="h-4 w-4" />
-            </div>
-            <h1 className="text-lg font-semibold tracking-tight text-ink">
-              {bootstrapRequired
-                ? "初始化管理员账号"
-                : mode === "register"
-                  ? "使用邀请码注册"
-                  : "登录 AgentMeal"}
-            </h1>
-            <p className="mt-1 text-[13px] text-ink-2">
-              拍小票管库存，聊两句定三餐
-            </p>
+    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-canvas px-5 py-10">
+      <div className="w-full max-w-[360px]">
+        <div className="mb-8 text-center">
+          <div className="mx-auto mb-5 flex h-11 w-11 items-center justify-center rounded-full bg-ink text-white">
+            <ChefHat className="h-5 w-5" strokeWidth={1.9} />
           </div>
+          <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-ink">
+            {bootstrapRequired
+              ? "初始化管理员账号"
+              : mode === "register"
+                ? "使用邀请码注册"
+                : "登录 AgentMeal"}
+          </h1>
+          <p className="mt-1.5 text-sm text-ink-2">
+            拍小票管库存，聊两句定三餐
+          </p>
+        </div>
 
+        <div className="space-y-4">
           {bootstrapRequired ? (
             <p className="notice mb-5 text-xs leading-relaxed">
               首次启动需要创建首位管理员账号，完成后可在后台生成邀请码邀请亲友注册。

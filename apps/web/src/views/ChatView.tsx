@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUp,
   ArrowUpRight,
   Bot,
+  Camera,
   Check,
   ChefHat,
+  ChevronDown,
+  Clock,
   Loader2,
-  MessageSquarePlus,
-  Send,
+  Plus,
   Square,
+  SquarePen,
   Wrench,
 } from "lucide-react";
 import type {
@@ -34,6 +38,7 @@ interface ToolTraceItem {
 interface ChatViewProps {
   apiKeyConfigured: boolean;
   onGoToSettings: () => void;
+  onGoToInventory?: () => void;
   onDataMutated: () => void;
 }
 
@@ -46,6 +51,7 @@ const STARTER_PROMPTS = [
 export function ChatView({
   apiKeyConfigured,
   onGoToSettings,
+  onGoToInventory,
   onDataMutated,
 }: ChatViewProps) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -59,6 +65,7 @@ export function ChatView({
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [patchingContext, setPatchingContext] = useState(false);
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
 
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -68,6 +75,7 @@ export function ChatView({
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const sessionMenuRef = useRef<HTMLDivElement | null>(null);
 
   const loadDetail = useCallback(async (conversationId: string) => {
     setLoadingDetail(true);
@@ -122,8 +130,32 @@ export function ChatView({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, streamingText, toolTraces.length, pendingActions.length]);
 
+  useEffect(() => {
+    if (!sessionMenuOpen) return;
+    function handlePointerDown(e: MouseEvent) {
+      if (
+        sessionMenuRef.current &&
+        !sessionMenuRef.current.contains(e.target as Node)
+      ) {
+        setSessionMenuOpen(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setSessionMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [sessionMenuOpen]);
+
   async function handleNewConversation() {
     if (streaming) return;
+    setSessionMenuOpen(false);
     setErrorBanner(null);
     try {
       const created = await api.createConversation("今天吃什么");
@@ -142,6 +174,7 @@ export function ChatView({
   }
 
   async function handleSelectConversation(id: string) {
+    setSessionMenuOpen(false);
     if (streaming || id === activeId) return;
     setActiveId(id);
     setToolTraces([]);
@@ -305,219 +338,293 @@ export function ChatView({
     setStreaming(false);
   }
 
+  const activeConversation = conversations.find((c) => c.id === activeId);
+  const quickPrepActive = workingContext?.maxPrepMinutes === 20;
+
   const visibleMessages = messages.filter(
-    (m) => m.role === "user" || m.role === "assistant" || m.role === "system_note",
+    (m) =>
+      m.role === "user" || m.role === "assistant" || m.role === "system_note",
   );
 
   return (
     <div className="flex h-full flex-col bg-canvas">
-      {/* Top session bar */}
-      <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-canvas px-4 md:px-6">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <select
-            aria-label="选择对话会话"
+      {/* Top bar (ChatGPT-style custom popover trigger — no native select) */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 bg-canvas px-3.5 md:h-14 md:px-5">
+        <div ref={sessionMenuRef} className="relative min-w-0">
+          <button
+            type="button"
             disabled={loadingList || streaming}
-            value={activeId ?? ""}
-            onChange={(e) => void handleSelectConversation(e.target.value)}
-            className="input h-8 max-w-[260px] flex-1 truncate bg-subtle py-0 text-[13px] font-medium"
+            aria-label="选择对话会话"
+            aria-expanded={sessionMenuOpen}
+            aria-haspopup="listbox"
+            onClick={() => setSessionMenuOpen((open) => !open)}
+            className="inline-flex h-9 max-w-[220px] cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[15px] font-semibold tracking-[-0.015em] text-ink transition-colors hover:bg-muted disabled:opacity-50 md:max-w-[300px]"
           >
-            {conversations.map((conv) => (
-              <option key={conv.id} value={conv.id}>
-                {conv.title}
-              </option>
-            ))}
-          </select>
+            <span className="truncate">
+              {activeConversation?.title ?? "今天吃什么"}
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${
+                sessionMenuOpen ? "rotate-180" : ""
+              }`}
+              strokeWidth={2}
+            />
+          </button>
+
+          {sessionMenuOpen ? (
+            <div
+              role="listbox"
+              aria-label="历史对话列表"
+              className="absolute top-full left-0 z-40 mt-1.5 w-64 overflow-hidden rounded-2xl border border-line bg-canvas p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.09)]"
+            >
+              <div className="max-h-64 space-y-0.5 overflow-y-auto">
+                {conversations.map((conv) => {
+                  const selected = conv.id === activeId;
+                  return (
+                    <button
+                      key={conv.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => void handleSelectConversation(conv.id)}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13.5px] transition-colors ${
+                        selected
+                          ? "bg-muted font-medium text-ink"
+                          : "text-ink-2 hover:bg-subtle hover:text-ink"
+                      }`}
+                    >
+                      <span className="truncate">{conv.title}</span>
+                      {selected ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-ink" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-1 border-t border-line pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleNewConversation()}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-ink transition-colors hover:bg-muted"
+                >
+                  <Plus className="h-4 w-4 text-ink-2" />
+                  新建对话
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
+
         <button
           type="button"
           disabled={streaming}
           onClick={() => void handleNewConversation()}
-          className="btn btn-secondary"
+          className="btn btn-ghost h-9 px-3 text-[13.5px]"
         >
-          <MessageSquarePlus className="h-3.5 w-3.5" />
+          <SquarePen className="h-4 w-4" strokeWidth={1.75} />
           新对话
         </button>
       </div>
 
-      {/* Model key notice */}
-      {!apiKeyConfigured ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warn/20 bg-warn-soft px-4 py-2 text-xs text-warn md:px-6">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              尚未配置模型 API Key，请先在「画像与设置」填写 DeepSeek Key 后开始对话。
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onGoToSettings}
-            className="btn btn-primary btn-sm"
-          >
-            去配置
-          </button>
-        </div>
-      ) : null}
-
-      {/* WorkingContext chip bar */}
+      {/* WorkingContext chip bar (renders only when active constraints exist) */}
       <WorkingContextBar
         workingContext={workingContext}
         busy={patchingContext || streaming}
         onPatch={(patch) => void handlePatchWorkingContext(patch)}
       />
 
-      {/* Message stream */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 md:px-6">
-        <div className="mx-auto max-w-3xl space-y-5">
+      {/* Message stream (ChatGPT 48rem centered editorial flow) */}
+      <div className="flex-1 overflow-y-auto px-4 py-3 md:px-6 md:py-5">
+        <div className="mx-auto flex min-h-full max-w-[48rem] flex-col">
+          {/* Inline subtle model key notice (aligned with content column, no full-width harsh banner) */}
+          {!apiKeyConfigured ? (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-subtle px-4 py-2.5 text-[13px] text-ink-2">
+              <div className="flex items-center gap-2.5">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-warn" />
+                <span>
+                  尚未配置模型 API Key，请先在「画像与设置」填写 DeepSeek Key 后开始对话。
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onGoToSettings}
+                className="btn btn-secondary btn-sm"
+              >
+                去配置
+              </button>
+            </div>
+          ) : null}
+
           {loadingList || loadingDetail ? (
-            <div className="flex items-center justify-center py-16 text-[13px] text-ink-3">
+            <div className="flex flex-1 items-center justify-center py-16 text-sm text-ink-3">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               正在加载会话...
             </div>
           ) : visibleMessages.length === 0 && !streaming ? (
-            <div className="mx-auto max-w-xl py-8 md:py-14">
-              <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-ink text-white">
-                <ChefHat className="h-5 w-5" strokeWidth={1.75} />
+            <div className="my-auto py-6 md:py-12">
+              <div className="mb-4 flex justify-center">
+                <div className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-canvas text-ink">
+                  <ChefHat className="h-5 w-5" strokeWidth={1.75} />
+                </div>
               </div>
-              <h2 className="text-xl font-semibold tracking-tight text-ink">
+              <h2 className="text-center text-2xl font-semibold tracking-[-0.025em] text-ink md:text-[28px]">
                 今天想吃点什么？
               </h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-ink-2">
-                我会优先查看你的现有库存、临期食材、近 5 天餐史和过敏原红线，再给出具体可做的方案。
+              <p className="mx-auto mt-2 max-w-md text-center text-sm leading-relaxed text-ink-2">
+                结合你的现有库存、临期食材、近 5 天餐史与过敏原红线，给出具体可做的方案。
               </p>
-              <div className="mt-6 space-y-2">
+              <div className="mt-7 grid gap-2.5 sm:grid-cols-3">
                 {STARTER_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => void handleSend(prompt)}
-                    className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-4 py-3 text-left text-[13px] text-ink-2 transition-colors hover:border-line-strong hover:bg-subtle hover:text-ink"
+                    className="group flex cursor-pointer flex-col justify-between gap-3 rounded-2xl border border-line bg-canvas p-4 text-left text-[13.5px] leading-snug text-ink-2 transition-colors active:bg-muted hover:border-line-strong hover:bg-subtle hover:text-ink"
                   >
                     <span>{prompt}</span>
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-ink-3 transition-colors group-hover:text-ink" />
+                    <ArrowUpRight className="h-4 w-4 self-end text-ink-3 transition-colors group-hover:text-ink" />
                   </button>
                 ))}
               </div>
             </div>
           ) : null}
 
-          {visibleMessages.map((msg) => {
-            if (msg.role === "user") {
+          <div className="space-y-6">
+            {visibleMessages.map((msg) => {
+              if (msg.role === "user") {
+                return (
+                  <div key={msg.id} className="flex justify-end">
+                    <div className="max-w-[82%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-[1.6] text-ink md:max-w-[68%]">
+                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (msg.role === "system_note") {
+                return (
+                  <div key={msg.id} className="notice notice-danger text-xs">
+                    {msg.content}
+                  </div>
+                );
+              }
+
               return (
-                <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-ink px-4 py-2.5 text-sm leading-relaxed text-white">
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
-                    <p className="mt-1 text-right text-[10px] text-white/55 tabular-nums">
+                <div key={msg.id} className="md:flex md:items-start md:gap-4">
+                  <div className="mb-1.5 flex items-center gap-2 md:hidden">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full border border-line bg-canvas text-ink">
+                      <Bot className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </span>
+                    <span className="text-xs font-medium text-ink">
+                      AgentMeal
+                    </span>
+                    <span className="text-[11px] text-ink-3 tabular-nums">
+                      {formatTimeShort(msg.createdAt)}
+                    </span>
+                  </div>
+                  <div className="mt-1 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-ink md:flex">
+                    <Bot className="h-4 w-4" strokeWidth={1.75} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <MarkdownMessage content={msg.content} />
+                    <p className="mt-2 hidden text-[11px] text-ink-3 tabular-nums md:block">
                       {formatTimeShort(msg.createdAt)}
                     </p>
                   </div>
                 </div>
               );
-            }
+            })}
 
-            if (msg.role === "system_note") {
-              return (
-                <div key={msg.id} className="notice notice-danger text-xs">
-                  {msg.content}
+            {/* Live tool trace + streaming assistant bubble */}
+            {streaming ? (
+              <div className="md:flex md:items-start md:gap-4">
+                <div className="mb-1.5 flex items-center gap-2 md:hidden">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full border border-line bg-canvas text-ink">
+                    <Bot className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <span className="text-xs font-medium text-ink">
+                    AgentMeal
+                  </span>
                 </div>
-              );
-            }
-
-            return (
-              <div key={msg.id} className="flex items-start gap-3">
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-ink-2">
+                <div className="mt-1 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-ink md:flex">
                   <Bot className="h-4 w-4" strokeWidth={1.75} />
                 </div>
-                <div className="min-w-0 flex-1 rounded-xl border border-line bg-canvas px-4 py-3">
-                  <MarkdownMessage content={msg.content} />
-                  <p className="mt-2 text-[10px] text-ink-3 tabular-nums">
-                    {formatTimeShort(msg.createdAt)}
-                  </p>
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  {toolTraces.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {toolTraces.map((trace) => (
+                        <span
+                          key={trace.toolCallId}
+                          className={`badge h-6 px-2.5 ${
+                            trace.status === "running"
+                              ? "badge-warn"
+                              : trace.status === "error"
+                                ? "badge-danger"
+                                : "badge-ok"
+                          }`}
+                        >
+                          {trace.status === "running" ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : trace.status === "error" ? (
+                            <AlertTriangle className="h-3 w-3" />
+                          ) : (
+                            <Check className="h-3 w-3" />
+                          )}
+                          <Wrench className="h-3 w-3 opacity-70" />
+                          {getToolLabel(trace.toolName)}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  {streamingText ? (
+                    <MarkdownMessage content={streamingText} />
+                  ) : (
+                    <div className="flex items-center gap-2 py-1 text-sm text-ink-3">
+                      <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                      <span>正在结合库存与画像思考方案...</span>
+                    </div>
+                  )}
                 </div>
               </div>
-            );
-          })}
+            ) : null}
 
-          {/* Live tool trace + streaming assistant bubble */}
-          {streaming ? (
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-ink-2">
-                <Bot className="h-4 w-4" strokeWidth={1.75} />
+            {/* PendingAction cards */}
+            {pendingActions.length > 0 ? (
+              <div className="space-y-2.5 pt-2">
+                <p className="text-xs font-medium text-ink-3">
+                  待确认写操作（需你确认后才会修改本地数据）
+                </p>
+                {pendingActions.map((pa) => (
+                  <PendingActionCard
+                    key={pa.id}
+                    action={pa}
+                    onDecide={handleDecidePendingAction}
+                  />
+                ))}
               </div>
-              <div className="min-w-0 flex-1 space-y-2.5 rounded-xl border border-line-strong bg-canvas px-4 py-3">
-                {toolTraces.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {toolTraces.map((trace) => (
-                      <span
-                        key={trace.toolCallId}
-                        className={`badge ${
-                          trace.status === "running"
-                            ? "badge-warn"
-                            : trace.status === "error"
-                              ? "badge-danger"
-                              : "badge-ok"
-                        }`}
-                      >
-                        {trace.status === "running" ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : trace.status === "error" ? (
-                          <AlertTriangle className="h-3 w-3" />
-                        ) : (
-                          <Check className="h-3 w-3" />
-                        )}
-                        <Wrench className="h-3 w-3 opacity-70" />
-                        {getToolLabel(trace.toolName)}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
+            ) : null}
 
-                {streamingText ? (
-                  <MarkdownMessage content={streamingText} />
-                ) : (
-                  <div className="flex items-center gap-2 text-xs text-ink-3">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-                    <span>正在结合库存与画像思考方案...</span>
-                  </div>
-                )}
+            {errorBanner ? (
+              <div className="notice notice-danger text-xs">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{errorBanner}</span>
               </div>
-            </div>
-          ) : null}
-
-          {/* PendingAction cards */}
-          {pendingActions.length > 0 ? (
-            <div className="space-y-2.5 pt-2">
-              <p className="text-xs font-medium text-ink-3">
-                待确认写操作（需你确认后才会修改本地数据）
-              </p>
-              {pendingActions.map((pa) => (
-                <PendingActionCard
-                  key={pa.id}
-                  action={pa}
-                  onDecide={handleDecidePendingAction}
-                />
-              ))}
-            </div>
-          ) : null}
-
-          {errorBanner ? (
-            <div className="notice notice-danger text-xs">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{errorBanner}</span>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
 
           <div ref={bottomRef} />
         </div>
       </div>
 
-      {/* Composer */}
-      <div className="shrink-0 border-t border-line bg-canvas px-4 py-3 md:px-6">
+      {/* Composer (ChatGPT two-row floating workbench) */}
+      <div className="shrink-0 bg-canvas px-3 pt-1.5 pb-3 md:px-6 md:pb-4">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void handleSend();
           }}
-          className="mx-auto flex max-w-3xl items-end gap-2"
+          className="mx-auto max-w-[48rem] rounded-[26px] border border-black/10 bg-canvas px-4 pt-3 pb-2.5 shadow-[0_2px_16px_rgba(0,0,0,0.06)] transition-shadow focus-within:border-black/18 focus-within:shadow-[0_4px_24px_rgba(0,0,0,0.09)]"
         >
           <textarea
             rows={1}
@@ -531,28 +638,66 @@ export function ChatView({
               }
             }}
             placeholder="今晚吃什么？说说人数、耗时或口味"
-            className="input max-h-32 min-h-[42px] flex-1 resize-none overflow-y-auto bg-subtle py-2.5 leading-5 placeholder:truncate focus:bg-canvas"
+            className="max-h-36 min-h-[28px] w-full resize-none overflow-y-auto bg-transparent text-base leading-6 text-ink outline-none placeholder:truncate placeholder:text-ink-3 disabled:opacity-50 md:text-[15px]"
           />
-          {streaming ? (
-            <button
-              type="button"
-              onClick={handleStop}
-              className="btn btn-secondary h-[42px] px-4"
-            >
-              <Square className="h-3.5 w-3.5" />
-              停止
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={input.trim().length === 0}
-              className="btn btn-primary h-[42px] px-4"
-            >
-              <Send className="h-3.5 w-3.5" />
-              发送
-            </button>
-          )}
+
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {onGoToInventory ? (
+                <button
+                  type="button"
+                  onClick={onGoToInventory}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-canvas px-3 text-xs font-medium text-ink-2 transition-colors hover:bg-muted hover:text-ink"
+                >
+                  <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>录小票</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={patchingContext || streaming || !activeId}
+                onClick={() =>
+                  void handlePatchWorkingContext({
+                    maxPrepMinutes: quickPrepActive ? null : 20,
+                  })
+                }
+                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors disabled:opacity-40 ${
+                  quickPrepActive
+                    ? "border-accent/30 bg-accent-soft text-accent"
+                    : "border-line bg-canvas text-ink-2 hover:bg-muted hover:text-ink"
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>20 分钟快手</span>
+              </button>
+            </div>
+
+            {streaming ? (
+              <button
+                type="button"
+                onClick={handleStop}
+                aria-label="停止"
+                title="停止"
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-white transition-transform active:scale-95 hover:bg-ink/85"
+              >
+                <Square className="h-3 w-3 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={input.trim().length === 0}
+                aria-label="发送"
+                title="发送"
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-white transition-all active:scale-95 hover:bg-ink/85 disabled:cursor-not-allowed disabled:bg-line-strong disabled:text-white"
+              >
+                <ArrowUp className="h-[17px] w-[17px]" strokeWidth={2.25} />
+              </button>
+            )}
+          </div>
         </form>
+        <p className="mt-2 hidden text-center text-[11.5px] text-ink-3 md:block">
+          AgentMeal 结合本地库存与过敏原红线生成建议，写操作需经你确认。
+        </p>
       </div>
     </div>
   );

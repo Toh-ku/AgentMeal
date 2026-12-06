@@ -103,14 +103,7 @@ export function WorkingContextBar({
   }
 
   if (chips.length === 0) {
-    return (
-      <div className="flex items-center gap-2 border-b border-line bg-subtle px-4 py-2 text-xs text-ink-3 md:px-6">
-        <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-        <span className="truncate">
-          当前尚无当餐约束，直接说出人数、耗时或想吃的方向即可自动记录。
-        </span>
-      </div>
-    );
+    return null;
   }
 
   const toneStyles: Record<ChipItem["tone"], string> = {
@@ -121,15 +114,15 @@ export function WorkingContextBar({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-subtle px-4 py-2 md:px-6">
-      <span className="mr-1 inline-flex items-center gap-1 text-xs font-medium text-ink-3">
+    <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto border-y border-line/70 bg-subtle/80 px-3.5 py-2 md:flex-wrap md:overflow-visible md:px-6">
+      <span className="mr-0.5 hidden shrink-0 items-center gap-1 text-xs font-medium text-ink-3 md:inline-flex">
         <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
         当餐约束
       </span>
       {chips.map((chip) => (
         <span
           key={chip.key}
-          className={`inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs font-medium ${toneStyles[chip.tone]}`}
+          className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap md:h-6 ${toneStyles[chip.tone]}`}
         >
           <span>{chip.label}</span>
           {chip.onRemove ? (
@@ -138,7 +131,7 @@ export function WorkingContextBar({
               disabled={busy}
               onClick={chip.onRemove}
               aria-label={`移除约束 ${chip.label}`}
-              className="-mr-1 inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/10 disabled:opacity-40"
+              className="-mr-1 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/10 disabled:opacity-40 md:h-4 md:w-4"
             >
               <X className="h-3 w-3" />
             </button>
@@ -149,7 +142,7 @@ export function WorkingContextBar({
         type="button"
         disabled={busy}
         onClick={() => onPatch({ clearAll: true })}
-        className="btn btn-ghost btn-sm ml-auto"
+        className="btn btn-ghost btn-sm ml-auto shrink-0"
       >
         <Trash2 className="h-3 w-3" />
         清空
