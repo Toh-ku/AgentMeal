@@ -127,11 +127,11 @@ node apps/web/node_modules/vite/bin/vite.js build apps/web
 
 ## 完成标准（Done criteria）
 
-- [ ] 单机免登录模式与 `--lan` 口令代码（`lan-auth.ts`、`LanAuthGate.tsx`、`start:lan`）已彻底移除
-- [ ] `control.db`、`TenantRuntimePool`、邀请码注册、滑窗限流、共享 Key + 每日配额（可选 BYOK）与 `/api/v1/admin/*` 全部落地
-- [ ] 依赖边界检查确认 `packages/core/src/auth` 零 HTTP/SQLite 依赖，且普通用户接口、日志与审计库零泄露管理员共享 Key 或明文密码/会话 Token
-- [ ] `node scripts/check-deps.mjs`、`node scripts/typecheck-all.mjs`、`.\node_modules\.bin\vitest run` 与 `vite build` 全部实际运行通过
-- [ ] 已同步更新 [04-delivery.md](../spec/04-delivery.md) E2E 场景表与 [README.md](README.md)（Plan 006 状态 `DONE`）
+- [x] 单机免登录模式与 `--lan` 口令代码（`lan-auth.ts`、`LanAuthGate.tsx`、`start:lan`）已彻底移除
+- [x] `control.db`、`TenantRuntimePool`、邀请码注册、滑窗限流、共享 Key + 每日配额（可选 BYOK）与 `/api/v1/admin/*` 全部落地
+- [x] 依赖边界检查确认 `packages/core/src/auth` 零 HTTP/SQLite 依赖，且普通用户接口、日志与审计库零泄露管理员共享 Key 或明文密码/会话 Token
+- [x] `node scripts/check-deps.mjs`、`node scripts/typecheck-all.mjs`、`.\node_modules\.bin\vitest run` 与 `vite build` 全部实际运行通过
+- [x] 已同步更新 [04-delivery.md](../spec/04-delivery.md) E2E 场景表与 [README.md](README.md)（Plan 006 状态 `DONE`）
 
 ## STOP 条件
 

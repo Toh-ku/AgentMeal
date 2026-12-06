@@ -70,7 +70,6 @@ function findLatestToolItemId(
 async function main() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-web-e2e-"));
   const webDistDir = path.resolve("apps/web/dist");
-  const lanPassphrase = process.env.E2E_LAN_PASSPHRASE?.trim();
 
   // Track turn step within each user prompt using toolResult count after latest user message
   const { streamFn } = createFakePiStreamFn(
@@ -173,30 +172,23 @@ async function main() {
   const ctx = createServerApp({
     dataDir,
     webDistDir,
-    lanAuth: lanPassphrase
-      ? { enabled: true, passphrase: lanPassphrase }
-      : undefined,
+    bootstrapAdmin: {
+      username: "e2e_admin",
+      password: "E2eAdminPassword123!",
+    },
     visionProvider: new FakeVisionIntakeProvider(),
     piStreamFn: streamFn,
     clock: new FakeClock("2026-12-06T12:00:00.000Z"),
     ids: new SequentialIdGenerator(),
   });
 
-  // Pre-configure a dummy API key status (redacted) so the chat banner doesn't distract tests
-  await ctx.app.request("/api/v1/settings/provider", {
-    method: "PUT",
-    headers: {
-      "content-type": "application/json",
-      ...(lanPassphrase
-        ? { Authorization: `Bearer ${lanPassphrase}` }
-        : {}),
-    },
-    body: JSON.stringify({
-      provider: "deepseek",
-      chatModel: "deepseek-chat",
-      visionModel: "deepseek-flash",
-      apiKey: "sk-e2e-fake-key-12345678",
-    }),
+  // Pre-configure shared admin DeepSeek settings (redacted) so chat banner doesn't distract tests
+  const adminUser = ctx.controlRepo.findUserByUsername("e2e_admin")!;
+  ctx.adminService.updateSharedProviderSettings(adminUser, {
+    provider: "deepseek",
+    chatModel: "deepseek-chat",
+    visionModel: "deepseek-flash",
+    apiKey: "sk-e2e-fake-key-12345678",
   });
 
   const httpServer = await startHttpServer(ctx.app, {

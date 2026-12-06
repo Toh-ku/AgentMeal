@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Conversation, WorkingContext } from "@agent-meal/protocol";
 import { createFakePiStreamFn } from "@agent-meal/adapters";
 import { FakeClock, SequentialIdGenerator } from "@agent-meal/fakes";
-import { createServerApp } from "@agent-meal/server";
+import { createAuthenticatedServer } from "./helpers/auth-client.js";
 import { parseSseEvents } from "./helpers/sse.js";
 
 const cleanups: Array<() => void> = [];
@@ -77,7 +77,7 @@ describe("E2E-CONTEXT-MULTI-TURN", () => {
       { text: "避开辣炒白菜与辣口，推荐 10 分钟清淡的「番茄蛋花汤」。" },
     ]);
 
-    const ctx = createServerApp({
+    const ctx = createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T17:00:00.000Z"),
@@ -88,7 +88,7 @@ describe("E2E-CONTEXT-MULTI-TURN", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    const convRes = await ctx.app.request("/api/v1/conversations", {
+    const convRes = await ctx.request("/api/v1/conversations", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "多轮收敛" }),
@@ -98,7 +98,7 @@ describe("E2E-CONTEXT-MULTI-TURN", () => {
     };
 
     for (const prompt of ["今晚只有 15 分钟", "不要辣", "换一个"]) {
-      const res = await ctx.app.request(
+      const res = await ctx.request(
         `/api/v1/conversations/${conversation.id}/messages`,
         {
           method: "POST",
@@ -112,7 +112,7 @@ describe("E2E-CONTEXT-MULTI-TURN", () => {
     }
 
     const detail = (await (
-      await ctx.app.request(`/api/v1/conversations/${conversation.id}`)
+      await ctx.request(`/api/v1/conversations/${conversation.id}`)
     ).json()) as { workingContext: WorkingContext };
 
     expect(detail.workingContext.mealSlot).toBe("dinner");
@@ -132,7 +132,7 @@ describe("E2E-CONTEXT-MULTI-TURN", () => {
     expect(turn3System).toContain("辣炒白菜");
     expect(turn3System).toContain("rejected");
 
-    const patchRes = await ctx.app.request(
+    const patchRes = await ctx.request(
       `/api/v1/conversations/${conversation.id}/working-context`,
       {
         method: "PATCH",

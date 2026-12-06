@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Conversation } from "@agent-meal/protocol";
 import { createFakePiStreamFn } from "@agent-meal/adapters";
 import { FakeClock, SequentialIdGenerator } from "@agent-meal/fakes";
-import { createServerApp } from "@agent-meal/server";
+import { createAuthenticatedServer } from "./helpers/auth-client.js";
 import { parseSseEvents } from "./helpers/sse.js";
 
 const cleanups: Array<() => void> = [];
@@ -47,7 +47,7 @@ describe("E2E-AGENT-RECOMMEND", () => {
       },
     ]);
 
-    const ctx = createServerApp({
+    const ctx = createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T10:00:00.000Z"),
@@ -58,7 +58,7 @@ describe("E2E-AGENT-RECOMMEND", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    await ctx.app.request("/api/v1/inventory", {
+    await ctx.request("/api/v1/inventory", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -70,7 +70,7 @@ describe("E2E-AGENT-RECOMMEND", () => {
         expiresAt: "2026-12-08T00:00:00.000Z",
       }),
     });
-    await ctx.app.request("/api/v1/inventory", {
+    await ctx.request("/api/v1/inventory", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -82,7 +82,7 @@ describe("E2E-AGENT-RECOMMEND", () => {
         expiresAt: "2026-12-20T00:00:00.000Z",
       }),
     });
-    await ctx.app.request("/api/v1/meal-logs", {
+    await ctx.request("/api/v1/meal-logs", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -92,7 +92,7 @@ describe("E2E-AGENT-RECOMMEND", () => {
       }),
     });
 
-    const convRes = await ctx.app.request("/api/v1/conversations", {
+    const convRes = await ctx.request("/api/v1/conversations", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "今晚吃什么" }),
@@ -101,7 +101,7 @@ describe("E2E-AGENT-RECOMMEND", () => {
       conversation: Conversation;
     };
 
-    const msgRes = await ctx.app.request(
+    const msgRes = await ctx.request(
       `/api/v1/conversations/${conversation.id}/messages`,
       {
         method: "POST",

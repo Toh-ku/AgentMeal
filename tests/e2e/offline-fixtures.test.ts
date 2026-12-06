@@ -23,7 +23,7 @@ import {
   SAMPLE_PNG_BYTES,
   SequentialIdGenerator,
 } from "@agent-meal/fakes";
-import { createServerApp } from "@agent-meal/server";
+import { createAuthenticatedServer } from "./helpers/auth-client.js";
 import { parseSseEvents } from "./helpers/sse.js";
 
 const cleanups: Array<() => void> = [];
@@ -56,7 +56,7 @@ describe("E2E-OFFLINE-FIXTURES", () => {
   it("processes sanitized supermarket, app order, and dirty coercion fixtures offline with PII redaction", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-offline-fx-"));
     const vision = new FakeVisionIntakeProvider();
-    const ctx = createServerApp({
+    const ctx = createAuthenticatedServer({
       dataDir: dir,
       visionProvider: vision,
       clock: new FakeClock("2026-12-06T12:00:00.000Z"),
@@ -69,7 +69,7 @@ describe("E2E-OFFLINE-FIXTURES", () => {
 
     // 1. Supermarket weighted produce receipt with embedded fake phone number
     vision.setHandler(() => OFFLINE_SUPERMARKET_WEIGHTED_FIXTURE);
-    const superRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const superRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(SAMPLE_JPEG_BYTES, "receipt_photo", "image/jpeg"),
     });
@@ -85,7 +85,7 @@ describe("E2E-OFFLINE-FIXTURES", () => {
     ).toBe(false);
 
     const confirmSuper = (await (
-      await ctx.app.request(`/api/v1/intake-drafts/${superDraft.id}/confirm`, {
+      await ctx.request(`/api/v1/intake-drafts/${superDraft.id}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -106,7 +106,7 @@ describe("E2E-OFFLINE-FIXTURES", () => {
 
     // 2. Grocery App order screenshot (fridge + freezer + pantry + non-food ice pack)
     vision.setHandler(() => OFFLINE_APP_ORDER_SCREENSHOT_FIXTURE);
-    const appRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const appRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(
         SAMPLE_PNG_BYTES,
@@ -128,7 +128,7 @@ describe("E2E-OFFLINE-FIXTURES", () => {
 
     // 3. Dirty VLM payload coercion (string numbers, empty date, unknown location fallback)
     vision.setHandler(() => OFFLINE_DIRTY_COERCION_FIXTURE);
-    const dirtyRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const dirtyRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(
         Uint8Array.from([...SAMPLE_JPEG_BYTES, 0x00]),
@@ -181,7 +181,7 @@ describe("E2E-OFFLINE-FIXTURES", () => {
       },
     );
 
-    const ctx = createServerApp({
+    const ctx = createAuthenticatedServer({
       dataDir: dir,
       visionProvider: vision,
       piStreamFn: streamFn,
@@ -193,18 +193,18 @@ describe("E2E-OFFLINE-FIXTURES", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    await ctx.app.request("/api/v1/profile", {
+    await ctx.request("/api/v1/profile", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ allergens: ["虾", "花生"] }),
     });
 
-    const draftRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const draftRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(SAMPLE_JPEG_BYTES),
     });
     const { draft } = (await draftRes.json()) as { draft: IntakeDraft };
-    await ctx.app.request(`/api/v1/intake-drafts/${draft.id}/confirm`, {
+    await ctx.request(`/api/v1/intake-drafts/${draft.id}/confirm`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -221,20 +221,20 @@ describe("E2E-OFFLINE-FIXTURES", () => {
       }),
     });
 
-    const inv = (await (await ctx.app.request("/api/v1/inventory")).json()) as {
+    const inv = (await (await ctx.request("/api/v1/inventory")).json()) as {
       items: InventoryItem[];
     };
     expect(inv.items.some((i) => i.name === "基围虾")).toBe(true);
 
     const conv = (await (
-      await ctx.app.request("/api/v1/conversations", {
+      await ctx.request("/api/v1/conversations", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ title: "过敏原离线回归" }),
       })
     ).json()) as { conversation: Conversation };
 
-    const sseRes = await ctx.app.request(
+    const sseRes = await ctx.request(
       `/api/v1/conversations/${conv.conversation.id}/messages`,
       {
         method: "POST",

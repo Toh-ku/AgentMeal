@@ -13,9 +13,7 @@ interface StartedFixtureServer {
   stop: () => Promise<void>;
 }
 
-async function startFixtureServer(options?: {
-  lanPassphrase?: string;
-}): Promise<StartedFixtureServer> {
+async function startFixtureServer(): Promise<StartedFixtureServer> {
   const tsxCli = path.resolve("node_modules/tsx/dist/cli.mjs");
   const serverScript = path.resolve("tests/e2e/helpers/web-e2e-server.ts");
 
@@ -23,9 +21,6 @@ async function startFixtureServer(options?: {
     env: {
       ...process.env,
       E2E_PORT: "0",
-      ...(options?.lanPassphrase
-        ? { E2E_LAN_PASSPHRASE: options.lanPassphrase }
-        : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -71,6 +66,10 @@ test.describe("Web UI Browser E2E", () => {
     const server = await startFixtureServer();
     try {
       await page.goto(server.baseUrl);
+      await expect(page.getByText("登录 AgentMeal")).toBeVisible();
+      await page.getByLabel("用户名").fill("e2e_admin");
+      await page.getByLabel("密码").fill("E2eAdminPassword123!");
+      await page.getByRole("button", { name: "登录", exact: true }).click();
       await expect(page.getByText("本地服务已连接")).toBeVisible();
 
       // 1. Go to Inventory and upload a receipt image
@@ -148,43 +147,6 @@ test.describe("Web UI Browser E2E", () => {
 
       await page.getByRole("button", { name: "食材库存" }).click();
       await expect(page.getByText("8 个")).toBeVisible();
-    } finally {
-      await server.stop();
-    }
-  });
-
-  test("E2E-LAN-AUTH: locks UI behind passphrase gate in --lan mode, rejects wrong passphrase, unlocks via HttpOnly cookie, and re-locks on logout", async ({
-    page,
-  }) => {
-    const passphrase = "LanGateSecret2026!";
-    const server = await startFixtureServer({ lanPassphrase: passphrase });
-    try {
-      await page.goto(server.baseUrl);
-      await expect(page.getByText("局域网访问已锁定")).toBeVisible();
-
-      // Wrong passphrase rejected
-      await page.getByLabel("访问口令").fill("wrong-passphrase");
-      await page.getByRole("button", { name: "解锁进入" }).click();
-      await expect(page.getByText("访问口令不正确，请重试。")).toBeVisible();
-
-      // Correct passphrase unlocks via HttpOnly cookie
-      await page.getByLabel("访问口令").fill(passphrase);
-      await page.getByRole("button", { name: "解锁进入" }).click();
-      await expect(page.getByText("本地服务已连接")).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "锁定局域网会话" }),
-      ).toBeVisible();
-
-      // Confirm no passphrase or key was persisted to browser storage
-      const storageState = await page.evaluate(() => ({
-        localLen: window.localStorage.length,
-        sessionLen: window.sessionStorage.length,
-      }));
-      expect(storageState).toEqual({ localLen: 0, sessionLen: 0 });
-
-      // Lock returns to passphrase gate
-      await page.getByRole("button", { name: "锁定局域网会话" }).click();
-      await expect(page.getByText("局域网访问已锁定")).toBeVisible();
     } finally {
       await server.stop();
     }

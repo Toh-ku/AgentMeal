@@ -8,7 +8,7 @@ import {
   SAMPLE_JPEG_BYTES,
   SequentialIdGenerator,
 } from "@agent-meal/fakes";
-import { createServerApp } from "@agent-meal/server";
+import { createAuthenticatedServer } from "./helpers/auth-client.js";
 
 const cleanups: Array<() => void> = [];
 
@@ -28,7 +28,7 @@ describe("E2E-REDACTION-BOUNDARY", () => {
       throw new Error(`Provider failed using Bearer ${secretKey} and ${secretKey}`);
     });
 
-    const ctx = createServerApp({
+    const ctx = createAuthenticatedServer({
       dataDir: dir,
       visionProvider: vision,
       clock: new FakeClock("2026-12-06T08:00:00.000Z"),
@@ -42,7 +42,7 @@ describe("E2E-REDACTION-BOUNDARY", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    const putRes = await ctx.app.request("/api/v1/settings/provider", {
+    const putRes = await ctx.request("/api/v1/settings/provider", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -57,7 +57,7 @@ describe("E2E-REDACTION-BOUNDARY", () => {
     expect(putText).not.toContain(secretKey);
     expect(putText).toContain("sk-***7766");
 
-    const getRes = await ctx.app.request("/api/v1/settings/provider");
+    const getRes = await ctx.request("/api/v1/settings/provider");
     expect(getRes.status).toBe(200);
     const getText = await getRes.text();
     expect(getText).not.toContain(secretKey);
@@ -68,7 +68,7 @@ describe("E2E-REDACTION-BOUNDARY", () => {
     const copy = new Uint8Array(SAMPLE_JPEG_BYTES.byteLength);
     copy.set(SAMPLE_JPEG_BYTES);
     form.append("file", new File([copy], "receipt.jpg", { type: "image/jpeg" }));
-    const failRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const failRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: form,
     });
@@ -82,7 +82,7 @@ describe("E2E-REDACTION-BOUNDARY", () => {
     expect(auditSerialized).not.toContain(secretKey);
 
     // Check raw SQLite database file does not contain plaintext key
-    const rawDbText = fs.readFileSync(ctx.dbPath).toString("latin1");
+    const rawDbText = fs.readFileSync(ctx.tenant.dbPath).toString("latin1");
     expect(rawDbText).not.toContain(secretKey);
 
     // Check captured logs do not contain plaintext key
