@@ -6,8 +6,6 @@ import {
   Refrigerator,
   ShieldCheck,
   UserRoundCog,
-  Wifi,
-  WifiOff,
 } from "lucide-react";
 import type {
   AuthStatusView,
@@ -87,8 +85,9 @@ export function App() {
 
   if (authStatus === null && serverOnline !== false) {
     return (
-      <div className="flex min-h-full items-center justify-center bg-[#FAF8F5] p-6">
-        <p className="text-sm text-stone-500">正在连接 AgentMeal 服务...</p>
+      <div className="flex min-h-full flex-col items-center justify-center gap-3 bg-subtle p-6">
+        <LogoMark size="lg" />
+        <p className="text-[13px] text-ink-3">正在连接 AgentMeal 服务...</p>
       </div>
     );
   }
@@ -133,23 +132,28 @@ export function App() {
       : []),
   ];
 
+  const keySourceLabel =
+    providerSettings?.quota?.source === "personal_key"
+      ? "个人 Key"
+      : providerSettings?.quota?.source === "shared_quota"
+        ? "共享配额"
+        : "未配置 Key";
+
   return (
-    <div className="flex h-full flex-col bg-[#FAF8F5] text-stone-900 md:flex-row">
+    <div className="flex h-full flex-col bg-canvas text-ink md:flex-row">
       {/* Desktop sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-stone-200 bg-white md:flex">
-        <div className="flex items-center gap-2.5 border-b border-stone-100 px-5 py-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-600 text-white shadow-xs">
-            <ChefHat className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-sm font-bold tracking-tight text-stone-900">
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-line bg-subtle md:flex">
+        <div className="flex h-14 items-center gap-2.5 px-4">
+          <LogoMark />
+          <div className="min-w-0 leading-tight">
+            <p className="text-[13px] font-semibold tracking-tight text-ink">
               AgentMeal
-            </h1>
-            <p className="text-[11px] text-stone-500">本地饮食决策助手</p>
+            </p>
+            <p className="truncate text-[11px] text-ink-3">本地饮食决策助手</p>
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
+        <nav className="flex-1 space-y-0.5 px-2 py-2">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = effectiveTab === item.id;
@@ -158,20 +162,22 @@ export function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                aria-current={active ? "page" : undefined}
+                className={`flex h-8 w-full cursor-pointer items-center justify-between rounded-md px-2.5 text-[13px] transition-colors ${
                   active
-                    ? "bg-amber-50 text-amber-900"
-                    : "text-stone-600 hover:bg-stone-50 hover:text-stone-900"
+                    ? "bg-hover font-medium text-ink"
+                    : "text-ink-2 hover:bg-muted hover:text-ink"
                 }`}
               >
                 <span className="flex items-center gap-2.5">
                   <Icon
-                    className={`h-4 w-4 ${active ? "text-amber-600" : "text-stone-400"}`}
+                    className={`h-4 w-4 ${active ? "text-ink" : "text-ink-3"}`}
+                    strokeWidth={1.75}
                   />
                   {item.label}
                 </span>
                 {item.badge ? (
-                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                  <span className="badge badge-warn tabular-nums">
                     {item.badge}
                   </span>
                 ) : null}
@@ -180,44 +186,48 @@ export function App() {
           })}
         </nav>
 
-        <div className="border-t border-stone-100 p-4 text-xs">
-          <div className="flex items-center gap-2">
-            {serverOnline === false ? (
-              <>
-                <WifiOff className="h-3.5 w-3.5 text-rose-500" />
-                <span className="text-rose-700">本地服务未连接</span>
-              </>
-            ) : (
-              <>
-                <Wifi className="h-3.5 w-3.5 text-emerald-600" />
-                <span className="text-stone-600">
-                  {serverOnline === null ? "正在检查连接..." : "本地服务已连接"}
-                </span>
-              </>
-            )}
-          </div>
-          {providerSettings ? (
-            <p className="mt-1.5 truncate text-[11px] text-stone-500">
-              模型：{providerSettings.chatModel} ·{" "}
-              {providerSettings.quota?.source === "personal_key"
-                ? "个人 Key"
-                : providerSettings.quota?.source === "shared_quota"
-                  ? "共享配额"
-                  : "未配置 Key"}
-            </p>
-          ) : null}
-          {authStatus?.user ? (
-            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-stone-100 pt-2.5">
-              <span className="truncate text-[11px] font-medium text-stone-700">
-                {authStatus.user.username}
-                {authStatus.user.role === "admin" ? "（管理员）" : ""}
+        <div className="space-y-3 border-t border-line px-4 py-3.5 text-xs">
+          <div>
+            <div className="flex items-center gap-2">
+              <StatusDot online={serverOnline} />
+              <span
+                className={
+                  serverOnline === false ? "text-danger-strong" : "text-ink-2"
+                }
+              >
+                {serverOnline === false
+                  ? "本地服务未连接"
+                  : serverOnline === null
+                    ? "正在检查连接..."
+                    : "本地服务已连接"}
               </span>
+            </div>
+            {providerSettings ? (
+              <p className="mt-1 truncate pl-3.5 text-[11px] text-ink-3">
+                模型：{providerSettings.chatModel} · {keySourceLabel}
+              </p>
+            ) : null}
+          </div>
+
+          {authStatus?.user ? (
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Avatar name={authStatus.user.username} />
+                <span className="truncate text-[12px] font-medium text-ink">
+                  {authStatus.user.username}
+                  {authStatus.user.role === "admin" ? (
+                    <span className="ml-1 font-normal text-ink-3">
+                      （管理员）
+                    </span>
+                  ) : null}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2 py-1 text-[11px] font-medium text-stone-700 transition hover:bg-stone-100"
+                className="btn btn-ghost btn-sm"
               >
-                <LogOut className="h-3 w-3" />
+                <LogOut className="h-3.5 w-3.5" />
                 退出
               </button>
             </div>
@@ -226,35 +236,32 @@ export function App() {
       </aside>
 
       {/* Mobile top header */}
-      <header className="flex items-center justify-between border-b border-stone-200 bg-white px-4 py-2.5 md:hidden">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-line bg-canvas px-4 md:hidden">
         <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-600 text-white">
-            <ChefHat className="h-4 w-4" />
-          </div>
-          <span className="text-sm font-bold text-stone-900">AgentMeal</span>
+          <LogoMark />
+          <span className="text-[13px] font-semibold tracking-tight text-ink">
+            AgentMeal
+          </span>
         </div>
-        <div className="flex items-center gap-1.5 text-xs">
+        <div className="flex items-center gap-1">
+          <span className="inline-flex max-w-[9rem] items-center gap-1.5 truncate px-1.5 text-[11px] text-ink-3">
+            <StatusDot online={serverOnline} />
+            <span className="truncate">
+              {serverOnline === false
+                ? "未连接"
+                : (providerSettings?.chatModel ?? "本地在线")}
+            </span>
+          </span>
           {authStatus?.user ? (
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 text-stone-700"
+              className="btn btn-ghost btn-sm"
             >
-              <LogOut className="h-3 w-3" />
+              <LogOut className="h-3.5 w-3.5" />
               退出
             </button>
           ) : null}
-          {serverOnline === false ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-rose-700">
-              <WifiOff className="h-3 w-3" />
-              未连接
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
-              <Wifi className="h-3 w-3" />
-              {providerSettings?.chatModel ?? "本地在线"}
-            </span>
-          )}
         </div>
       </header>
 
@@ -280,7 +287,7 @@ export function App() {
 
       {/* Mobile bottom tab bar */}
       <nav
-        className={`grid border-t border-stone-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden ${
+        className={`grid shrink-0 border-t border-line bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden ${
           navItems.length === 4 ? "grid-cols-4" : "grid-cols-3"
         }`}
       >
@@ -292,14 +299,15 @@ export function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition ${
-                active ? "text-amber-700" : "text-stone-500"
+              aria-current={active ? "page" : undefined}
+              className={`relative flex min-h-[52px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] transition-colors ${
+                active ? "font-medium text-ink" : "text-ink-3"
               }`}
             >
-              <Icon className="h-5 w-5" />
+              <Icon className="h-5 w-5" strokeWidth={active ? 2 : 1.75} />
               <span>{item.label}</span>
               {item.badge ? (
-                <span className="absolute top-1.5 right-[calc(50%-20px)] rounded-full bg-rose-600 px-1.5 text-[10px] font-semibold text-white">
+                <span className="absolute top-1.5 right-[calc(50%-18px)] flex h-4 min-w-4 items-center justify-center rounded-full bg-warn px-1 text-[9px] font-semibold text-white tabular-nums">
                   {item.badge}
                 </span>
               ) : null}
@@ -308,6 +316,34 @@ export function App() {
         })}
       </nav>
     </div>
+  );
+}
+
+function LogoMark({ size = "md" }: { size?: "md" | "lg" }) {
+  const box = size === "lg" ? "h-9 w-9 rounded-lg" : "h-6 w-6 rounded-md";
+  const icon = size === "lg" ? "h-5 w-5" : "h-3.5 w-3.5";
+  return (
+    <div
+      className={`flex shrink-0 items-center justify-center bg-ink text-white ${box}`}
+    >
+      <ChefHat className={icon} strokeWidth={2} />
+    </div>
+  );
+}
+
+function StatusDot({ online }: { online: boolean | null }) {
+  const color =
+    online === false ? "bg-danger-strong" : online === null ? "bg-ink-3" : "bg-ok";
+  return (
+    <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${color}`} />
+  );
+}
+
+function Avatar({ name }: { name: string }) {
+  return (
+    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-[11px] font-semibold text-ink-2 uppercase">
+      {name.slice(0, 1)}
+    </span>
   );
 }
 

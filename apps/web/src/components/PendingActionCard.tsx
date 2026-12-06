@@ -29,10 +29,10 @@ function renderPayloadDetails(action: PendingAction) {
     const mealTitle =
       typeof payload.mealTitle === "string" ? payload.mealTitle : null;
     return (
-      <div className="space-y-1.5 text-xs text-stone-700">
+      <div className="space-y-1.5 text-xs text-ink-2">
         {mealTitle ? (
-          <p className="text-stone-600">
-            关联菜品：<span className="font-medium text-stone-900">{mealTitle}</span>
+          <p>
+            关联菜品：<span className="font-medium text-ink">{mealTitle}</span>
           </p>
         ) : null}
         <ul className="space-y-1">
@@ -50,12 +50,12 @@ function renderPayloadDetails(action: PendingAction) {
             return (
               <li
                 key={idx}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-stone-50 px-2.5 py-1.5"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-subtle px-3 py-1.5"
               >
-                <span className="font-medium text-stone-800">
+                <span className="font-medium text-ink">
                   {reason || itemId}
                 </span>
-                <span className="text-stone-600">
+                <span className="text-ink-2 tabular-nums">
                   {markConsumed
                     ? "标记已用完"
                     : deltaQty !== null
@@ -80,22 +80,14 @@ function renderPayloadDetails(action: PendingAction) {
         : "未指定餐次";
     const usedItems = Array.isArray(payload.usedItems) ? payload.usedItems : [];
     return (
-      <div className="space-y-1.5 text-xs text-stone-700">
-        <div className="flex flex-wrap gap-2">
-          <span className="rounded bg-stone-100 px-2 py-0.5 font-medium text-stone-800">
-            {title}
-          </span>
-          {mealDate ? (
-            <span className="rounded bg-stone-100 px-2 py-0.5 text-stone-600">
-              {mealDate}
-            </span>
-          ) : null}
-          <span className="rounded bg-stone-100 px-2 py-0.5 text-stone-600">
-            {mealSlot}
-          </span>
+      <div className="space-y-2 text-xs text-ink-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="badge text-ink">{title}</span>
+          {mealDate ? <span className="badge tabular-nums">{mealDate}</span> : null}
+          <span className="badge">{mealSlot}</span>
         </div>
         {usedItems.length > 0 ? (
-          <p className="text-stone-600">
+          <p className="text-ink-2">
             涉及食材：
             {usedItems
               .map((u) => {
@@ -133,8 +125,8 @@ function renderPayloadDetails(action: PendingAction) {
   };
 
   return (
-    <div className="space-y-1.5 text-xs text-stone-700">
-      {reason ? <p className="text-stone-600">原因：{reason}</p> : null}
+    <div className="space-y-1.5 text-xs text-ink-2">
+      {reason ? <p>原因：{reason}</p> : null}
       <div className="space-y-1">
         {entries.map(([k, v]) => {
           let display: string;
@@ -155,13 +147,15 @@ function renderPayloadDetails(action: PendingAction) {
           return (
             <div
               key={k}
-              className={`rounded-lg px-2.5 py-1.5 ${
+              className={`rounded-md border px-3 py-1.5 ${
                 k === "allergens"
-                  ? "border border-rose-200 bg-rose-50 text-rose-900"
-                  : "bg-stone-50"
+                  ? "border-danger-strong/20 bg-danger-soft text-danger-strong"
+                  : "border-line bg-subtle text-ink-2"
               }`}
             >
-              <span className="font-medium">{fieldLabels[k] ?? k}：</span>
+              <span className="font-medium text-ink">
+                {fieldLabels[k] ?? k}：
+              </span>
               <span>{display}</span>
             </div>
           );
@@ -175,24 +169,26 @@ export function PendingActionCard({
   action,
   onDecide,
 }: PendingActionCardProps) {
-  const [submitting, setSubmitting] = useState<"approve" | "reject" | null>(null);
+  const [submitting, setSubmitting] = useState<"approve" | "reject" | null>(
+    null,
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const icon =
     action.actionType === "inventory_consume" ? (
-      <PackageMinus className="h-4 w-4 text-amber-600" />
+      <PackageMinus className="h-4 w-4 text-ink-2" strokeWidth={1.75} />
     ) : action.actionType === "meal_log_record" ? (
-      <UtensilsCrossed className="h-4 w-4 text-emerald-600" />
+      <UtensilsCrossed className="h-4 w-4 text-accent" strokeWidth={1.75} />
     ) : (
-      <UserCog className="h-4 w-4 text-sky-600" />
+      <UserCog className="h-4 w-4 text-info" strokeWidth={1.75} />
     );
 
-  const statusBadgeStyle =
+  const statusBadgeClass =
     action.status === "pending"
-      ? "bg-amber-100 text-amber-900"
+      ? "badge badge-warn"
       : action.status === "approved"
-        ? "bg-emerald-100 text-emerald-800"
-        : "bg-stone-200 text-stone-700";
+        ? "badge badge-ok"
+        : "badge";
 
   async function handle(decision: "approve" | "reject") {
     setErrorMsg(null);
@@ -209,33 +205,35 @@ export function PendingActionCard({
   }
 
   return (
-    <div className="rounded-xl border border-amber-200/90 bg-white p-3.5 shadow-sm">
-      <div className="mb-2 flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-50">
+    <div
+      className={`rounded-xl border bg-canvas p-4 ${
+        action.status === "pending" ? "border-line-strong" : "border-line"
+      }`}
+    >
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-subtle">
             {icon}
           </div>
           <div>
-            <p className="text-xs font-medium text-stone-500">
+            <p className="text-[11px] font-medium text-ink-3">
               {PENDING_ACTION_TYPE_LABELS[action.actionType]}
             </p>
-            <h4 className="text-sm font-semibold text-stone-900">
+            <h4 className="text-[13px] font-semibold text-ink">
               {action.title}
             </h4>
           </div>
         </div>
-        <span
-          className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${statusBadgeStyle}`}
-        >
+        <span className={statusBadgeClass}>
           {PENDING_ACTION_STATUS_LABELS[action.status]}
         </span>
       </div>
 
-      <div className="mb-3">{renderPayloadDetails(action)}</div>
+      <div className="mb-3.5">{renderPayloadDetails(action)}</div>
 
       {errorMsg ? (
-        <div className="mb-2.5 flex items-center gap-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700">
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+        <div className="notice notice-danger mb-3 py-2 text-xs">
+          <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       ) : null}
@@ -246,7 +244,7 @@ export function PendingActionCard({
             type="button"
             disabled={submitting !== null}
             onClick={() => void handle("approve")}
-            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+            className="btn btn-primary flex-1"
           >
             {submitting === "approve" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -259,7 +257,7 @@ export function PendingActionCard({
             type="button"
             disabled={submitting !== null}
             onClick={() => void handle("reject")}
-            className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-stone-200 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 transition hover:bg-stone-50 disabled:opacity-50"
+            className="btn btn-secondary"
           >
             {submitting === "reject" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -270,12 +268,12 @@ export function PendingActionCard({
           </button>
         </div>
       ) : action.status === "approved" ? (
-        <div className="flex items-center gap-1.5 text-xs text-emerald-700">
+        <div className="flex items-center gap-1.5 text-xs text-ok">
           <CheckCircle2 className="h-3.5 w-3.5" />
           <span>已确认并写入本地数据库</span>
         </div>
       ) : (
-        <div className="flex items-center gap-1.5 text-xs text-stone-500">
+        <div className="flex items-center gap-1.5 text-xs text-ink-3">
           <XCircle className="h-3.5 w-3.5" />
           <span>
             {action.status === "rejected"
