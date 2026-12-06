@@ -1,0 +1,19 @@
+{
+  "name": "@agent-meal/fakes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@agent-meal/core": "workspace:*",
+    "@agent-meal/protocol": "workspace:*"
+  }
+}

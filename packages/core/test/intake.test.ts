@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import { AppError } from "../src/errors.js";
+import { IntakeService } from "../src/intake/intake-service.js";
+import {
+  FakeClock,
+  FakeVisionIntakeProvider,
+  InMemoryAuditRepository,
+  InMemoryDatabase,
+  InMemoryImageStore,
+  InMemoryIntakeDraftRepository,
+  InMemoryInventoryRepository,
+  SAMPLE_JPEG_BYTES,
+  SequentialIdGenerator,
+} from "@agent-meal/fakes";
+
+function createTestHarness() {
+  const db = new InMemoryDatabase();
+  const drafts = new InMemoryIntakeDraftRepository(db);
+  const inventory = new InMemoryInventoryRepository(db);
+  const audit = new InMemoryAuditRepository(db);
+  const vision = new FakeVisionIntakeProvider();
+  const service = new IntakeService(
+    drafts,
+    inventory,
+    audit,
+    db,
+    new InMemoryImageStore(),
+    vision,
+    new FakeClock("2026-12-06T08:00:00.000Z"),
+    new SequentialIdGenerator(),
+  );
+  return { db, drafts, inventory, audit, vision, service };
+}
+
+describe("IntakeService", () => {
+  it("flags duplicate receipt images by SHA-256 and defaults non-food items to unselected", async () => {
+    const { service } = createTestHarness();
+    const first = await service.createDraftFromImage({
+      bytes: SAMPLE_JPEG_BYTES,
+      declaredMimeType: "image/jpeg",
+      sourceType: "receipt_photo",
+    });
+
+    expect(first.status).toBe("pending_review");
+    expect(first.duplicateOfDraftId).toBeNull();
+    expect(first.items.find((i) => i.name === "购物袋")?.selected).toBe(false);
+    expect(first.items.find((i) => i.name === "鸡蛋")?.selected).toBe(true);
+
+    const second = await service.createDraftFromImage({
+      bytes: SAMPLE_JPEG_BYTES,
+      declaredMimeType: "image/jpeg",
+      sourceType: "receipt_photo",
+    });
+    expect(second.duplicateOfDraftId).toBe(first.id);
+  });
+
+  it("fails safely when VLM returns invalid JSON schema and leaves inventory untouched", async () => {
+    const { service, vision, drafts, inventory } = createTestHarness();
+    vision.setHandler(() => ({ unexpected: "broken" }));
+
+    let caught: unknown;
+    try {
+      await service.createDraftFromImage({
+        bytes: SAMPLE_JPEG_BYTES,
+        declaredMimeType: "image/jpeg",
+        sourceType: "app_order_screenshot",
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(AppError);
+    const appErr = caught as AppError;
+    expect(appErr.code).toBe("VLM_EXTRACTION_FAILED");
+    expect(appErr.retryable).toBe(true);
+
+    const draftId = String(appErr.details?.draftId);
+    const persisted = drafts.findDraftById(draftId);
+    expect(persisted?.status).toBe("failed");
+    expect(inventory.list()).toHaveLength(0);
+  });
+
+  it("confirms selected items per batch idempotently", async () => {
+    const { service, inventory } = createTestHarness();
+    const draft = await service.createDraftFromImage({
+      bytes: SAMPLE_JPEG_BYTES,
+      declaredMimeType: "image/jpeg",
+      sourceType: "receipt_photo",
+    });
+
+    const confirmPayload = {
+      items: draft.items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        quantity: item.name === "鸡蛋" ? 10 : item.quantity,
+        unit: item.unit,
+        location: item.location,
+        expiresAt: item.expiresAt,
+        selected: item.isFood,
+      })),
+    };
+
+    const res1 = service.confirmDraft(draft.id, confirmPayload);
+    expect(res1.alreadyConfirmed).toBe(false);
+    expect(res1.createdItems).toHaveLength(2);
+    expect(res1.createdItems.find((i) => i.name === "鸡蛋")?.quantity).toBe(10);
+
+    const res2 = service.confirmDraft(draft.id, confirmPayload);
+    expect(res2.alreadyConfirmed).toBe(true);
+    expect(res2.createdItems).toHaveLength(2);
+    expect(inventory.list()).toHaveLength(2);
+  });
+});
