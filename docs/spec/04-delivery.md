@@ -1,6 +1,6 @@
 # 04. 交付、测试与验收规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0002](../adr/0002-local-first-web-and-ts-monorepo.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)。
 
 ## 1. 里程碑（Milestones）
 
@@ -9,7 +9,9 @@
 | **M0** | 规范冻结 | 完成 `docs/spec/00–05`、`glossary`、`open-questions` 与首批 ADR（`0002–0005`） | 基线 `0.1.0` 经维护者评审并标记为「已冻结」 |
 | **M1** | 核心闭环与后端骨架 | 搭建 TS Monorepo（`protocol`、`core`、`adapters`、`fakes`、`apps/server`）；跑通 SQLite 迁移、小票草稿入库、库存 CRUD、四层上下文拼装与 Agent Tool Loop + `PendingAction` 门禁 | M1 全部自动化 E2E 与单元测试通过，并完成一次真实 VLM/LLM API 手工冒烟验证 |
 | **M2** | Web 交互与上下文完善 | 完成 `apps/web` 三大核心视图（对话+Tool/确认卡片+工作记忆标签、库存+小票上传核对流、画像与餐史管理）；补齐长对话滚动压缩、临期提醒、过敏原二次拦截与局域网可选口令模式 | M1 + M2 全部 E2E 场景通过，桌面与移动端视口手工走查通过 |
-| **M3** | 发布就绪 | 补齐一键本地构建与启动脚本、原图清理与备份指南、可观测性脱敏日志、完整 `README.md` 与离线回归夹具 | 在干净环境按 `README.md` 5 分钟内完整跑通端到端主流程 |
+| **M3** | 发布就绪（v1 完成） | 补齐一键本地构建与启动脚本、原图清理与备份指南、可观测性脱敏日志、完整 `README.md` 与离线回归夹具 | 在干净环境按 `README.md` 5 分钟内完整跑通端到端主流程（已完成） |
+| **M4** | MiniPC 多用户内核与认证配额（v2） | 移除单机免登录与 `--lan` 模式；实现 `control.db`、首位管理员初始化、邀请码注册、`scrypt` 认证与滑窗限流、`TenantRuntimePool` 物理分目录隔离、共享 Key + 每日配额（可选 BYOK 覆盖）与后端多租户 E2E | 全部既有核心闭环 E2E 迁移适配通过，且多用户物理隔离、邀请码准入、配额拦截、BYOK 覆盖与管理员接口 E2E 全绿 |
+| **M5** | 终端免部署 PWA 与管理员轻运维（v2） | 实现前端登录/邀请码注册页、个人配额展示、管理员轻运维后台（邀请码/用户/磁盘/配额/共享 Key）、PWA `manifest.json`、浏览器多用户 E2E 与 MiniPC + Cloudflare Tunnel 部署指南 | 终端用户浏览器多用户闭环 Playwright E2E 通过，并在 MiniPC + Cloudflare Tunnel 架构指南下可完整自托管运行 |
 
 每个里程碑在基线冻结后拆解为独立可执行的实施计划，放在 [`../plans/README.md`](../plans/README.md)。
 
@@ -48,6 +50,10 @@
 | `E2E-ALLERGEN-GUARD` | `UserProfile.allergens` 包含「花生」→ Fake 模型故意生成含花生的扣减/餐史提案 → 核心层确定性校验拦截该 `PendingAction`，不落库并记录审计事件 | M2 | `tests/e2e/allergen-guard.test.ts` |
 | `E2E-REDACTION-BOUNDARY` | 配置 API Key 后触发错误与审计写入，并访问 `/api/v1/settings/provider` → 日志、数据库 `audit_events` 与 HTTP 响应中均不出现明文 Key | M1 | `tests/e2e/redaction-boundary.test.ts` |
 | `E2E-WEB-CORE-FLOW` | 浏览器访问本地 Web UI → 完成「上传小票确认入库 → 对话获取推荐 → 查看/移除工作记忆标签 → 点击确认卡片扣减库存」完整闭环 | M2 | `tests/e2e/web-core-flow.spec.ts` |
-| `E2E-LAN-AUTH` | 开启 `--lan` 口令模式后浏览器访问 Web UI → 自动展示锁屏口令页 → 错误口令被拒 → 正确口令经 `HttpOnly` Cookie 解锁（零浏览器存储）→ 点击锁定恢复锁屏 | M2 | `tests/e2e/web-core-flow.spec.ts` |
+| `E2E-LAN-AUTH` | （v0.1.0 历史场景，v0.2.0 移除 `--lan` 模式后由 `E2E-INVITE-AUTH-QUOTA` 与 `E2E-WEB-MULTI-USER-FLOW` 替代） | M2（已由 M4 替代） | `tests/e2e/web-core-flow.spec.ts` |
 | `E2E-RECEIPT-PURGE` | 同时存在待核对草稿与已确认草稿 → 触发原图清理 → 待核对原图受保护，已确认原图磁盘文件被删除且 `purged_at` 与审计事件落库，重复清理幂等 | M3 | `tests/e2e/intake-draft.test.ts` |
 | `E2E-OFFLINE-FIXTURES` | 离线驱动脱敏商超称重小票、生鲜 App 订单截图、脏数据强转与含过敏原夹具 → 伪隐私信息被脱敏清洗、存储位置与非食品过滤正确、过敏原提案被确定性拦截 | M3 | `tests/e2e/offline-fixtures.test.ts` |
+| `E2E-MULTI-USER-ISOLATION` | 多用户模式下用户 A 与用户 B 各自注册登录 → A 写入过敏原、库存与小票原图 → B 仅见空库存且物理目录独立、无法跨租户访问 A 的草稿/会话/原图 | M4 | `待创建: tests/e2e/multi-user-isolation.test.ts` |
+| `E2E-INVITE-AUTH-QUOTA` | 管理员生成限次邀请码 → 用户凭码注册并登录（无效/超次/过期邀请码被拒、暴力登录触发 `429`）→ 共享 Key 超出每日配额被拦截但本地库存仍可用 → 用户配置个人 BYOK Key 后恢复调用且不扣共享配额 | M4 | `待创建: tests/e2e/invite-auth-quota.test.ts` |
+| `E2E-ADMIN-OPS` | 管理员调用 `/api/v1/admin/*`（普通用户调用返回 `403`）→ 查看用户列表与磁盘占用、调整用户配额、禁用账号后该用户会话立即失效 | M4 | `待创建: tests/e2e/admin-ops.test.ts` |
+| `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看剩余配额 → 管理员后台查看用量与禁用测试用户 | M5 | `待创建: tests/e2e/web-multi-user.spec.ts` |

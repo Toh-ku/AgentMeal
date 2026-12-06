@@ -1,8 +1,8 @@
 # ADR 0002: 采用本地优先 Web 应用形态与 TypeScript 全栈 Monorepo + SQLite
 
-- 状态：Accepted
+- 状态：Superseded by 0006
 - 日期：2026-12-06
-- 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/01-product.md](../spec/01-product.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)
+- 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/01-product.md](../spec/01-product.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)
 
 ## 背景（Context）
 
