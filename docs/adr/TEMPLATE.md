@@ -1,6 +1,6 @@
 # ADR NNNN: <简短且表达结论的标题>
 
-- 状态：Proposed
+- 状态：Proposed | Accept | Superseded by NNNN | Reject
 - 日期：YYYY-MM-DD
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)
 

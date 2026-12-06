@@ -1,6 +1,6 @@
 # 02. 架构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0002](../adr/0002-local-first-web-and-ts-monorepo.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)。
 
 ## 1. 系统分层与数据流
 
@@ -59,6 +59,24 @@ flowchart TB
 3. `packages/core/agent` 通过抽象 `AgentRuntime` 接口委托给 `packages/adapters/pi`（基于 `@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`）驱动受控 Agent Loop：在 `transformContext` / `convertToLlm` 阶段挂载四层上下文与脱敏，在 `beforeToolCall` / `afterToolCall` 阶段执行轮次守卫、过敏原校验与审计；按需执行只读 Tool（查库存、临期、餐史、画像）与会话工作记忆更新 Tool；遇到涉及库存扣减、餐食记录或长期画像变更的提案类 Tool 时，生成 `PendingAction` 并以事件形式推送给前端，不在模型循环中直接落库。
 4. 对话回合结束后，若满足压缩阈值，触发 `ContextSummary` 滚动压缩并持久化；用户点击前端待确认卡片的「确认」后，后端校验状态与幂等键并在事务中执行持久化副作用。
 
+### 多用户自托管架构（MiniPC 单进程 + 物理分目录租户隔离）
+
+系统统一采用单进程多用户自托管形态（移除 v0.1.0 单机免登录与 `--lan` 模式），在请求入口层执行会话认证、限流、配额守卫与 `TenantRuntimePool` 租户路由，**核心领域层与每用户的 12 张业务表完全复用 v1 实现**：
+
+```mermaid
+flowchart LR
+  USER["手机 / 桌面浏览器（PWA）"] -->|"HTTPS 自有域名"| CF["Cloudflare Tunnel\nTLS 终止 + 边缘防护"]
+  CF -->|"HTTP 127.0.0.1:3000"| SRV["apps/server（单进程）\n认证 / 限流 / 配额 / Admin API"]
+  SRV --> CTRL[("control.db\nusers / sessions / invite_codes\nquota_usage_daily / admin_audit")]
+  SRV --> SHARED["共享密钥文件\nDATA_DIR/secrets.json"]
+  SRV --> POOL["TenantRuntimePool\nLRU 缓存 + 空闲回收"]
+  POOL -->|"userId=usr_a"| UA[("users/usr_a/\nagentmeal.db + receipts/ + secrets.json")]
+  POOL -->|"userId=usr_b"| UB[("users/usr_b/\nagentmeal.db + receipts/ + secrets.json")]
+```
+
+- **模型凭据与配额解析顺序：** 租户发起对话或小票识别前，优先读取 `<DATA_DIR>/users/<userId>/secrets.json`（若用户配置了个人 BYOK Key，直接走个人 Key 且不扣共享配额）；否则读取 `<DATA_DIR>/secrets.json` 管理员共享 Key，并先经 `control.db` 检查及原子扣减该用户的当日 `chat` 或 `vision` 配额。
+- **首位管理员初始化：** 通过环境变量（`AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD`）或初始化命令创建首位管理员账号，管理员登录即可使用全部饮食功能并进入管理后台签发邀请码。
+
 ## 2. 进程与运行单元
 
 | 进程 / 组件 | 职责 | 约束说明 |
@@ -109,20 +127,23 @@ packages/
 | `POST /api/v1/conversations/:id/messages` | 发送用户消息并建立 SSE 流返回推理、Tool 事件与回答 | 同步返回新生成的 `PendingAction` 列表 |
 | `PATCH /api/v1/conversations/:id/working-context` | 用户在 UI 上手动清除或编辑当前当餐约束标签 | 立即生效于下一轮上下文拼装 |
 | `POST /api/v1/pending-actions/:id/decision` | 用户批准（`approve`）或拒绝（`reject`）待确认动作 | 批准时支持附带微调参数；单事务执行并幂等 |
-| `GET / PUT /api/v1/settings/provider` | 配置与连通性检测模型 Provider（支持对话模型 `chatModel` 与视觉模型 `visionModel` 独立配置，v1 默认优先适配 DeepSeek OpenAI-compatible 协议） | 永不向前端回传明文 API Key，仅返回脱敏掩码；默认视觉模型复用主 Provider 凭据，亦允许单独覆盖 |
+| `GET / PUT /api/v1/settings/provider` | 配置个人可选 BYOK 模型 Provider（`chatModel` / `visionModel` 独立配置，默认 DeepSeek） | 永不回传明文 API Key；同时返回当前处于「个人 Key」还是「系统共享配额（今日剩余 X/Y）」 |
+| `GET /api/v1/privacy/receipts`、`POST /api/v1/privacy/receipts/purge` | 查看当前用户未清理原图体积并一键/按天数清理已确认原图 | 保护 `pending_review` 草稿，保留库存与审计元数据 |
+| `GET /api/v1/auth/status`、`POST /api/v1/auth/register`、`POST /api/v1/auth/login`、`POST /api/v1/auth/logout` | 认证状态查询（含当前用户信息与角色）、邀请码注册、账密登录与退出登出 | 注册需有效 `InviteCode`；登录/注册带滑窗限流（`429`）；签发 `HttpOnly` 会话 Cookie |
+| `GET /api/v1/admin/overview`、`GET / POST / DELETE /api/v1/admin/invites` | 管理员查看全局概览、生成/吊销邀请码 | 强制校验 `role === "admin"` |
+| `GET / PATCH /api/v1/admin/users`、`GET / PUT /api/v1/admin/settings/shared-provider` | 管理员查看用户列表与磁盘占用、启停账号、调整单人每日配额与配置共享模型 Key | 共享 Key 仅写入 `<DATA_DIR>/secrets.json`，普通用户完全不可见 |
 
 ## 5. 存储与状态
 
-默认数据目录位于用户本地目录（如 `~/.agent-meal/`，可通过环境变量 `AGENTMEAL_DATA_DIR` 覆盖，方便测试隔离）。
+默认数据目录位于主机目录（如 `~/.agent-meal/`，可通过环境变量 `AGENTMEAL_DATA_DIR` 覆盖，方便 MiniPC 挂载与测试隔离）。
 
 | 路径 / 存储介质 | 存放内容 | 生命周期与权限 |
 | --- | --- | --- |
-| `<DATA_DIR>/agentmeal.db`（SQLite） | 业务主表：`inventory_items`、`receipt_images`、`intake_drafts`、`intake_draft_items`、`user_profiles`、`meal_logs`、`conversations`、`messages`、`working_contexts`、`context_summaries`、`pending_actions`、`audit_events` | 版本化单向 SQL 迁移脚本管理 Schema；启动前自动检查迁移；单文件可整库备份 |
-| `<DATA_DIR>/receipts/<yyyy-mm>/<id>.<ext>` | 用户上传的小票/订单截图原图 | 仅服务端按归一化白名单路径读写；支持用户手动清理旧图而不影响已入库食材 |
-| 密钥存储（环境变量 / 独立受限文件） | 模型 API Key、局域网访问口令哈希 | 独立于业务数据库与普通配置，详述见 [03-security.md](03-security.md) |
-| `<DATA_DIR>/logs/server.log` | 轮转运行日志（脱敏） | 统一经过脱敏器写入，按大小/天数自动轮转，可安全清理 |
-
-> SQLite 具体 Node.js 驱动选型（`better-sqlite3` 或 Node 22 内置 `node:sqlite`）及 Drizzle ORM 使用方式尚需在 Windows/macOS 目标环境验证，标记为 `**(待验证)**`，见 [open-questions.md](open-questions.md) `Q01`。
+| `<DATA_DIR>/control.db` | 控制面表：`users`、`sessions`、`invite_codes`、`quota_usage_daily`、`admin_audit_events` | 版本化单向 SQL 迁移；密码仅存 `scrypt` 盐哈希，会话仅存 `SHA-256` 哈希 |
+| `<DATA_DIR>/users/<userId>/agentmeal.db` | 该用户独占的 12 张业务主表：`inventory_items`、`receipt_images`、`intake_drafts`、`intake_draft_items`、`user_profiles`、`meal_logs`、`conversations`、`messages`、`working_contexts`、`context_summaries`、`pending_actions`、`audit_events` | Node 22+ 内置 `node:sqlite`（WAL + 外键）；由 `TenantRuntimePool` 按 LRU 懒加载并空闲关闭 |
+| `<DATA_DIR>/users/<userId>/receipts/<yyyy-mm>/<id>.<ext>` | 该用户上传的小票/订单截图原图 | 仅服务端按归一化白名单路径读写；支持一键或按天数清理已确认原图而不影响库存 |
+| `<DATA_DIR>/secrets.json` 与 `<DATA_DIR>/users/<userId>/secrets.json` | 管理员共享模型 API Key / 用户个人 BYOK Key | 独立于 SQLite 与普通配置（POSIX `0600`），严禁写入数据库或前端存储 |
+| `<DATA_DIR>/logs/server.log*` | 脱敏 JSONL 运行日志 | 统一经 `redact()` 写入，单文件 10MB、最多保留 5 份轮转 |
 
 ## 6. 性能、成本与资源约束
 

@@ -7,7 +7,8 @@
 | ADR | 标题 | 状态 |
 | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | 记录架构决策（ADR 规范） | Accepted |
-| [0002](0002-local-first-web-and-ts-monorepo.md) | 采用本地优先 Web 应用形态与 TypeScript 全栈 Monorepo + SQLite | Accepted |
+| [0002](0002-local-first-web-and-ts-monorepo.md) | 采用本地优先 Web 应用形态与 TypeScript 全栈 Monorepo + SQLite | Superseded by 0006 |
 | [0003](0003-vlm-draft-confirm-ingestion.md) | 小票与订单截图采用可插拔 VLM 识别加草稿人工确认入库 | Accepted |
 | [0004](0004-four-layer-context-and-tool-gate.md) | 采用四层上下文管理架构与写操作确认门禁（PendingAction） | Accepted |
 | [0005](0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md) | 直接采用 Pi SDK（`pi-agent-core` + `pi-ai`）驱动 Agent Loop 与多厂商模型适配 | Accepted |
+| [0006](0006-single-process-tenant-per-directory-multi-user.md) | 统一为 MiniPC 单进程多用户物理分目录隔离架构（移除单机与 `--lan` 模式） | Accepted |
