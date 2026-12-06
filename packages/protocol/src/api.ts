@@ -4,12 +4,15 @@ import {
   IntakeDraftSchema,
   InventoryItemSchema,
   InventoryStatusSchema,
+  InviteCodeSchema,
   MealLogUsedItemSchema,
   MealSlotSchema,
   PantryStapleSchema,
   PendingActionSchema,
   ReceiptSourceTypeSchema,
   StorageLocationSchema,
+  UserAccountSchema,
+  UserStatusSchema,
   WorkingContextSchema,
 } from "./entities.js";
 import { WorkingContextPatchInputSchema } from "./tools.js";
@@ -177,6 +180,23 @@ export type UpdateProviderSettingsInput = z.infer<
   typeof UpdateProviderSettingsInputSchema
 >;
 
+export const QuotaSourceSchema = z.enum([
+  "personal_key",
+  "shared_quota",
+  "unconfigured",
+]);
+export type QuotaSource = z.infer<typeof QuotaSourceSchema>;
+
+export const QuotaStatusViewSchema = z.object({
+  source: QuotaSourceSchema,
+  dailyChatLimit: z.number().int().min(0),
+  dailyChatUsed: z.number().int().min(0),
+  dailyVisionLimit: z.number().int().min(0),
+  dailyVisionUsed: z.number().int().min(0),
+  resetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+export type QuotaStatusView = z.infer<typeof QuotaStatusViewSchema>;
+
 export const ProviderSettingsViewSchema = z.object({
   provider: ProviderKindSchema,
   baseUrl: z.string().url().nullable(),
@@ -189,20 +209,81 @@ export const ProviderSettingsViewSchema = z.object({
   visionApiKeyConfigured: z.boolean(),
   visionApiKeyMasked: z.string().nullable(),
   updatedAt: z.string().nullable(),
+  quota: QuotaStatusViewSchema.optional(),
 });
 export type ProviderSettingsView = z.infer<typeof ProviderSettingsViewSchema>;
 
 export const AuthStatusViewSchema = z.object({
-  lanMode: z.boolean(),
-  authRequired: z.boolean(),
   authenticated: z.boolean(),
+  bootstrapRequired: z.boolean(),
+  user: UserAccountSchema.nullable(),
 });
 export type AuthStatusView = z.infer<typeof AuthStatusViewSchema>;
 
+const UsernameInputSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9_]{3,32}$/, "用户名需为 3–32 位字母、数字或下划线");
+
+const PasswordInputSchema = z
+  .string()
+  .min(8, "密码长度至少 8 位")
+  .max(128, "密码长度不能超过 128 位");
+
+export const AuthBootstrapAdminInputSchema = z.object({
+  username: UsernameInputSchema,
+  password: PasswordInputSchema,
+});
+export type AuthBootstrapAdminInput = z.infer<
+  typeof AuthBootstrapAdminInputSchema
+>;
+
+export const AuthRegisterInputSchema = z.object({
+  username: UsernameInputSchema,
+  password: PasswordInputSchema,
+  inviteCode: z.string().trim().min(6).max(64),
+});
+export type AuthRegisterInput = z.infer<typeof AuthRegisterInputSchema>;
+
 export const AuthLoginInputSchema = z.object({
-  passphrase: z.string().trim().min(1).max(200),
+  username: UsernameInputSchema,
+  password: z.string().min(1).max(128),
 });
 export type AuthLoginInput = z.infer<typeof AuthLoginInputSchema>;
+
+export const CreateInviteInputSchema = z.object({
+  maxUses: z.number().int().min(1).max(1_000).default(1),
+  expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
+  note: z.string().trim().max(120).nullable().optional(),
+});
+export type CreateInviteInput = z.infer<typeof CreateInviteInputSchema>;
+
+export const AdminUpdateUserInputSchema = z.object({
+  status: UserStatusSchema.optional(),
+  dailyChatQuota: z.number().int().min(0).max(10_000).optional(),
+  dailyVisionQuota: z.number().int().min(0).max(1_000).optional(),
+});
+export type AdminUpdateUserInput = z.infer<typeof AdminUpdateUserInputSchema>;
+
+export const AdminUserSummarySchema = UserAccountSchema.extend({
+  storageBytes: z.number().int().min(0),
+  todayChatUsed: z.number().int().min(0),
+  todayVisionUsed: z.number().int().min(0),
+  hasPersonalApiKey: z.boolean(),
+});
+export type AdminUserSummary = z.infer<typeof AdminUserSummarySchema>;
+
+export const AdminOverviewSchema = z.object({
+  totalUsers: z.number().int().min(0),
+  activeUsers: z.number().int().min(0),
+  activeInvites: z.number().int().min(0),
+  totalStorageBytes: z.number().int().min(0),
+  todaySharedChatUsed: z.number().int().min(0),
+  todaySharedVisionUsed: z.number().int().min(0),
+  sharedProviderConfigured: z.boolean(),
+  invites: z.array(InviteCodeSchema).optional(),
+});
+export type AdminOverview = z.infer<typeof AdminOverviewSchema>;
 
 export const CreateMealLogInputSchema = z.object({
   mealDate: z.string().min(1).optional(),

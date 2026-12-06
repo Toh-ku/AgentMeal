@@ -14,3 +14,6 @@ export * from "./context/context-assembler.js";
 export * from "./context/context-compactor.js";
 export * from "./agent/tool-handlers.js";
 export * from "./agent/agent-service.js";
+export * from "./auth/auth-service.js";
+export * from "./auth/quota-service.js";
+export * from "./auth/admin-service.js";

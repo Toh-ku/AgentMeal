@@ -234,3 +234,34 @@ export const AuditEventSchema = z.object({
   createdAt: IsoDateStringSchema,
 });
 export type AuditEvent = z.infer<typeof AuditEventSchema>;
+
+export const UserRoleSchema = z.enum(["admin", "user"]);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
+export const UserStatusSchema = z.enum(["active", "disabled"]);
+export type UserStatus = z.infer<typeof UserStatusSchema>;
+
+export const UserAccountSchema = z.object({
+  id: z.string().regex(/^usr_[a-f0-9]{16}$/),
+  username: z.string().regex(/^[a-zA-Z0-9_]{3,32}$/),
+  role: UserRoleSchema,
+  status: UserStatusSchema,
+  dailyChatQuota: z.number().int().min(0).max(10_000),
+  dailyVisionQuota: z.number().int().min(0).max(1_000),
+  createdAt: IsoDateStringSchema,
+  updatedAt: IsoDateStringSchema,
+});
+export type UserAccount = z.infer<typeof UserAccountSchema>;
+
+export const InviteCodeSchema = z.object({
+  id: z.string().min(1),
+  code: z.string().min(6).max(64),
+  createdByUserId: z.string().min(1),
+  maxUses: z.number().int().min(1).max(1_000),
+  usedCount: z.number().int().min(0),
+  expiresAt: IsoDateStringSchema.nullable(),
+  revokedAt: IsoDateStringSchema.nullable(),
+  note: z.string().max(120).nullable(),
+  createdAt: IsoDateStringSchema,
+});
+export type InviteCode = z.infer<typeof InviteCodeSchema>;

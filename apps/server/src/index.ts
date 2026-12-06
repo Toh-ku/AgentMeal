@@ -2,16 +2,17 @@ import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
 
 export * from "./app.js";
-export * from "./lan-auth.js";
+export * from "./rate-limit.js";
 export * from "./rotating-log-sink.js";
+export * from "./tenant-pool.js";
 
 export interface StartedHttpServer {
   port: number;
   close: () => void;
 }
 
-export function startHttpServer(
-  app: Hono,
+export function startHttpServer<E extends Record<string, unknown>>(
+  app: Hono<E>,
   options: { hostname: string; port: number },
 ): Promise<StartedHttpServer> {
   return new Promise((resolve) => {

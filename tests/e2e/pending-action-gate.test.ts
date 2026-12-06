@@ -13,7 +13,7 @@ import {
   type ScriptedAssistantTurn,
 } from "@agent-meal/adapters";
 import { FakeClock, SequentialIdGenerator } from "@agent-meal/fakes";
-import { createServerApp } from "@agent-meal/server";
+import { createAuthenticatedServer } from "./helpers/auth-client.js";
 import { parseSseEvents } from "./helpers/sse.js";
 
 const cleanups: Array<() => void> = [];
@@ -69,7 +69,7 @@ describe("E2E-PENDING-ACTION-GATE", () => {
       },
     );
 
-    const ctx = createServerApp({
+    const ctx = createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T18:00:00.000Z"),
@@ -80,7 +80,7 @@ describe("E2E-PENDING-ACTION-GATE", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    const invRes = await ctx.app.request("/api/v1/inventory", {
+    const invRes = await ctx.request("/api/v1/inventory", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -94,7 +94,7 @@ describe("E2E-PENDING-ACTION-GATE", () => {
     const { item: egg } = (await invRes.json()) as { item: InventoryItem };
     eggId = egg.id;
 
-    const convRes = await ctx.app.request("/api/v1/conversations", {
+    const convRes = await ctx.request("/api/v1/conversations", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "晚餐确认" }),
@@ -103,7 +103,7 @@ describe("E2E-PENDING-ACTION-GATE", () => {
       conversation: Conversation;
     };
 
-    const sseRes = await ctx.app.request(
+    const sseRes = await ctx.request(
       `/api/v1/conversations/${conversation.id}/messages`,
       {
         method: "POST",
@@ -125,16 +125,16 @@ describe("E2E-PENDING-ACTION-GATE", () => {
     )!;
 
     const preInv = (await (
-      await ctx.app.request("/api/v1/inventory")
+      await ctx.request("/api/v1/inventory")
     ).json()) as { items: InventoryItem[] };
     expect(preInv.items[0]?.quantity).toBe(6);
     const preMeals = (await (
-      await ctx.app.request("/api/v1/meal-logs")
+      await ctx.request("/api/v1/meal-logs")
     ).json()) as { logs: MealLog[] };
     expect(preMeals.logs).toHaveLength(0);
 
     const dec1 = (await (
-      await ctx.app.request(`/api/v1/pending-actions/${consumeAction.id}/decision`, {
+      await ctx.request(`/api/v1/pending-actions/${consumeAction.id}/decision`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ decision: "approve" }),
@@ -144,7 +144,7 @@ describe("E2E-PENDING-ACTION-GATE", () => {
     expect(dec1.pendingAction.status).toBe("approved");
 
     const dec2 = (await (
-      await ctx.app.request(`/api/v1/pending-actions/${consumeAction.id}/decision`, {
+      await ctx.request(`/api/v1/pending-actions/${consumeAction.id}/decision`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ decision: "approve" }),
@@ -152,19 +152,19 @@ describe("E2E-PENDING-ACTION-GATE", () => {
     ).json()) as DecidePendingActionOutput;
     expect(dec2.alreadyDecided).toBe(true);
 
-    await ctx.app.request(`/api/v1/pending-actions/${mealAction.id}/decision`, {
+    await ctx.request(`/api/v1/pending-actions/${mealAction.id}/decision`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ decision: "approve" }),
     });
 
     const postInv = (await (
-      await ctx.app.request("/api/v1/inventory")
+      await ctx.request("/api/v1/inventory")
     ).json()) as { items: InventoryItem[] };
     expect(postInv.items[0]?.quantity).toBe(4);
 
     const postMeals = (await (
-      await ctx.app.request("/api/v1/meal-logs")
+      await ctx.request("/api/v1/meal-logs")
     ).json()) as { logs: MealLog[] };
     expect(postMeals.logs).toHaveLength(1);
     expect(postMeals.logs[0]?.title).toBe("番茄滑蛋");

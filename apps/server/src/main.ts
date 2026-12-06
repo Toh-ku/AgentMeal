@@ -4,7 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createServerApp } from "./app.js";
-import { parseLanCliOptions } from "./lan-auth.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultWebDistDir = path.resolve(currentDir, "../../web/dist");
@@ -12,7 +11,7 @@ const defaultWebDistDir = path.resolve(currentDir, "../../web/dist");
 const dataDir =
   process.env.AGENTMEAL_DATA_DIR ?? path.join(os.homedir(), ".agent-meal");
 const port = Number(process.env.PORT ?? "3000");
-const lan = parseLanCliOptions(process.argv.slice(2), process.env);
+const hostname = "127.0.0.1";
 
 const configuredWebDistDir =
   process.env.AGENTMEAL_WEB_DIST_DIR ??
@@ -20,18 +19,23 @@ const configuredWebDistDir =
     ? defaultWebDistDir
     : undefined);
 
+const adminUsername = process.env.AGENTMEAL_ADMIN_USERNAME?.trim();
+const adminPassword = process.env.AGENTMEAL_ADMIN_PASSWORD;
+
 const server = createServerApp({
   dataDir,
   webDistDir: configuredWebDistDir,
-  lanAuth: lan.lanMode
-    ? { enabled: true, passphrase: lan.passphrase }
-    : undefined,
+  trustProxy: process.env.AGENTMEAL_TRUST_PROXY === "1",
+  bootstrapAdmin:
+    adminUsername && adminPassword
+      ? { username: adminUsername, password: adminPassword }
+      : undefined,
 });
 
-serve(
+const httpServer = serve(
   {
     fetch: server.app.fetch,
-    hostname: lan.hostname,
+    hostname,
     port,
   },
   (info) => {
@@ -39,18 +43,20 @@ serve(
       ? `, webDistDir=${configuredWebDistDir}`
       : "";
     console.log(
-      `AgentMeal server listening on http://${lan.hostname}:${info.port} (dataDir=${dataDir}${webNotice})`,
+      `AgentMeal server listening on http://${hostname}:${info.port} (dataDir=${dataDir}${webNotice})`,
     );
-    if (lan.lanMode) {
-      if (lan.generatedPassphrase) {
-        console.log(
-          `[LAN 模式已开启] 本次随机访问口令（仅控制台显示一次，不写入日志）: ${lan.passphrase}`,
-        );
-      } else {
-        console.log(
-          "[LAN 模式已开启] 已启用 AGENTMEAL_LAN_PASSPHRASE 访问口令保护。",
-        );
-      }
+    if (server.authService.isBootstrapRequired()) {
+      console.log(
+        "[首次启动] 尚未初始化管理员账号，请在浏览器打开首页完成管理员创建，或通过 AGENTMEAL_ADMIN_USERNAME / AGENTMEAL_ADMIN_PASSWORD 环境变量自动初始化。",
+      );
     }
   },
 );
+
+const gracefulShutdown = () => {
+  httpServer.close();
+  server.close();
+  process.exit(0);
+};
+process.on("SIGINT", gracefulShutdown);
+process.on("SIGTERM", gracefulShutdown);

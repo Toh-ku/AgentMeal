@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Conversation, PendingAction } from "@agent-meal/protocol";
 import { createFakePiStreamFn } from "@agent-meal/adapters";
 import { FakeClock, SequentialIdGenerator } from "@agent-meal/fakes";
-import { createServerApp } from "@agent-meal/server";
+import { createAuthenticatedServer } from "./helpers/auth-client.js";
 import { parseSseEvents } from "./helpers/sse.js";
 
 const cleanups: Array<() => void> = [];
@@ -42,7 +42,7 @@ describe("E2E-ALLERGEN-GUARD", () => {
       },
     ]);
 
-    const ctx = createServerApp({
+    const ctx = createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T18:00:00.000Z"),
@@ -53,13 +53,13 @@ describe("E2E-ALLERGEN-GUARD", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    await ctx.app.request("/api/v1/profile", {
+    await ctx.request("/api/v1/profile", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ allergens: ["花生"] }),
     });
 
-    const convRes = await ctx.app.request("/api/v1/conversations", {
+    const convRes = await ctx.request("/api/v1/conversations", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "过敏拦截" }),
@@ -68,7 +68,7 @@ describe("E2E-ALLERGEN-GUARD", () => {
       conversation: Conversation;
     };
 
-    const res = await ctx.app.request(
+    const res = await ctx.request(
       `/api/v1/conversations/${conversation.id}/messages`,
       {
         method: "POST",
@@ -85,7 +85,7 @@ describe("E2E-ALLERGEN-GUARD", () => {
     }
 
     const detail = (await (
-      await ctx.app.request(`/api/v1/conversations/${conversation.id}`)
+      await ctx.request(`/api/v1/conversations/${conversation.id}`)
     ).json()) as { pendingActions: PendingAction[] };
     expect(detail.pendingActions).toHaveLength(0);
 

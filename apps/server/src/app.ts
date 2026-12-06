@@ -5,25 +5,18 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { ZodError } from "zod";
 import {
-  AuthLoginInputSchema,
   CreateIntakeDraftFromImageMetaSchema,
   PROTOCOL_VERSION,
   SendMessageInputSchema,
+  type UserAccount,
 } from "@agent-meal/protocol";
-import { LanAuthManager, type LanAuthOptions } from "./lan-auth.js";
-import { RotatingFileLogSink, type LogSink } from "./rotating-log-sink.js";
 import {
-  AgentService,
+  AdminService,
   AppError,
-  ContextCompactor,
-  ConversationService,
-  DeterministicFallbackSummarizer,
-  IntakeService,
-  InventoryService,
-  MealLogService,
-  PendingActionService,
-  ProfileService,
+  AuthService,
   ProviderSettingsService,
+  QuotaService,
+  SESSION_TTL_SECONDS,
   redact,
   type AgentRuntime,
   type AuditRepository,
@@ -34,27 +27,36 @@ import {
   type VisionIntakeProvider,
 } from "@agent-meal/core";
 import {
+  ControlDatabase,
   FileSecretStore,
-  LocalImageStore,
-  PiAgentRuntime,
-  PiVisionIntakeProvider,
-  SqliteAuditRepository,
-  SqliteConversationRepository,
-  SqliteDatabase,
-  SqliteIntakeDraftRepository,
-  SqliteInventoryRepository,
-  SqliteMealLogRepository,
-  SqlitePendingActionRepository,
-  SqliteProfileRepository,
+  ScryptPasswordHasher,
+  SqliteControlRepository,
   type PiAgentRuntimeOptions,
 } from "@agent-meal/adapters";
+import {
+  isHttpsRequest,
+  resolveClientIp,
+  SlidingWindowRateLimiter,
+  type RateLimitConfig,
+} from "./rate-limit.js";
+import { RotatingFileLogSink, type LogSink } from "./rotating-log-sink.js";
+import {
+  FilesystemTenantStorageInspector,
+  TenantRuntimePool,
+} from "./tenant-pool.js";
 
 export type { LogSink } from "./rotating-log-sink.js";
+
+export const SESSION_COOKIE_NAME = "agentmeal_session";
 
 export interface CreateServerAppOptions {
   dataDir: string;
   webDistDir?: string;
-  lanAuth?: LanAuthOptions;
+  trustProxy?: boolean;
+  maxActiveTenants?: number;
+  tenantIdleTimeoutMs?: number;
+  authRateLimit?: Partial<RateLimitConfig>;
+  bootstrapAdmin?: { username: string; password: string };
   visionProvider?: VisionIntakeProvider;
   agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
@@ -66,28 +68,65 @@ export interface CreateServerAppOptions {
 }
 
 export interface ServerAppContext {
-  app: Hono;
-  dbPath: string;
-  sqlite: SqliteDatabase;
-  auditRepo: AuditRepository;
+  app: Hono<{ Variables: { user: UserAccount } }>;
+  controlDbPath: string;
+  controlDb: ControlDatabase;
+  controlRepo: SqliteControlRepository;
+  authService: AuthService;
+  quotaService: QuotaService;
+  adminService: AdminService;
+  tenantPool: TenantRuntimePool;
   close: () => void;
+}
+
+function extractSessionToken(headers: Headers): string | null {
+  const authHeader = headers.get("authorization");
+  if (authHeader && /^Bearer\s+/i.test(authHeader)) {
+    const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (bearer) return bearer;
+  }
+
+  const cookieHeader = headers.get("cookie");
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx === -1) continue;
+    if (part.slice(0, eqIdx).trim() === SESSION_COOKIE_NAME) {
+      return part.slice(eqIdx + 1).trim() || null;
+    }
+  }
+  return null;
+}
+
+function buildSessionCookieHeader(token: string, secure: boolean): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${token}`,
+    "HttpOnly",
+    "SameSite=Lax",
+    "Path=/",
+    `Max-Age=${SESSION_TTL_SECONDS}`,
+  ];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function buildClearSessionCookieHeader(secure: boolean): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    "HttpOnly",
+    "SameSite=Lax",
+    "Path=/",
+    "Max-Age=0",
+  ];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
 }
 
 export function createServerApp(
   options: CreateServerAppOptions,
 ): ServerAppContext {
-  const lanAuth = new LanAuthManager(options.lanAuth);
-  const dbPath = path.resolve(options.dataDir, "agentmeal.db");
-  const sqlite = new SqliteDatabase(dbPath);
-  const inventoryRepo = new SqliteInventoryRepository(sqlite);
-  const draftRepo = new SqliteIntakeDraftRepository(sqlite);
-  const profileRepo = new SqliteProfileRepository(sqlite);
-  const mealLogRepo = new SqliteMealLogRepository(sqlite);
-  const conversationRepo = new SqliteConversationRepository(sqlite);
-  const pendingActionRepo = new SqlitePendingActionRepository(sqlite);
-  const auditRepo = new SqliteAuditRepository(sqlite);
-  const imageStore = new LocalImageStore(options.dataDir);
-  const secretStore = new FileSecretStore(options.dataDir);
+  const trustProxy =
+    options.trustProxy ?? process.env.AGENTMEAL_TRUST_PROXY === "1";
 
   const clock: Clock = options.clock ?? { now: () => new Date() };
   const ids: IdGenerator = options.ids ?? {
@@ -96,94 +135,71 @@ export function createServerApp(
   };
   const logSink: LogSink =
     options.logSink ?? new RotatingFileLogSink(options.dataDir);
-  const visionProvider =
-    options.visionProvider ?? new PiVisionIntakeProvider(secretStore);
 
-  const inventoryService = new InventoryService(
-    inventoryRepo,
-    auditRepo,
-    clock,
-    ids,
-  );
-  const profileService = new ProfileService(
-    profileRepo,
-    auditRepo,
-    clock,
-    ids,
-  );
-  const mealLogService = new MealLogService(
-    mealLogRepo,
-    auditRepo,
-    clock,
-    ids,
-  );
-  const intakeService = new IntakeService(
-    draftRepo,
-    inventoryRepo,
-    auditRepo,
-    sqlite,
-    imageStore,
-    visionProvider,
-    clock,
-    ids,
-  );
-  const providerSettingsService = new ProviderSettingsService(
-    secretStore,
-    auditRepo,
-    clock,
-    ids,
-  );
-  const conversationService = new ConversationService(
-    conversationRepo,
-    pendingActionRepo,
-    sqlite,
-    clock,
-    ids,
-  );
-  const pendingActionService = new PendingActionService(
-    pendingActionRepo,
-    inventoryRepo,
-    inventoryService,
-    mealLogService,
-    profileService,
-    conversationService,
-    auditRepo,
-    sqlite,
-    clock,
-    ids,
-  );
-  const compactor = new ContextCompactor(
-    conversationRepo,
-    auditRepo,
-    options.contextSummarizer ?? new DeterministicFallbackSummarizer(),
-    clock,
-    ids,
-    options.compactionConfig,
-  );
-  const agentRuntime: AgentRuntime =
-    options.agentRuntime ??
-    new PiAgentRuntime({
-      secretStore,
-      streamFn: options.piStreamFn,
-      audit: auditRepo,
-      clock,
-      ids,
-    });
-  const agentService = new AgentService(
-    agentRuntime,
-    conversationRepo,
-    conversationService,
-    inventoryService,
-    mealLogService,
-    profileService,
-    pendingActionService,
-    compactor,
-    auditRepo,
+  const controlDbPath = path.resolve(options.dataDir, "control.db");
+  const controlDb = new ControlDatabase(controlDbPath);
+  const controlRepo = new SqliteControlRepository(controlDb);
+  const passwordHasher = new ScryptPasswordHasher();
+
+  const sharedSecretStore = new FileSecretStore(options.dataDir, {
+    allowEnvFallback: true,
+  });
+
+  const adminAuditAdapter: AuditRepository = {
+    append: (event) => controlRepo.appendAdminAudit(event),
+    listRecent: (limit) => controlRepo.listRecentAdminAudits(limit),
+  };
+
+  const sharedProviderSettingsService = new ProviderSettingsService(
+    sharedSecretStore,
+    adminAuditAdapter,
     clock,
     ids,
   );
 
-  const app = new Hono();
+  const tenantPool = new TenantRuntimePool({
+    dataDir: options.dataDir,
+    sharedSecretStore,
+    maxActiveTenants: options.maxActiveTenants,
+    idleTimeoutMs: options.tenantIdleTimeoutMs,
+    visionProvider: options.visionProvider,
+    agentRuntime: options.agentRuntime,
+    piStreamFn: options.piStreamFn,
+    contextSummarizer: options.contextSummarizer,
+    compactionConfig: options.compactionConfig,
+    clock,
+    ids,
+  });
+
+  const authService = new AuthService(
+    controlRepo,
+    controlDb,
+    passwordHasher,
+    clock,
+    ids,
+  );
+  const quotaService = new QuotaService(controlRepo, controlDb, clock);
+  const storageInspector = new FilesystemTenantStorageInspector(options.dataDir);
+  const adminService = new AdminService(
+    controlRepo,
+    controlDb,
+    sharedProviderSettingsService,
+    storageInspector,
+    clock,
+    ids,
+    (disabledUserId) => tenantPool.evict(disabledUserId),
+  );
+
+  if (options.bootstrapAdmin) {
+    authService.ensureEnvAdmin(
+      options.bootstrapAdmin.username,
+      options.bootstrapAdmin.password,
+    );
+  }
+
+  const authRateLimiter = new SlidingWindowRateLimiter(options.authRateLimit);
+
+  const app = new Hono<{ Variables: { user: UserAccount } }>();
 
   app.onError((err, c) => {
     if (err instanceof AppError) {
@@ -236,108 +252,162 @@ export function createServerApp(
     return c.json(appErr.toApiError(), 500);
   });
 
+  // Public health & auth endpoints
   app.get("/api/v1/health", (c) =>
     c.json({ status: "ok", version: PROTOCOL_VERSION }),
   );
 
   app.get("/api/v1/auth/status", (c) => {
-    const authenticated = lanAuth.isRequestAuthenticated(
-      c.req.raw.headers,
-      clock.now().getTime(),
+    const token = extractSessionToken(c.req.raw.headers);
+    return c.json(authService.getAuthStatus(token));
+  });
+
+  app.post("/api/v1/auth/bootstrap", async (c) => {
+    const ip = resolveClientIp(c.req.raw.headers, trustProxy);
+    authRateLimiter.consume(`bootstrap:${ip}`, clock.now().getTime());
+    const body = await c.req.json();
+    const { user, sessionToken } = authService.bootstrapAdmin(body);
+    const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
+    c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, secure));
+    return c.json(
+      { authenticated: true, bootstrapRequired: false, user },
+      201,
     );
-    return c.json({
-      lanMode: lanAuth.enabled,
-      authRequired: lanAuth.enabled,
-      authenticated,
-    });
+  });
+
+  app.post("/api/v1/auth/register", async (c) => {
+    const ip = resolveClientIp(c.req.raw.headers, trustProxy);
+    authRateLimiter.consume(`register:${ip}`, clock.now().getTime());
+    const body = await c.req.json();
+    const { user, sessionToken } = authService.registerWithInvite(body);
+    const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
+    c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, secure));
+    return c.json(
+      { authenticated: true, bootstrapRequired: false, user },
+      201,
+    );
   });
 
   app.post("/api/v1/auth/login", async (c) => {
-    if (!lanAuth.enabled) {
-      return c.json({
-        lanMode: false,
-        authRequired: false,
-        authenticated: true,
-      });
+    const ip = resolveClientIp(c.req.raw.headers, trustProxy);
+    const nowMs = clock.now().getTime();
+    authRateLimiter.consume(`login_ip:${ip}`, nowMs);
+    const body = (await c.req.json()) as { username?: unknown };
+    if (typeof body.username === "string" && body.username.trim().length > 0) {
+      authRateLimiter.consume(
+        `login_user:${body.username.trim().toLowerCase()}`,
+        nowMs,
+      );
     }
-
-    const body = await c.req.json();
-    const { passphrase } = AuthLoginInputSchema.parse(body);
-    const now = clock.now();
-    const valid = lanAuth.verifyPassphrase(passphrase);
-
-    if (!valid) {
-      auditRepo.append({
-        id: ids.nextId("aud"),
-        eventType: "auth.login_failed",
-        actor: "user",
-        entityType: "Session",
-        entityId: null,
-        payload: { mode: "lan" },
-        createdAt: now.toISOString(),
-      });
-      throw new AppError({
-        code: "UNAUTHORIZED",
-        message: "访问口令不正确，请重试。",
-        statusCode: 401,
-      });
-    }
-
-    auditRepo.append({
-      id: ids.nextId("aud"),
-      eventType: "auth.login_succeeded",
-      actor: "user",
-      entityType: "Session",
-      entityId: null,
-      payload: { mode: "lan" },
-      createdAt: now.toISOString(),
-    });
-
-    c.header("Set-Cookie", lanAuth.issueSessionCookie(now.getTime()));
+    const { user, sessionToken } = authService.login(
+      body as { username: string; password: string },
+    );
+    const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
+    c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, secure));
     return c.json({
-      lanMode: true,
-      authRequired: true,
       authenticated: true,
+      bootstrapRequired: false,
+      user,
     });
   });
 
   app.post("/api/v1/auth/logout", (c) => {
-    c.header("Set-Cookie", lanAuth.clearSessionCookie());
+    const token = extractSessionToken(c.req.raw.headers);
+    authService.logout(token);
+    const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
+    c.header("Set-Cookie", buildClearSessionCookieHeader(secure));
     return c.json({
-      lanMode: lanAuth.enabled,
-      authRequired: lanAuth.enabled,
-      authenticated: !lanAuth.enabled,
+      authenticated: false,
+      bootstrapRequired: authService.isBootstrapRequired(),
+      user: null,
     });
   });
 
+  // Authentication middleware for all protected /api/v1/* endpoints
   app.use("/api/v1/*", async (c, next) => {
     const reqPath = c.req.path;
-    if (
-      !lanAuth.enabled ||
-      reqPath === "/api/v1/health" ||
-      reqPath.startsWith("/api/v1/auth/")
-    ) {
+    if (reqPath === "/api/v1/health" || reqPath.startsWith("/api/v1/auth/")) {
       await next();
       return;
     }
 
-    if (
-      !lanAuth.isRequestAuthenticated(
-        c.req.raw.headers,
-        clock.now().getTime(),
-      )
-    ) {
+    const token = extractSessionToken(c.req.raw.headers);
+    const user = token ? authService.verifySession(token) : null;
+    if (!user) {
       throw new AppError({
         code: "UNAUTHORIZED",
-        message: "局域网模式需要先输入访问口令解锁。",
+        message: "请先登录后再访问。",
         statusCode: 401,
       });
     }
 
+    c.set("user", user);
     await next();
   });
 
+  // Admin control-plane routes (role === "admin" strictly enforced in AdminService)
+  app.get("/api/v1/admin/overview", (c) => {
+    const overview = adminService.getOverview(c.get("user"));
+    return c.json({ overview });
+  });
+
+  app.get("/api/v1/admin/invites", (c) => {
+    const invites = adminService.listInvites(c.get("user"));
+    return c.json({ invites });
+  });
+
+  app.post("/api/v1/admin/invites", async (c) => {
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+    const invite = adminService.createInvite(
+      c.get("user"),
+      body as { maxUses: number; expiresInDays?: number | null; note?: string | null },
+    );
+    return c.json({ invite }, 201);
+  });
+
+  app.delete("/api/v1/admin/invites/:id", (c) => {
+    const invite = adminService.revokeInvite(c.get("user"), c.req.param("id"));
+    return c.json({ invite });
+  });
+
+  app.get("/api/v1/admin/users", (c) => {
+    const users = adminService.listUsers(c.get("user"));
+    return c.json({ users });
+  });
+
+  app.patch("/api/v1/admin/users/:id", async (c) => {
+    const body = await c.req.json();
+    const user = adminService.updateUser(
+      c.get("user"),
+      c.req.param("id"),
+      body,
+    );
+    return c.json({ user });
+  });
+
+  app.get("/api/v1/admin/settings/shared-provider", (c) => {
+    const settings = adminService.getSharedProviderSettings(c.get("user"));
+    return c.json({ settings });
+  });
+
+  app.put("/api/v1/admin/settings/shared-provider", async (c) => {
+    const body = await c.req.json();
+    const settings = adminService.updateSharedProviderSettings(
+      c.get("user"),
+      body,
+    );
+    return c.json({ settings });
+  });
+
+  // Tenant-scoped business routes
   app.post("/api/v1/intake-drafts/from-image", async (c) => {
+    const user = c.get("user");
+    const tenant = tenantPool.get(user.id);
     const formData = await c.req.formData();
     const file = formData.get("file");
     if (!(file instanceof File)) {
@@ -351,8 +421,13 @@ export function createServerApp(
     const meta = CreateIntakeDraftFromImageMetaSchema.parse({
       sourceType: formData.get("sourceType") ?? undefined,
     });
+
+    if (!tenant.hasPersonalApiKey()) {
+      quotaService.consumeSharedQuota(user, "vision");
+    }
+
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const draft = await intakeService.createDraftFromImage({
+    const draft = await tenant.intakeService.createDraftFromImage({
       bytes,
       declaredMimeType: file.type || undefined,
       sourceType: meta.sourceType,
@@ -362,19 +437,22 @@ export function createServerApp(
   });
 
   app.get("/api/v1/intake-drafts/:id", (c) => {
-    const draft = intakeService.getDraft(c.req.param("id"));
+    const tenant = tenantPool.get(c.get("user").id);
+    const draft = tenant.intakeService.getDraft(c.req.param("id"));
     return c.json({ draft });
   });
 
   app.post("/api/v1/intake-drafts/:id/confirm", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const result = intakeService.confirmDraft(c.req.param("id"), body);
+    const result = tenant.intakeService.confirmDraft(c.req.param("id"), body);
     return c.json(result);
   });
 
   app.get("/api/v1/inventory", (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const query = c.req.query();
-    const items = inventoryService.list({
+    const items = tenant.inventoryService.list({
       query: query.query || undefined,
       category: query.category || undefined,
       location: (query.location as "fridge" | "freezer" | "pantry") || undefined,
@@ -390,36 +468,42 @@ export function createServerApp(
   });
 
   app.post("/api/v1/inventory", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const item = inventoryService.create(body);
+    const item = tenant.inventoryService.create(body);
     return c.json({ item }, 201);
   });
 
   app.patch("/api/v1/inventory/:id", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const item = inventoryService.update(c.req.param("id"), body);
+    const item = tenant.inventoryService.update(c.req.param("id"), body);
     return c.json({ item });
   });
 
   app.delete("/api/v1/inventory/:id", (c) => {
-    inventoryService.delete(c.req.param("id"));
+    const tenant = tenantPool.get(c.get("user").id);
+    tenant.inventoryService.delete(c.req.param("id"));
     return c.json({ deleted: true });
   });
 
   app.get("/api/v1/profile", (c) => {
-    const profile = profileService.get();
+    const tenant = tenantPool.get(c.get("user").id);
+    const profile = tenant.profileService.get();
     return c.json({ profile });
   });
 
   app.put("/api/v1/profile", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const profile = profileService.update(body);
+    const profile = tenant.profileService.update(body);
     return c.json({ profile });
   });
 
   app.get("/api/v1/meal-logs", (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const query = c.req.query();
-    const logs = mealLogService.listRecent({
+    const logs = tenant.mealLogService.listRecent({
       days: query.days !== undefined ? Number(query.days) : undefined,
       limit: query.limit !== undefined ? Number(query.limit) : undefined,
     });
@@ -427,40 +511,48 @@ export function createServerApp(
   });
 
   app.post("/api/v1/meal-logs", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const log = mealLogService.create(body, "user");
+    const log = tenant.mealLogService.create(body, "user");
     return c.json({ log }, 201);
   });
 
   app.delete("/api/v1/meal-logs/:id", (c) => {
-    mealLogService.delete(c.req.param("id"));
+    const tenant = tenantPool.get(c.get("user").id);
+    tenant.mealLogService.delete(c.req.param("id"));
     return c.json({ deleted: true });
   });
 
   app.get("/api/v1/conversations", (c) => {
-    const conversations = conversationService.listConversations();
+    const tenant = tenantPool.get(c.get("user").id);
+    const conversations = tenant.conversationService.listConversations();
     return c.json({ conversations });
   });
 
   app.post("/api/v1/conversations", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     let body: Record<string, unknown> = {};
     try {
       body = (await c.req.json()) as Record<string, unknown>;
     } catch {
       body = {};
     }
-    const created = conversationService.createConversation(body);
+    const created = tenant.conversationService.createConversation(body);
     return c.json(created, 201);
   });
 
   app.get("/api/v1/conversations/:id", (c) => {
-    const detail = conversationService.getConversationDetail(c.req.param("id"));
+    const tenant = tenantPool.get(c.get("user").id);
+    const detail = tenant.conversationService.getConversationDetail(
+      c.req.param("id"),
+    );
     return c.json(detail);
   });
 
   app.patch("/api/v1/conversations/:id/working-context", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const workingContext = conversationService.patchWorkingContext(
+    const workingContext = tenant.conversationService.patchWorkingContext(
       c.req.param("id"),
       body,
     );
@@ -468,10 +560,16 @@ export function createServerApp(
   });
 
   app.post("/api/v1/conversations/:id/messages", async (c) => {
+    const user = c.get("user");
+    const tenant = tenantPool.get(user.id);
     const conversationId = c.req.param("id");
     const rawBody = await c.req.json();
     const { content } = SendMessageInputSchema.parse(rawBody);
-    conversationService.getConversationDetail(conversationId);
+    tenant.conversationService.getConversationDetail(conversationId);
+
+    if (!tenant.hasPersonalApiKey()) {
+      quotaService.consumeSharedQuota(user, "chat");
+    }
 
     return streamSSE(c, async (stream) => {
       const eventQueue: Promise<void>[] = [];
@@ -485,7 +583,7 @@ export function createServerApp(
       };
 
       try {
-        await agentService.sendMessage(conversationId, content, {
+        await tenant.agentService.sendMessage(conversationId, content, {
           onEvent: (ev) => enqueue(ev.type, ev),
           signal: c.req.raw.signal,
         });
@@ -522,35 +620,56 @@ export function createServerApp(
   });
 
   app.post("/api/v1/pending-actions/:id/decision", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const output = pendingActionService.decide(c.req.param("id"), body);
+    const output = tenant.pendingActionService.decide(c.req.param("id"), body);
     return c.json(output);
   });
 
   app.get("/api/v1/settings/provider", (c) => {
-    const settings = providerSettingsService.getView();
-    return c.json({ settings });
+    const user = c.get("user");
+    const tenant = tenantPool.get(user.id);
+    const personalView = tenant.personalProviderSettingsService.getView();
+    const hasSharedKey =
+      sharedProviderSettingsService.getView().apiKeyConfigured;
+    const quota = quotaService.getQuotaStatus({
+      user,
+      hasPersonalKey: tenant.hasPersonalApiKey(),
+      hasSharedKey,
+    });
+    return c.json({ settings: { ...personalView, quota } });
   });
 
   app.put("/api/v1/settings/provider", async (c) => {
+    const user = c.get("user");
+    const tenant = tenantPool.get(user.id);
     const body = await c.req.json();
-    const settings = providerSettingsService.update(body);
-    return c.json({ settings });
+    const personalView = tenant.personalProviderSettingsService.update(body);
+    const hasSharedKey =
+      sharedProviderSettingsService.getView().apiKeyConfigured;
+    const quota = quotaService.getQuotaStatus({
+      user,
+      hasPersonalKey: tenant.hasPersonalApiKey(),
+      hasSharedKey,
+    });
+    return c.json({ settings: { ...personalView, quota } });
   });
 
   app.get("/api/v1/privacy/receipts", (c) => {
-    const stats = intakeService.getReceiptStorageStats();
+    const tenant = tenantPool.get(c.get("user").id);
+    const stats = tenant.intakeService.getReceiptStorageStats();
     return c.json({ stats });
   });
 
   app.post("/api/v1/privacy/receipts/purge", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
     let body: Record<string, unknown> = {};
     try {
       body = (await c.req.json()) as Record<string, unknown>;
     } catch {
       body = {};
     }
-    const result = await intakeService.purgeReceiptImages(body);
+    const result = await tenant.intakeService.purgeReceiptImages(body);
     return c.json(result);
   });
 
@@ -560,10 +679,17 @@ export function createServerApp(
 
   return {
     app,
-    dbPath,
-    sqlite,
-    auditRepo,
-    close: () => sqlite.close(),
+    controlDbPath,
+    controlDb,
+    controlRepo,
+    authService,
+    quotaService,
+    adminService,
+    tenantPool,
+    close: () => {
+      tenantPool.closeAll();
+      controlDb.close();
+    },
   };
 }
 
@@ -583,7 +709,10 @@ const MIME_TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-function mountStaticWebDist(app: Hono, webDistDir: string): void {
+function mountStaticWebDist(
+  app: Hono<{ Variables: { user: UserAccount } }>,
+  webDistDir: string,
+): void {
   const distRoot = path.resolve(webDistDir);
 
   app.get("*", (c) => {

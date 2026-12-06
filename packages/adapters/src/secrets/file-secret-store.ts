@@ -2,17 +2,27 @@ import fs from "node:fs";
 import path from "node:path";
 import type { SecretStore, StoredProviderSettings } from "@agent-meal/core";
 
+export interface FileSecretStoreOptions {
+  allowEnvFallback?: boolean;
+}
+
 export class FileSecretStore implements SecretStore {
   private readonly filePath: string;
+  private readonly allowEnvFallback: boolean;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options: FileSecretStoreOptions = {}) {
     this.filePath = path.resolve(dataDir, "secrets.json");
+    this.allowEnvFallback = options.allowEnvFallback ?? true;
   }
 
   getProviderSettings(): StoredProviderSettings | null {
     if (fs.existsSync(this.filePath)) {
       const raw = fs.readFileSync(this.filePath, "utf8");
       return JSON.parse(raw) as StoredProviderSettings;
+    }
+
+    if (!this.allowEnvFallback) {
+      return null;
     }
 
     const envKey = process.env.AGENTMEAL_MODEL_API_KEY?.trim();

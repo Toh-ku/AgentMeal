@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ContextSummary, Conversation } from "@agent-meal/protocol";
 import { createFakePiStreamFn } from "@agent-meal/adapters";
 import { FakeClock, SequentialIdGenerator } from "@agent-meal/fakes";
-import { createServerApp } from "@agent-meal/server";
+import { createAuthenticatedServer } from "./helpers/auth-client.js";
 import { parseSseEvents } from "./helpers/sse.js";
 
 const cleanups: Array<() => void> = [];
@@ -23,7 +23,7 @@ describe("E2E-CONTEXT-COMPACTION", () => {
       text: `第 ${idx + 1} 轮回复：已记住您的约束。`,
     }));
 
-    const ctx = createServerApp({
+    const ctx = createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T12:00:00.000Z"),
@@ -34,7 +34,7 @@ describe("E2E-CONTEXT-COMPACTION", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    await ctx.app.request("/api/v1/profile", {
+    await ctx.request("/api/v1/profile", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -43,7 +43,7 @@ describe("E2E-CONTEXT-COMPACTION", () => {
       }),
     });
 
-    const convRes = await ctx.app.request("/api/v1/conversations", {
+    const convRes = await ctx.request("/api/v1/conversations", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "长对话测试" }),
@@ -52,7 +52,7 @@ describe("E2E-CONTEXT-COMPACTION", () => {
       conversation: Conversation;
     };
 
-    await ctx.app.request(
+    await ctx.request(
       `/api/v1/conversations/${conversation.id}/working-context`,
       {
         method: "PATCH",
@@ -66,7 +66,7 @@ describe("E2E-CONTEXT-COMPACTION", () => {
     );
 
     for (let turn = 1; turn <= 9; turn += 1) {
-      const res = await ctx.app.request(
+      const res = await ctx.request(
         `/api/v1/conversations/${conversation.id}/messages`,
         {
           method: "POST",
@@ -80,7 +80,7 @@ describe("E2E-CONTEXT-COMPACTION", () => {
     }
 
     const detail = (await (
-      await ctx.app.request(`/api/v1/conversations/${conversation.id}`)
+      await ctx.request(`/api/v1/conversations/${conversation.id}`)
     ).json()) as { latestSummary: ContextSummary | null };
     expect(detail.latestSummary).not.toBeNull();
 

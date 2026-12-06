@@ -1,15 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_TOOL_NAMES,
+  AdminOverviewSchema,
+  AdminUpdateUserInputSchema,
+  AdminUserSummarySchema,
   AgentSseEventSchema,
   ApiErrorSchema,
+  AuthBootstrapAdminInputSchema,
   AuthLoginInputSchema,
+  AuthRegisterInputSchema,
   AuthStatusViewSchema,
   ConfirmIntakeDraftInputSchema,
   ContextCompactionResultSchema,
+  CreateInviteInputSchema,
   DecidePendingActionInputSchema,
   InventoryItemSchema,
   ProviderSettingsViewSchema,
+  QuotaStatusViewSchema,
   UpdateProviderSettingsInputSchema,
   VlmReceiptExtractionSchema,
 } from "../src/index.js";
@@ -154,21 +161,106 @@ describe("@agent-meal/protocol schemas", () => {
     expect(compaction.confirmedDecisions).toHaveLength(1);
   });
 
-  it("validates AuthStatusView and AuthLoginInput schemas", () => {
+  it("validates multi-user auth, invite, quota, and admin schemas", () => {
     const status = AuthStatusViewSchema.parse({
-      lanMode: true,
-      authRequired: true,
-      authenticated: false,
+      authenticated: true,
+      bootstrapRequired: false,
+      user: {
+        id: "usr_0123456789abcdef",
+        username: "kitchen_admin",
+        role: "admin",
+        status: "active",
+        dailyChatQuota: 30,
+        dailyVisionQuota: 10,
+        createdAt: "2026-12-06T00:00:00.000Z",
+        updatedAt: "2026-12-06T00:00:00.000Z",
+      },
     });
-    expect(status.authRequired).toBe(true);
+    expect(status.user?.role).toBe("admin");
+
+    const bootstrap = AuthBootstrapAdminInputSchema.parse({
+      username: "admin_01",
+      password: "StrongPassword123!",
+    });
+    expect(bootstrap.username).toBe("admin_01");
+
+    const register = AuthRegisterInputSchema.parse({
+      username: "alice_01",
+      password: "AlicePassword123!",
+      inviteCode: "INV-ABCDEF12",
+    });
+    expect(register.inviteCode).toBe("INV-ABCDEF12");
+    expect(
+      AuthRegisterInputSchema.safeParse({
+        username: "a",
+        password: "123",
+        inviteCode: "x",
+      }).success,
+    ).toBe(false);
 
     const login = AuthLoginInputSchema.parse({
-      passphrase: "  kitchen-pass-2026  ",
+      username: "alice_01",
+      password: "AlicePassword123!",
     });
-    expect(login.passphrase).toBe("kitchen-pass-2026");
+    expect(login.username).toBe("alice_01");
 
-    expect(AuthLoginInputSchema.safeParse({ passphrase: "   " }).success).toBe(
-      false,
-    );
+    const invite = CreateInviteInputSchema.parse({
+      maxUses: 5,
+      expiresInDays: 7,
+      note: "家人群邀请",
+    });
+    expect(invite.maxUses).toBe(5);
+
+    const quota = QuotaStatusViewSchema.parse({
+      source: "shared_quota",
+      dailyChatLimit: 30,
+      dailyChatUsed: 2,
+      dailyVisionLimit: 10,
+      dailyVisionUsed: 1,
+      resetDate: "2026-12-06",
+    });
+    expect(quota.source).toBe("shared_quota");
+
+    const adminPatch = AdminUpdateUserInputSchema.parse({
+      status: "disabled",
+      dailyChatQuota: 50,
+    });
+    expect(adminPatch.status).toBe("disabled");
+
+    const userSummary = AdminUserSummarySchema.parse({
+      id: "usr_0123456789abcdef",
+      username: "alice_01",
+      role: "user",
+      status: "active",
+      dailyChatQuota: 30,
+      dailyVisionQuota: 10,
+      createdAt: "2026-12-06T00:00:00.000Z",
+      updatedAt: "2026-12-06T00:00:00.000Z",
+      storageBytes: 4096,
+      todayChatUsed: 2,
+      todayVisionUsed: 1,
+      hasPersonalApiKey: false,
+    });
+    expect(userSummary.storageBytes).toBe(4096);
+
+    const overview = AdminOverviewSchema.parse({
+      totalUsers: 2,
+      activeUsers: 2,
+      activeInvites: 1,
+      totalStorageBytes: 8192,
+      todaySharedChatUsed: 4,
+      todaySharedVisionUsed: 1,
+      sharedProviderConfigured: true,
+    });
+    expect(overview.sharedProviderConfigured).toBe(true);
+
+    const rateErr = ApiErrorSchema.parse({
+      error: {
+        code: "QUOTA_EXCEEDED",
+        message: "今日共享配额已用完",
+        retryable: false,
+      },
+    });
+    expect(rateErr.error.code).toBe("QUOTA_EXCEEDED");
   });
 });

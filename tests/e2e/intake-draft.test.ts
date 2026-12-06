@@ -15,7 +15,10 @@ import {
   SAMPLE_JPEG_BYTES,
   SequentialIdGenerator,
 } from "@agent-meal/fakes";
-import { createServerApp, type ServerAppContext } from "@agent-meal/server";
+import {
+  createAuthenticatedServer,
+  type AuthenticatedTestServer,
+} from "./helpers/auth-client.js";
 
 const cleanups: Array<() => void> = [];
 
@@ -26,13 +29,13 @@ afterEach(() => {
 });
 
 function bootTestServer(vision?: FakeVisionIntakeProvider): {
-  ctx: ServerAppContext;
+  ctx: AuthenticatedTestServer;
   vision: FakeVisionIntakeProvider;
-  dataDir: string;
+  tenantDir: string;
 } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-e2e-intake-"));
   const provider = vision ?? new FakeVisionIntakeProvider();
-  const ctx = createServerApp({
+  const ctx = createAuthenticatedServer({
     dataDir: dir,
     visionProvider: provider,
     clock: new FakeClock("2026-12-06T08:00:00.000Z"),
@@ -42,7 +45,7 @@ function bootTestServer(vision?: FakeVisionIntakeProvider): {
     ctx.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  return { ctx, vision: provider, dataDir: dir };
+  return { ctx, vision: provider, tenantDir: ctx.tenantDir };
 }
 
 function buildImageForm(bytes: Uint8Array, sourceType = "receipt_photo"): FormData {
@@ -58,7 +61,7 @@ describe("E2E Intake Draft flows", () => {
   it("E2E-INTAKE-DRAFT: uploads receipt, reviews/edits draft, confirms per batch, writes audit events", async () => {
     const { ctx } = bootTestServer();
 
-    const uploadRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const uploadRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(SAMPLE_JPEG_BYTES),
     });
@@ -68,7 +71,7 @@ describe("E2E Intake Draft flows", () => {
     expect(draft.items).toHaveLength(3);
 
     // Inventory MUST still be empty before user confirmation
-    const preInvRes = await ctx.app.request("/api/v1/inventory");
+    const preInvRes = await ctx.request("/api/v1/inventory");
     const preInv = (await preInvRes.json()) as { items: InventoryItem[] };
     expect(preInv.items).toHaveLength(0);
 
@@ -86,7 +89,7 @@ describe("E2E Intake Draft flows", () => {
       })),
     };
 
-    const confirmRes = await ctx.app.request(
+    const confirmRes = await ctx.request(
       `/api/v1/intake-drafts/${draft.id}/confirm`,
       {
         method: "POST",
@@ -103,7 +106,7 @@ describe("E2E Intake Draft flows", () => {
       confirmed.createdItems.find((i) => i.name === "鸡蛋")?.quantity,
     ).toBe(10);
 
-    const postInvRes = await ctx.app.request("/api/v1/inventory");
+    const postInvRes = await ctx.request("/api/v1/inventory");
     const postInv = (await postInvRes.json()) as { items: InventoryItem[] };
     expect(postInv.items).toHaveLength(2);
     expect(postInv.items.every((i) => i.sourceDraftId === draft.id)).toBe(true);
@@ -116,7 +119,7 @@ describe("E2E Intake Draft flows", () => {
   it("E2E-INTAKE-IDEMPOTENCY: confirming the same draft twice applies once without duplicating stock", async () => {
     const { ctx } = bootTestServer();
 
-    const uploadRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const uploadRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(SAMPLE_JPEG_BYTES),
     });
@@ -136,7 +139,7 @@ describe("E2E Intake Draft flows", () => {
     };
 
     const first = (await (
-      await ctx.app.request(`/api/v1/intake-drafts/${draft.id}/confirm`, {
+      await ctx.request(`/api/v1/intake-drafts/${draft.id}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(confirmPayload),
@@ -144,7 +147,7 @@ describe("E2E Intake Draft flows", () => {
     ).json()) as ConfirmIntakeDraftOutput;
 
     const second = (await (
-      await ctx.app.request(`/api/v1/intake-drafts/${draft.id}/confirm`, {
+      await ctx.request(`/api/v1/intake-drafts/${draft.id}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(confirmPayload),
@@ -157,7 +160,7 @@ describe("E2E Intake Draft flows", () => {
       first.createdItems.map((i) => i.id),
     );
 
-    const invRes = await ctx.app.request("/api/v1/inventory");
+    const invRes = await ctx.request("/api/v1/inventory");
     const inv = (await invRes.json()) as { items: InventoryItem[] };
     expect(inv.items).toHaveLength(2);
   });
@@ -167,7 +170,7 @@ describe("E2E Intake Draft flows", () => {
 
     // Case 1: invalid schema output
     vision.setHandler(() => ({ notItems: 123 }));
-    const badRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const badRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(SAMPLE_JPEG_BYTES, "app_order_screenshot"),
     });
@@ -179,7 +182,7 @@ describe("E2E Intake Draft flows", () => {
     expect(badBody.error.retryable).toBe(true);
     expect(badBody.error.details?.draftId).toBeTruthy();
 
-    const failedDraftRes = await ctx.app.request(
+    const failedDraftRes = await ctx.request(
       `/api/v1/intake-drafts/${badBody.error.details!.draftId}`,
     );
     const failedDraftBody = (await failedDraftRes.json()) as {
@@ -191,7 +194,7 @@ describe("E2E Intake Draft flows", () => {
     vision.setHandler(() => {
       throw new Error("Upstream request timed out after 30000ms");
     });
-    const timeoutRes = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const timeoutRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(SAMPLE_JPEG_BYTES),
     });
@@ -202,29 +205,29 @@ describe("E2E Intake Draft flows", () => {
     expect(timeoutBody.error.code).toBe("VLM_TIMEOUT");
     expect(timeoutBody.error.retryable).toBe(true);
 
-    const invRes = await ctx.app.request("/api/v1/inventory");
+    const invRes = await ctx.request("/api/v1/inventory");
     const inv = (await invRes.json()) as { items: InventoryItem[] };
     expect(inv.items).toHaveLength(0);
   });
 
   it("E2E-RECEIPT-PURGE: protects pending_review images, physically deletes confirmed receipt images, preserves inventory, and is idempotent", async () => {
-    const { ctx, dataDir } = bootTestServer();
+    const { ctx, tenantDir } = bootTestServer();
 
     // 1. Upload draft A (will be confirmed) and draft B (stays pending_review)
-    const upA = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const upA = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(SAMPLE_JPEG_BYTES),
     });
     const { draft: draftA } = (await upA.json()) as { draft: IntakeDraft };
 
-    const upB = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+    const upB = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
       body: buildImageForm(Uint8Array.from([...SAMPLE_JPEG_BYTES, 0xff, 0xd9])),
     });
     const { draft: draftB } = (await upB.json()) as { draft: IntakeDraft };
 
     // Confirm only draftA
-    await ctx.app.request(`/api/v1/intake-drafts/${draftA.id}/confirm`, {
+    await ctx.request(`/api/v1/intake-drafts/${draftA.id}/confirm`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -242,19 +245,19 @@ describe("E2E Intake Draft flows", () => {
     });
 
     const statsBefore = (await (
-      await ctx.app.request("/api/v1/privacy/receipts")
+      await ctx.request("/api/v1/privacy/receipts")
     ).json()) as { stats: ReceiptStorageStats };
     expect(statsBefore.stats.unpurgedCount).toBe(2);
     expect(statsBefore.stats.purgeableCount).toBe(1);
     expect(statsBefore.stats.purgedCount).toBe(0);
 
-    const receiptsDir = path.join(dataDir, "receipts", "2026-12");
+    const receiptsDir = path.join(tenantDir, "receipts", "2026-12");
     expect(fs.existsSync(path.join(receiptsDir, `${draftA.receiptImageId}.jpg`))).toBe(true);
     expect(fs.existsSync(path.join(receiptsDir, `${draftB.receiptImageId}.jpg`))).toBe(true);
 
     // Purge confirmed receipt images
     const purge1 = (await (
-      await ctx.app.request("/api/v1/privacy/receipts/purge", {
+      await ctx.request("/api/v1/privacy/receipts/purge", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ includeFailed: true }),
@@ -269,7 +272,7 @@ describe("E2E Intake Draft flows", () => {
     expect(fs.existsSync(path.join(receiptsDir, `${draftB.receiptImageId}.jpg`))).toBe(true);
 
     // Inventory & audit intact
-    const inv = (await (await ctx.app.request("/api/v1/inventory")).json()) as {
+    const inv = (await (await ctx.request("/api/v1/inventory")).json()) as {
       items: InventoryItem[];
     };
     expect(inv.items).toHaveLength(2);
@@ -281,7 +284,7 @@ describe("E2E Intake Draft flows", () => {
 
     // Idempotent second purge
     const purge2 = (await (
-      await ctx.app.request("/api/v1/privacy/receipts/purge", {
+      await ctx.request("/api/v1/privacy/receipts/purge", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ includeFailed: true }),

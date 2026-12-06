@@ -49,11 +49,10 @@
 | `E2E-CONTEXT-COMPACTION` | 会话消息超过压缩阈值触发滚动摘要 → `ContextSummary` 持久化且 L4 仅保留最近窗口 + 摘要；压缩后追问仍严格遵守 `UserProfile` 过敏原与 `WorkingContext` 耗时约束 | M2 | `tests/e2e/context-compaction.test.ts` |
 | `E2E-ALLERGEN-GUARD` | `UserProfile.allergens` 包含「花生」→ Fake 模型故意生成含花生的扣减/餐史提案 → 核心层确定性校验拦截该 `PendingAction`，不落库并记录审计事件 | M2 | `tests/e2e/allergen-guard.test.ts` |
 | `E2E-REDACTION-BOUNDARY` | 配置 API Key 后触发错误与审计写入，并访问 `/api/v1/settings/provider` → 日志、数据库 `audit_events` 与 HTTP 响应中均不出现明文 Key | M1 | `tests/e2e/redaction-boundary.test.ts` |
-| `E2E-WEB-CORE-FLOW` | 浏览器访问本地 Web UI → 完成「上传小票确认入库 → 对话获取推荐 → 查看/移除工作记忆标签 → 点击确认卡片扣减库存」完整闭环 | M2 | `tests/e2e/web-core-flow.spec.ts` |
-| `E2E-LAN-AUTH` | （v0.1.0 历史场景，v0.2.0 移除 `--lan` 模式后由 `E2E-INVITE-AUTH-QUOTA` 与 `E2E-WEB-MULTI-USER-FLOW` 替代） | M2（已由 M4 替代） | `tests/e2e/web-core-flow.spec.ts` |
+| `E2E-WEB-CORE-FLOW` | 浏览器访问 Web UI → 完成「上传小票确认入库 → 对话获取推荐 → 查看/移除工作记忆标签 → 点击确认卡片扣减库存」完整闭环 | M2 | `tests/e2e/web-core-flow.spec.ts` |
 | `E2E-RECEIPT-PURGE` | 同时存在待核对草稿与已确认草稿 → 触发原图清理 → 待核对原图受保护，已确认原图磁盘文件被删除且 `purged_at` 与审计事件落库，重复清理幂等 | M3 | `tests/e2e/intake-draft.test.ts` |
 | `E2E-OFFLINE-FIXTURES` | 离线驱动脱敏商超称重小票、生鲜 App 订单截图、脏数据强转与含过敏原夹具 → 伪隐私信息被脱敏清洗、存储位置与非食品过滤正确、过敏原提案被确定性拦截 | M3 | `tests/e2e/offline-fixtures.test.ts` |
-| `E2E-MULTI-USER-ISOLATION` | 多用户模式下用户 A 与用户 B 各自注册登录 → A 写入过敏原、库存与小票原图 → B 仅见空库存且物理目录独立、无法跨租户访问 A 的草稿/会话/原图 | M4 | `待创建: tests/e2e/multi-user-isolation.test.ts` |
-| `E2E-INVITE-AUTH-QUOTA` | 管理员生成限次邀请码 → 用户凭码注册并登录（无效/超次/过期邀请码被拒、暴力登录触发 `429`）→ 共享 Key 超出每日配额被拦截但本地库存仍可用 → 用户配置个人 BYOK Key 后恢复调用且不扣共享配额 | M4 | `待创建: tests/e2e/invite-auth-quota.test.ts` |
-| `E2E-ADMIN-OPS` | 管理员调用 `/api/v1/admin/*`（普通用户调用返回 `403`）→ 查看用户列表与磁盘占用、调整用户配额、禁用账号后该用户会话立即失效 | M4 | `待创建: tests/e2e/admin-ops.test.ts` |
+| `E2E-MULTI-USER-ISOLATION` | 多用户模式下用户 A 与用户 B 各自注册登录 → A 写入过敏原、库存与小票原图 → B 仅见空库存且物理目录独立、无法跨租户访问 A 的草稿/会话/原图 | M4 | `tests/e2e/multi-user-isolation.test.ts` |
+| `E2E-INVITE-AUTH-QUOTA` | 管理员生成限次邀请码 → 用户凭码注册并登录（无效/超次/过期邀请码被拒、暴力登录触发 `429`）→ 共享 Key 超出每日配额被拦截但本地库存仍可用 → 用户配置个人 BYOK Key 后恢复调用且不扣共享配额 | M4 | `tests/e2e/invite-auth-quota.test.ts` |
+| `E2E-ADMIN-OPS` | 管理员调用 `/api/v1/admin/*`（普通用户调用返回 `403`）→ 查看用户列表与磁盘占用、调整用户配额、禁用账号后该用户会话立即失效 | M4 | `tests/e2e/admin-ops.test.ts` |
 | `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看剩余配额 → 管理员后台查看用量与禁用测试用户 | M5 | `待创建: tests/e2e/web-multi-user.spec.ts` |

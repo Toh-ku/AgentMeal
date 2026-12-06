@@ -1,18 +1,26 @@
 import {
   ApiErrorSchema,
+  type AdminOverview,
+  type AdminUpdateUserInput,
+  type AdminUserSummary,
   type AgentSseEvent,
+  type AuthBootstrapAdminInput,
+  type AuthLoginInput,
+  type AuthRegisterInput,
   type AuthStatusView,
   type ConfirmIntakeDraftInput,
   type ConfirmIntakeDraftOutput,
   type ContextSummary,
   type Conversation,
   type CreateInventoryItemInput,
+  type CreateInviteInput,
   type CreateMealLogInput,
   type DecidePendingActionInput,
   type DecidePendingActionOutput,
   type ErrorCode,
   type IntakeDraft,
   type InventoryItem,
+  type InviteCode,
   type ListInventoryQuery,
   type MealLog,
   type Message,
@@ -143,11 +151,27 @@ export const api = {
     return requestJson<AuthStatusView>("/api/v1/auth/status");
   },
 
-  loginWithPassphrase(passphrase: string): Promise<AuthStatusView> {
+  bootstrapAdmin(input: AuthBootstrapAdminInput): Promise<AuthStatusView> {
+    return requestJson<AuthStatusView>("/api/v1/auth/bootstrap", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  },
+
+  registerWithInvite(input: AuthRegisterInput): Promise<AuthStatusView> {
+    return requestJson<AuthStatusView>("/api/v1/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  },
+
+  login(input: AuthLoginInput): Promise<AuthStatusView> {
     return requestJson<AuthStatusView>("/api/v1/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ passphrase }),
+      body: JSON.stringify(input),
     });
   },
 
@@ -155,6 +179,83 @@ export const api = {
     return requestJson<AuthStatusView>("/api/v1/auth/logout", {
       method: "POST",
     });
+  },
+
+  async getAdminOverview(): Promise<AdminOverview> {
+    const res = await requestJson<{ overview: AdminOverview }>(
+      "/api/v1/admin/overview",
+    );
+    return res.overview;
+  },
+
+  async listAdminInvites(): Promise<InviteCode[]> {
+    const res = await requestJson<{ invites: InviteCode[] }>(
+      "/api/v1/admin/invites",
+    );
+    return res.invites;
+  },
+
+  async createAdminInvite(input: CreateInviteInput): Promise<InviteCode> {
+    const res = await requestJson<{ invite: InviteCode }>(
+      "/api/v1/admin/invites",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    return res.invite;
+  },
+
+  async revokeAdminInvite(id: string): Promise<InviteCode> {
+    const res = await requestJson<{ invite: InviteCode }>(
+      `/api/v1/admin/invites/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+    return res.invite;
+  },
+
+  async listAdminUsers(): Promise<AdminUserSummary[]> {
+    const res = await requestJson<{ users: AdminUserSummary[] }>(
+      "/api/v1/admin/users",
+    );
+    return res.users;
+  },
+
+  async updateAdminUser(
+    id: string,
+    input: AdminUpdateUserInput,
+  ): Promise<AdminUserSummary> {
+    const res = await requestJson<{ user: AdminUserSummary }>(
+      `/api/v1/admin/users/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    return res.user;
+  },
+
+  async getSharedProviderSettings(): Promise<ProviderSettingsView> {
+    const res = await requestJson<{ settings: ProviderSettingsView }>(
+      "/api/v1/admin/settings/shared-provider",
+    );
+    return res.settings;
+  },
+
+  async updateSharedProviderSettings(
+    input: UpdateProviderSettingsInput,
+  ): Promise<ProviderSettingsView> {
+    const res = await requestJson<{ settings: ProviderSettingsView }>(
+      "/api/v1/admin/settings/shared-provider",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    return res.settings;
   },
 
   async listInventory(query: ListInventoryQuery = {}): Promise<InventoryItem[]> {
