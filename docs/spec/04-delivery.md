@@ -55,4 +55,4 @@
 | `E2E-MULTI-USER-ISOLATION` | 多用户模式下用户 A 与用户 B 各自注册登录 → A 写入过敏原、库存与小票原图 → B 仅见空库存且物理目录独立、无法跨租户访问 A 的草稿/会话/原图 | M4 | `tests/e2e/multi-user-isolation.test.ts` |
 | `E2E-INVITE-AUTH-QUOTA` | 管理员生成限次邀请码 → 用户凭码注册并登录（无效/超次/过期邀请码被拒、暴力登录触发 `429`）→ 共享 Key 超出每日配额被拦截但本地库存仍可用 → 用户配置个人 BYOK Key 后恢复调用且不扣共享配额 | M4 | `tests/e2e/invite-auth-quota.test.ts` |
 | `E2E-ADMIN-OPS` | 管理员调用 `/api/v1/admin/*`（普通用户调用返回 `403`）→ 查看用户列表与磁盘占用、调整用户配额、禁用账号后该用户会话立即失效 | M4 | `tests/e2e/admin-ops.test.ts` |
-| `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看剩余配额 → 管理员后台查看用量与禁用测试用户 | M5 | `待创建: tests/e2e/web-multi-user.spec.ts` |
+| `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看剩余配额 → 管理员后台查看用量与禁用测试用户 | M5 | `tests/e2e/web-multi-user.spec.ts` |

@@ -169,27 +169,33 @@ async function main() {
     },
   );
 
+  const skipBootstrap = process.env.E2E_SKIP_BOOTSTRAP === "1";
+
   const ctx = createServerApp({
     dataDir,
     webDistDir,
-    bootstrapAdmin: {
-      username: "e2e_admin",
-      password: "E2eAdminPassword123!",
-    },
+    bootstrapAdmin: skipBootstrap
+      ? undefined
+      : {
+          username: "e2e_admin",
+          password: "E2eAdminPassword123!",
+        },
     visionProvider: new FakeVisionIntakeProvider(),
     piStreamFn: streamFn,
     clock: new FakeClock("2026-12-06T12:00:00.000Z"),
     ids: new SequentialIdGenerator(),
   });
 
-  // Pre-configure shared admin DeepSeek settings (redacted) so chat banner doesn't distract tests
-  const adminUser = ctx.controlRepo.findUserByUsername("e2e_admin")!;
-  ctx.adminService.updateSharedProviderSettings(adminUser, {
-    provider: "deepseek",
-    chatModel: "deepseek-chat",
-    visionModel: "deepseek-flash",
-    apiKey: "sk-e2e-fake-key-12345678",
-  });
+  if (!skipBootstrap) {
+    // Pre-configure shared admin DeepSeek settings (redacted) so chat banner doesn't distract tests
+    const adminUser = ctx.controlRepo.findUserByUsername("e2e_admin")!;
+    ctx.adminService.updateSharedProviderSettings(adminUser, {
+      provider: "deepseek",
+      chatModel: "deepseek-chat",
+      visionModel: "deepseek-flash",
+      apiKey: "sk-e2e-fake-key-12345678",
+    });
+  }
 
   const httpServer = await startHttpServer(ctx.app, {
     hostname: "127.0.0.1",
