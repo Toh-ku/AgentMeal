@@ -3,6 +3,8 @@ import {
   AGENT_TOOL_NAMES,
   AgentSseEventSchema,
   ApiErrorSchema,
+  AuthLoginInputSchema,
+  AuthStatusViewSchema,
   ConfirmIntakeDraftInputSchema,
   ContextCompactionResultSchema,
   DecidePendingActionInputSchema,
@@ -150,5 +152,23 @@ describe("@agent-meal/protocol schemas", () => {
       openQuestions: [],
     });
     expect(compaction.confirmedDecisions).toHaveLength(1);
+  });
+
+  it("validates AuthStatusView and AuthLoginInput schemas", () => {
+    const status = AuthStatusViewSchema.parse({
+      lanMode: true,
+      authRequired: true,
+      authenticated: false,
+    });
+    expect(status.authRequired).toBe(true);
+
+    const login = AuthLoginInputSchema.parse({
+      passphrase: "  kitchen-pass-2026  ",
+    });
+    expect(login.passphrase).toBe("kitchen-pass-2026");
+
+    expect(AuthLoginInputSchema.safeParse({ passphrase: "   " }).success).toBe(
+      false,
+    );
   });
 });

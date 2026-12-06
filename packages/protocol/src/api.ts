@@ -170,6 +170,18 @@ export const ProviderSettingsViewSchema = z.object({
 });
 export type ProviderSettingsView = z.infer<typeof ProviderSettingsViewSchema>;
 
+export const AuthStatusViewSchema = z.object({
+  lanMode: z.boolean(),
+  authRequired: z.boolean(),
+  authenticated: z.boolean(),
+});
+export type AuthStatusView = z.infer<typeof AuthStatusViewSchema>;
+
+export const AuthLoginInputSchema = z.object({
+  passphrase: z.string().trim().min(1).max(200),
+});
+export type AuthLoginInput = z.infer<typeof AuthLoginInputSchema>;
+
 export const CreateMealLogInputSchema = z.object({
   mealDate: z.string().min(1).optional(),
   mealSlot: MealSlotSchema.default("unspecified"),
