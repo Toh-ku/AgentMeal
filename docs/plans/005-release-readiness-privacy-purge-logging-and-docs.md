@@ -114,11 +114,11 @@ node scripts/typecheck-all.mjs
 
 ## 完成标准（Done criteria）
 
-- [ ] 原图清理闭环（后端 API + 前端「隐私与原图清理」卡片 + `E2E-RECEIPT-PURGE`）全部通过
-- [ ] 10MB × 5 份轮转脱敏日志替换上线并通过 `rotating-log-sink.test.ts` 验证
-- [ ] 离线回归夹具套件与 `E2E-OFFLINE-FIXTURES` 全部通过且零隐私泄露
-- [ ] 根 `package.json` 一键构建启动脚本与完整 `README.md`（含 5 分钟快速开始与备份/清理指南）就绪，并在干净临时目录完成端到端启动实测
-- [ ] `check-deps`、`typecheck-all`、`vitest run`、`vite build`、`playwright test` 全部实际运行通过，且已更新 [04-delivery.md](../spec/04-delivery.md) 与 [README.md](README.md)（Plan 005 状态 `DONE`）
+- [x] 原图清理闭环（后端 API + 前端「隐私与原图清理」卡片 + `E2E-RECEIPT-PURGE`）全部通过
+- [x] 10MB × 5 份轮转脱敏日志替换上线并通过 `rotating-log-sink.test.ts` 验证
+- [x] 离线回归夹具套件与 `E2E-OFFLINE-FIXTURES` 全部通过且零隐私泄露
+- [x] 根 `package.json` 一键构建启动脚本与完整 `README.md`（含 5 分钟快速开始与备份/清理指南）就绪，并在干净临时目录完成端到端启动实测
+- [x] `check-deps`、`typecheck-all`、`vitest run`、`vite build`、`playwright test` 全部实际运行通过，且已更新 [04-delivery.md](../spec/04-delivery.md) 与 [README.md](README.md)（Plan 005 状态 `DONE`）
 
 ## STOP 条件
 

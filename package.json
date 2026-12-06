@@ -6,6 +6,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "build": "node apps/web/node_modules/vite/bin/vite.js build apps/web",
+    "start": "node scripts/start-local.mjs",
+    "start:lan": "node scripts/start-local.mjs --lan",
     "dev:server": "pnpm --filter @agent-meal/server dev",
     "dev:web": "pnpm --filter @agent-meal/web dev",
     "build:web": "pnpm --filter @agent-meal/web build",
@@ -14,7 +17,8 @@
     "test:watch": "vitest",
     "test:e2e:web": "playwright test",
     "check:deps": "node scripts/check-deps.mjs",
-    "check": "node scripts/check-deps.mjs && node scripts/typecheck-all.mjs && vitest run"
+    "check": "node scripts/check-deps.mjs && node scripts/typecheck-all.mjs && vitest run",
+    "verify:all": "node scripts/check-deps.mjs && node scripts/typecheck-all.mjs && vitest run && node apps/web/node_modules/vite/bin/vite.js build apps/web && playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
