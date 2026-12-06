@@ -45,6 +45,8 @@ export interface IntakeDraftRepository {
   createReceiptImage(image: ReceiptImage): ReceiptImage;
   findReceiptImageById(id: string): ReceiptImage | null;
   findReceiptImageBySha256(sha256: string): ReceiptImage | null;
+  listReceiptImages(): ReceiptImage[];
+  markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null;
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null;
   createDraft(draft: IntakeDraft): IntakeDraft;
   findDraftById(id: string): IntakeDraft | null;

@@ -2,7 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ConfirmIntakeDraftOutput, IntakeDraft, InventoryItem } from "@agent-meal/protocol";
+import type {
+  ConfirmIntakeDraftOutput,
+  IntakeDraft,
+  InventoryItem,
+  PurgeReceiptsOutput,
+  ReceiptStorageStats,
+} from "@agent-meal/protocol";
 import {
   FakeClock,
   FakeVisionIntakeProvider,
@@ -22,6 +28,7 @@ afterEach(() => {
 function bootTestServer(vision?: FakeVisionIntakeProvider): {
   ctx: ServerAppContext;
   vision: FakeVisionIntakeProvider;
+  dataDir: string;
 } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-e2e-intake-"));
   const provider = vision ?? new FakeVisionIntakeProvider();
@@ -35,7 +42,7 @@ function bootTestServer(vision?: FakeVisionIntakeProvider): {
     ctx.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  return { ctx, vision: provider };
+  return { ctx, vision: provider, dataDir: dir };
 }
 
 function buildImageForm(bytes: Uint8Array, sourceType = "receipt_photo"): FormData {
@@ -198,5 +205,89 @@ describe("E2E Intake Draft flows", () => {
     const invRes = await ctx.app.request("/api/v1/inventory");
     const inv = (await invRes.json()) as { items: InventoryItem[] };
     expect(inv.items).toHaveLength(0);
+  });
+
+  it("E2E-RECEIPT-PURGE: protects pending_review images, physically deletes confirmed receipt images, preserves inventory, and is idempotent", async () => {
+    const { ctx, dataDir } = bootTestServer();
+
+    // 1. Upload draft A (will be confirmed) and draft B (stays pending_review)
+    const upA = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+      method: "POST",
+      body: buildImageForm(SAMPLE_JPEG_BYTES),
+    });
+    const { draft: draftA } = (await upA.json()) as { draft: IntakeDraft };
+
+    const upB = await ctx.app.request("/api/v1/intake-drafts/from-image", {
+      method: "POST",
+      body: buildImageForm(Uint8Array.from([...SAMPLE_JPEG_BYTES, 0xff, 0xd9])),
+    });
+    const { draft: draftB } = (await upB.json()) as { draft: IntakeDraft };
+
+    // Confirm only draftA
+    await ctx.app.request(`/api/v1/intake-drafts/${draftA.id}/confirm`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        items: draftA.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          quantity: item.quantity,
+          unit: item.unit,
+          location: item.location,
+          expiresAt: item.expiresAt,
+          selected: item.isFood,
+        })),
+      }),
+    });
+
+    const statsBefore = (await (
+      await ctx.app.request("/api/v1/privacy/receipts")
+    ).json()) as { stats: ReceiptStorageStats };
+    expect(statsBefore.stats.unpurgedCount).toBe(2);
+    expect(statsBefore.stats.purgeableCount).toBe(1);
+    expect(statsBefore.stats.purgedCount).toBe(0);
+
+    const receiptsDir = path.join(dataDir, "receipts", "2026-12");
+    expect(fs.existsSync(path.join(receiptsDir, `${draftA.receiptImageId}.jpg`))).toBe(true);
+    expect(fs.existsSync(path.join(receiptsDir, `${draftB.receiptImageId}.jpg`))).toBe(true);
+
+    // Purge confirmed receipt images
+    const purge1 = (await (
+      await ctx.app.request("/api/v1/privacy/receipts/purge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ includeFailed: true }),
+      })
+    ).json()) as PurgeReceiptsOutput;
+    expect(purge1.purgedCount).toBe(1);
+    expect(purge1.freedBytes).toBeGreaterThan(0);
+    expect(purge1.remainingCount).toBe(1);
+
+    // Confirmed receipt image deleted on disk; pending_review image untouched
+    expect(fs.existsSync(path.join(receiptsDir, `${draftA.receiptImageId}.jpg`))).toBe(false);
+    expect(fs.existsSync(path.join(receiptsDir, `${draftB.receiptImageId}.jpg`))).toBe(true);
+
+    // Inventory & audit intact
+    const inv = (await (await ctx.app.request("/api/v1/inventory")).json()) as {
+      items: InventoryItem[];
+    };
+    expect(inv.items).toHaveLength(2);
+    expect(
+      ctx.auditRepo
+        .listRecent(10)
+        .some((e) => e.eventType === "receipt_images.purged"),
+    ).toBe(true);
+
+    // Idempotent second purge
+    const purge2 = (await (
+      await ctx.app.request("/api/v1/privacy/receipts/purge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ includeFailed: true }),
+      })
+    ).json()) as PurgeReceiptsOutput;
+    expect(purge2.purgedCount).toBe(0);
+    expect(purge2.remainingCount).toBe(1);
   });
 });

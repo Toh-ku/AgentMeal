@@ -203,6 +203,20 @@ export class InMemoryIntakeDraftRepository implements IntakeDraftRepository {
     return null;
   }
 
+  listReceiptImages(): ReceiptImage[] {
+    return [...this.db.receiptImages.values()]
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map((img) => structuredClone(img));
+  }
+
+  markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null {
+    const existing = this.db.receiptImages.get(id);
+    if (!existing) return null;
+    const updated: ReceiptImage = { ...existing, purgedAt };
+    this.db.receiptImages.set(id, updated);
+    return structuredClone(updated);
+  }
+
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null {
     const matches = [...this.db.intakeDrafts.values()]
       .filter((d) => d.receiptImageId === receiptImageId)
@@ -516,3 +530,5 @@ export const SAMPLE_PNG_BYTES = Uint8Array.from([
 export const SAMPLE_JPEG_BYTES = Uint8Array.from([
   0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
 ]);
+
+export * from "./receipt-fixtures.js";

@@ -49,3 +49,5 @@
 | `E2E-REDACTION-BOUNDARY` | 配置 API Key 后触发错误与审计写入，并访问 `/api/v1/settings/provider` → 日志、数据库 `audit_events` 与 HTTP 响应中均不出现明文 Key | M1 | `tests/e2e/redaction-boundary.test.ts` |
 | `E2E-WEB-CORE-FLOW` | 浏览器访问本地 Web UI → 完成「上传小票确认入库 → 对话获取推荐 → 查看/移除工作记忆标签 → 点击确认卡片扣减库存」完整闭环 | M2 | `tests/e2e/web-core-flow.spec.ts` |
 | `E2E-LAN-AUTH` | 开启 `--lan` 口令模式后浏览器访问 Web UI → 自动展示锁屏口令页 → 错误口令被拒 → 正确口令经 `HttpOnly` Cookie 解锁（零浏览器存储）→ 点击锁定恢复锁屏 | M2 | `tests/e2e/web-core-flow.spec.ts` |
+| `E2E-RECEIPT-PURGE` | 同时存在待核对草稿与已确认草稿 → 触发原图清理 → 待核对原图受保护，已确认原图磁盘文件被删除且 `purged_at` 与审计事件落库，重复清理幂等 | M3 | `tests/e2e/intake-draft.test.ts` |
+| `E2E-OFFLINE-FIXTURES` | 离线驱动脱敏商超称重小票、生鲜 App 订单截图、脏数据强转与含过敏原夹具 → 伪隐私信息被脱敏清洗、存储位置与非食品过滤正确、过敏原提案被确定性拦截 | M3 | `tests/e2e/offline-fixtures.test.ts` |

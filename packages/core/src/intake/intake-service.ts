@@ -1,14 +1,18 @@
 import crypto from "node:crypto";
 import {
   ConfirmIntakeDraftInputSchema,
+  PurgeReceiptsInputSchema,
   VlmReceiptExtractionSchema,
   type ConfirmIntakeDraftInput,
   type ConfirmIntakeDraftOutput,
   type IntakeDraft,
   type IntakeDraftItem,
   type InventoryItem,
+  type PurgeReceiptsInput,
+  type PurgeReceiptsOutput,
   type ReceiptImage,
   type ReceiptSourceType,
+  type ReceiptStorageStats,
 } from "@agent-meal/protocol";
 import { AppError } from "../errors.js";
 import { clampQuantity } from "../inventory/inventory-service.js";
@@ -359,5 +363,114 @@ export class IntakeService {
         alreadyConfirmed: false,
       };
     });
+  }
+
+  getReceiptStorageStats(): ReceiptStorageStats {
+    const allImages = this.drafts.listReceiptImages();
+    let unpurgedCount = 0;
+    let unpurgedBytes = 0;
+    let purgedCount = 0;
+    let purgeableCount = 0;
+    let purgeableBytes = 0;
+
+    for (const img of allImages) {
+      if (img.purgedAt !== null) {
+        purgedCount += 1;
+        continue;
+      }
+      unpurgedCount += 1;
+      unpurgedBytes += img.sizeBytes;
+
+      const latestDraft = this.drafts.findLatestDraftByReceiptImageId(img.id);
+      if (latestDraft && latestDraft.status !== "pending_review") {
+        purgeableCount += 1;
+        purgeableBytes += img.sizeBytes;
+      }
+    }
+
+    return {
+      unpurgedCount,
+      unpurgedBytes,
+      purgedCount,
+      purgeableCount,
+      purgeableBytes,
+    };
+  }
+
+  async purgeReceiptImages(
+    rawInput: Partial<PurgeReceiptsInput> = {},
+  ): Promise<PurgeReceiptsOutput> {
+    const input = PurgeReceiptsInputSchema.parse(rawInput);
+    const now = this.clock.now();
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+
+    const allImages = this.drafts.listReceiptImages();
+    const candidates: ReceiptImage[] = [];
+
+    for (const img of allImages) {
+      if (img.purgedAt !== null) continue;
+
+      const latestDraft = this.drafts.findLatestDraftByReceiptImageId(img.id);
+      // Never delete raw receipt image while a draft is still pending user review
+      if (!latestDraft || latestDraft.status === "pending_review") {
+        continue;
+      }
+      if (
+        (latestDraft.status === "failed" || latestDraft.status === "cancelled") &&
+        !input.includeFailed
+      ) {
+        continue;
+      }
+
+      if (input.olderThanDays !== undefined) {
+        const createdMs = Date.parse(img.createdAt);
+        if (
+          !Number.isNaN(createdMs) &&
+          nowMs - createdMs < input.olderThanDays * MS_PER_DAY
+        ) {
+          continue;
+        }
+      }
+
+      candidates.push(img);
+    }
+
+    let purgedCount = 0;
+    let freedBytes = 0;
+
+    for (const img of candidates) {
+      await this.imageStore.purgeImage(img.relativePath);
+      this.drafts.markReceiptImagePurged(img.id, nowIso);
+      purgedCount += 1;
+      freedBytes += img.sizeBytes;
+    }
+
+    if (purgedCount > 0) {
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "receipt_images.purged",
+        actor: "user",
+        entityType: "ReceiptImage",
+        entityId: null,
+        payload: redact({
+          purgedCount,
+          freedBytes,
+          olderThanDays: input.olderThanDays ?? null,
+          includeFailed: input.includeFailed,
+        }),
+        createdAt: nowIso,
+      });
+    }
+
+    const remainingCount = this.drafts
+      .listReceiptImages()
+      .filter((img) => img.purgedAt === null).length;
+
+    return {
+      purgedCount,
+      freedBytes,
+      remainingCount,
+    };
   }
 }

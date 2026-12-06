@@ -19,6 +19,7 @@ import type {
   PantryStaple,
   ProviderKind,
   ProviderSettingsView,
+  ReceiptStorageStats,
   UserProfile,
 } from "@agent-meal/protocol";
 import { api } from "../lib/api";
@@ -181,6 +182,12 @@ export function ProfileSettingsView({
   const [visionApiKeyInput, setVisionApiKeyInput] = useState("");
   const [savingProvider, setSavingProvider] = useState(false);
 
+  // Privacy / receipt storage state
+  const [receiptStats, setReceiptStats] = useState<ReceiptStorageStats | null>(
+    null,
+  );
+  const [purgingReceipts, setPurgingReceipts] = useState(false);
+
   function showToast(msg: string) {
     setToastMsg(msg);
     setTimeout(() => {
@@ -192,14 +199,16 @@ export function ProfileSettingsView({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [p, logs, settings] = await Promise.all([
+      const [p, logs, settings, stats] = await Promise.all([
         api.getProfile(),
         api.listMealLogs(14, 50),
         api.getProviderSettings(),
+        api.getReceiptStorageStats(),
       ]);
       setProfile(p);
       setMealLogs(logs);
       setProviderView(settings);
+      setReceiptStats(stats);
       setProviderKind(settings.provider);
       setBaseUrl(settings.baseUrl ?? "");
       setChatModel(settings.chatModel);
@@ -345,6 +354,25 @@ export function ProfileSettingsView({
       setErrorMsg(err instanceof Error ? err.message : "保存模型设置失败。");
     } finally {
       setSavingProvider(false);
+    }
+  }
+
+  async function handlePurgeReceipts() {
+    setPurgingReceipts(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.purgeReceiptImages({ includeFailed: true });
+      const refreshed = await api.getReceiptStorageStats();
+      setReceiptStats(refreshed);
+      showToast(
+        res.purgedCount > 0
+          ? `已清理 ${res.purgedCount} 张原图（释放 ${formatBytes(res.freedBytes)}），食材库存与记录保持不变`
+          : "当前没有可清理的已确认原图",
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "清理原图失败。");
+    } finally {
+      setPurgingReceipts(false);
     }
   }
 
@@ -867,7 +895,74 @@ export function ProfileSettingsView({
             </div>
           </form>
         </section>
+
+        {/* Section 4: Privacy & Receipt Image Purge */}
+        <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-stone-900">
+                隐私与小票原图清理
+              </h3>
+              <p className="mt-0.5 text-xs text-stone-500">
+                清理已确认或失败草稿对应的本地小票原图文件（待核对中的草稿受保护，已入库食材与历史记录不受影响）。
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={
+                purgingReceipts ||
+                !receiptStats ||
+                receiptStats.purgeableCount === 0
+              }
+              onClick={() => void handlePurgeReceipts()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-45"
+            >
+              {purgingReceipts ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" />
+              )}
+              一键清理已确认原图
+            </button>
+          </div>
+
+          {receiptStats ? (
+            <div className="grid grid-cols-3 gap-2.5 rounded-xl bg-stone-50 p-3 text-center text-xs">
+              <div>
+                <p className="text-stone-500">本地留存原图</p>
+                <p className="mt-0.5 text-sm font-bold text-stone-900">
+                  {receiptStats.unpurgedCount} 张
+                </p>
+                <p className="text-[11px] text-stone-400">
+                  {formatBytes(receiptStats.unpurgedBytes)}
+                </p>
+              </div>
+              <div>
+                <p className="text-stone-500">当前可安全清理</p>
+                <p className="mt-0.5 text-sm font-bold text-amber-700">
+                  {receiptStats.purgeableCount} 张
+                </p>
+                <p className="text-[11px] text-stone-400">
+                  {formatBytes(receiptStats.purgeableBytes)}
+                </p>
+              </div>
+              <div>
+                <p className="text-stone-500">累计已清理</p>
+                <p className="mt-0.5 text-sm font-bold text-emerald-700">
+                  {receiptStats.purgedCount} 张
+                </p>
+                <p className="text-[11px] text-stone-400">元数据已保留</p>
+              </div>
+            </div>
+          ) : null}
+        </section>
       </div>
     </div>
   );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }

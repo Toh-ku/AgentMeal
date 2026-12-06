@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 
 export * from "./app.js";
 export * from "./lan-auth.js";
+export * from "./rotating-log-sink.js";
 
 export interface StartedHttpServer {
   port: number;
