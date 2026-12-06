@@ -1,0 +1,389 @@
+import {
+  ApiErrorSchema,
+  type AgentSseEvent,
+  type ConfirmIntakeDraftInput,
+  type ConfirmIntakeDraftOutput,
+  type ContextSummary,
+  type Conversation,
+  type CreateInventoryItemInput,
+  type CreateMealLogInput,
+  type DecidePendingActionInput,
+  type DecidePendingActionOutput,
+  type ErrorCode,
+  type IntakeDraft,
+  type InventoryItem,
+  type ListInventoryQuery,
+  type MealLog,
+  type Message,
+  type PatchWorkingContextInput,
+  type PendingAction,
+  type ProviderSettingsView,
+  type ReceiptSourceType,
+  type UpdateInventoryItemInput,
+  type UpdateProviderSettingsInput,
+  type UpdateUserProfileInput,
+  type UserProfile,
+  type WorkingContext,
+} from "@agent-meal/protocol";
+import { SseStreamParser } from "./sse";
+
+export class ApiClientError extends Error {
+  readonly code: ErrorCode | "NETWORK_ERROR" | "UNKNOWN_ERROR";
+  readonly retryable: boolean;
+  readonly status: number;
+  readonly details?: Record<string, unknown>;
+
+  constructor(params: {
+    code: ErrorCode | "NETWORK_ERROR" | "UNKNOWN_ERROR";
+    message: string;
+    retryable: boolean;
+    status: number;
+    details?: Record<string, unknown>;
+  }) {
+    super(params.message);
+    this.name = "ApiClientError";
+    this.code = params.code;
+    this.retryable = params.retryable;
+    this.status = params.status;
+    this.details = params.details;
+  }
+}
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+}
+
+export interface ConversationDetail {
+  conversation: Conversation;
+  messages: Message[];
+  workingContext: WorkingContext;
+  latestSummary: ContextSummary | null;
+  pendingActions: PendingAction[];
+}
+
+async function parseErrorResponse(res: Response): Promise<ApiClientError> {
+  const text = await res.text().catch(() => "");
+  if (text.length > 0) {
+    try {
+      const json: unknown = JSON.parse(text);
+      const parsed = ApiErrorSchema.safeParse(json);
+      if (parsed.success) {
+        return new ApiClientError({
+          code: parsed.data.error.code,
+          message: parsed.data.error.message,
+          retryable: parsed.data.error.retryable,
+          status: res.status,
+          details: parsed.data.error.details,
+        });
+      }
+    } catch {
+      // fall through to generic HTTP error
+    }
+  }
+
+  return new ApiClientError({
+    code: "UNKNOWN_ERROR",
+    message: `请求失败 (HTTP ${res.status})`,
+    retryable: res.status >= 500,
+    status: res.status,
+  });
+}
+
+async function requestJson<T>(
+  input: string,
+  init?: RequestInit,
+): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(input, init);
+  } catch {
+    throw new ApiClientError({
+      code: "NETWORK_ERROR",
+      message: "无法连接到本地 AgentMeal 服务，请确认后端已启动。",
+      retryable: true,
+      status: 0,
+    });
+  }
+
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+
+  return (await res.json()) as T;
+}
+
+export const api = {
+  getHealth(): Promise<HealthResponse> {
+    return requestJson<HealthResponse>("/api/v1/health");
+  },
+
+  async listInventory(query: ListInventoryQuery = {}): Promise<InventoryItem[]> {
+    const params = new URLSearchParams();
+    if (query.query) params.set("query", query.query);
+    if (query.category) params.set("category", query.category);
+    if (query.location) params.set("location", query.location);
+    if (query.status) params.set("status", query.status);
+    if (query.expiringWithinDays !== undefined) {
+      params.set("expiringWithinDays", String(query.expiringWithinDays));
+    }
+    const qs = params.toString();
+    const res = await requestJson<{ items: InventoryItem[] }>(
+      `/api/v1/inventory${qs ? `?${qs}` : ""}`,
+    );
+    return res.items;
+  },
+
+  async createInventoryItem(
+    input: CreateInventoryItemInput,
+  ): Promise<InventoryItem> {
+    const res = await requestJson<{ item: InventoryItem }>("/api/v1/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    return res.item;
+  },
+
+  async updateInventoryItem(
+    id: string,
+    input: UpdateInventoryItemInput,
+  ): Promise<InventoryItem> {
+    const res = await requestJson<{ item: InventoryItem }>(
+      `/api/v1/inventory/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    return res.item;
+  },
+
+  async deleteInventoryItem(id: string): Promise<void> {
+    await requestJson<{ deleted: boolean }>(
+      `/api/v1/inventory/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  async createIntakeDraftFromImage(
+    file: File,
+    sourceType: ReceiptSourceType,
+  ): Promise<IntakeDraft> {
+    const formData = new FormData();
+    formData.set("file", file);
+    formData.set("sourceType", sourceType);
+    const res = await requestJson<{ draft: IntakeDraft }>(
+      "/api/v1/intake-drafts/from-image",
+      {
+        method: "POST",
+        body: formData,
+      },
+    );
+    return res.draft;
+  },
+
+  async getIntakeDraft(id: string): Promise<IntakeDraft> {
+    const res = await requestJson<{ draft: IntakeDraft }>(
+      `/api/v1/intake-drafts/${encodeURIComponent(id)}`,
+    );
+    return res.draft;
+  },
+
+  confirmIntakeDraft(
+    id: string,
+    input: ConfirmIntakeDraftInput,
+  ): Promise<ConfirmIntakeDraftOutput> {
+    return requestJson<ConfirmIntakeDraftOutput>(
+      `/api/v1/intake-drafts/${encodeURIComponent(id)}/confirm`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  async getProfile(): Promise<UserProfile> {
+    const res = await requestJson<{ profile: UserProfile }>("/api/v1/profile");
+    return res.profile;
+  },
+
+  async updateProfile(input: UpdateUserProfileInput): Promise<UserProfile> {
+    const res = await requestJson<{ profile: UserProfile }>("/api/v1/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    return res.profile;
+  },
+
+  async listMealLogs(days = 14, limit = 50): Promise<MealLog[]> {
+    const res = await requestJson<{ logs: MealLog[] }>(
+      `/api/v1/meal-logs?days=${encodeURIComponent(days)}&limit=${encodeURIComponent(limit)}`,
+    );
+    return res.logs;
+  },
+
+  async createMealLog(input: CreateMealLogInput): Promise<MealLog> {
+    const res = await requestJson<{ log: MealLog }>("/api/v1/meal-logs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    return res.log;
+  },
+
+  async deleteMealLog(id: string): Promise<void> {
+    await requestJson<{ deleted: boolean }>(
+      `/api/v1/meal-logs/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  async listConversations(): Promise<Conversation[]> {
+    const res = await requestJson<{ conversations: Conversation[] }>(
+      "/api/v1/conversations",
+    );
+    return res.conversations;
+  },
+
+  createConversation(title?: string): Promise<{
+    conversation: Conversation;
+    workingContext: WorkingContext;
+  }> {
+    return requestJson<{
+      conversation: Conversation;
+      workingContext: WorkingContext;
+    }>("/api/v1/conversations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(title ? { title } : {}),
+    });
+  },
+
+  getConversationDetail(id: string): Promise<ConversationDetail> {
+    return requestJson<ConversationDetail>(
+      `/api/v1/conversations/${encodeURIComponent(id)}`,
+    );
+  },
+
+  async patchWorkingContext(
+    conversationId: string,
+    patch: PatchWorkingContextInput,
+  ): Promise<WorkingContext> {
+    const res = await requestJson<{ workingContext: WorkingContext }>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/working-context`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      },
+    );
+    return res.workingContext;
+  },
+
+  async streamConversationMessage(
+    conversationId: string,
+    content: string,
+    onEvent: (event: AgentSseEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let res: Response;
+    try {
+      res = await fetch(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream",
+          },
+          body: JSON.stringify({ content }),
+          signal,
+        },
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      throw new ApiClientError({
+        code: "NETWORK_ERROR",
+        message: "流式连接失败，请确认本地服务正常运行。",
+        retryable: true,
+        status: 0,
+      });
+    }
+
+    if (!res.ok) {
+      throw await parseErrorResponse(res);
+    }
+
+    if (!res.body) {
+      throw new ApiClientError({
+        code: "INTERNAL_ERROR",
+        message: "服务端未返回可读的 SSE 事件流。",
+        retryable: true,
+        status: res.status,
+      });
+    }
+
+    const reader = res.body.getReader();
+    const parser = new SseStreamParser();
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          const { events } = parser.push(value);
+          for (const ev of events) {
+            onEvent(ev);
+          }
+        }
+      }
+      const { events } = parser.flush();
+      for (const ev of events) {
+        onEvent(ev);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
+
+  decidePendingAction(
+    id: string,
+    input: DecidePendingActionInput,
+  ): Promise<DecidePendingActionOutput> {
+    return requestJson<DecidePendingActionOutput>(
+      `/api/v1/pending-actions/${encodeURIComponent(id)}/decision`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  async getProviderSettings(): Promise<ProviderSettingsView> {
+    const res = await requestJson<{ settings: ProviderSettingsView }>(
+      "/api/v1/settings/provider",
+    );
+    return res.settings;
+  },
+
+  async updateProviderSettings(
+    input: UpdateProviderSettingsInput,
+  ): Promise<ProviderSettingsView> {
+    const res = await requestJson<{ settings: ProviderSettingsView }>(
+      "/api/v1/settings/provider",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    return res.settings;
+  },
+};
