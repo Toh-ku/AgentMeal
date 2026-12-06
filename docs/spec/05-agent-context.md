@@ -1,0 +1,135 @@
+# 05. Agent 编排与上下文管理规范
+
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)。
+
+AgentMeal 的核心不是把用户提问直接透传给大模型的纯问答外壳，而是一个**拥有显式状态、分层记忆、受控工具调用与写前确认门禁的饮食决策 Agent**。本规范定义上下文拼装、工具契约、推理循环与上下文压缩的精确行为。
+
+## 1. 四层上下文管理架构
+
+每轮对话发送给模型前，`packages/core/context` 按严格预算拼装四层上下文，**严禁将全量库存表或无裁剪对话历史直接塞入 Prompt**。
+
+```mermaid
+flowchart LR
+  subgraph L1["L1 静态规则与安全红线（固定预算）"]
+    P1["角色定位、工具使用规则\n过敏原绝对禁止红线\n禁止编造库存、写前确认规则"]
+  end
+  subgraph L2["L2 持久化记忆摘要（轻量常驻）"]
+    P2A["UserProfile\n过敏原/忌口/口味/人数/厨具/常备调料"]
+    P2B["临期提醒 Top-N\n3天内过期或已标记 low 食材"]
+    P2C["近期餐史摘要\n近 5 天 MealLog 菜名列表"]
+  end
+  subgraph L3["L3 当餐工作记忆（会话级结构化状态）"]
+    P3["WorkingContext\n餐次、临时人数、耗时上限\n临时排除项、当前候选与已拒绝菜品"]
+  end
+  subgraph L4["L4 对话窗口 + 滚动摘要 + 按需 Tool 结果"]
+    P4A["ContextSummary\n早期轮次结构化压缩摘要"]
+    P4B["最近 N 轮原始消息\n含本轮 Tool Call 检索结果"]
+  end
+
+  L1 --> ASM["ContextAssembler\nToken 预算校验与脱敏"]
+  L2 --> ASM
+  L3 --> ASM
+  L4 --> ASM
+  ASM --> LLM["ModelProvider.chatStream"]
+```
+
+### 各层内容与默认 Token 预算策略
+
+| 层级 | 来源 | 注入方式 | 默认预算上限（估算） | 裁剪 / 降级策略 |
+| --- | --- | --- | --- | --- |
+| **L1 静态规则** | 代码内置模板 | System Prompt 首段 | ~800 tokens | 不可裁剪 |
+| **L2 持久化记忆** | `UserProfile` + 临期 Top-10 + 近 5 天 `MealLog` 菜名 | System Prompt 结构化块 | ~1,200 tokens | 超限时优先保留过敏原、忌口、厨具与临期 Top-5，精简常备调料与餐史条数；**过敏原与忌口永不裁剪** |
+| **L3 工作记忆** | 当前会话 `WorkingContext` JSON 摘要 | System Prompt 尾部动态块 | ~600 tokens | 超限时仅保留最近 5 条候选/已拒绝记录；当前餐次、耗时上限与临时排除项永不裁剪 |
+| **L4 历史与工具结果** | `ContextSummary` + 最近 6–8 轮消息 + 本轮 Tool 返回 | Messages 列表 | ~5,400 tokens | 触发滚动压缩（见第 4 节）；单条 Tool 返回超过上限时由核心层分页/截断并提示筛选条件 |
+
+> 上述 Token 估算阈值基于典型 8k–16k 有效关注窗口设计（避免长上下文注意力退化与过高费用），支持通过配置按模型档位调整；具体中英文混合 Token 估算误差容忍度需在 M1 实测确认，记为 `**(待验证)**`（见 [open-questions.md](open-questions.md) `Q03`）。
+
+## 2. 工作记忆（WorkingContext）结构与收敛机制
+
+多轮对话中用户常逐步收窄条件（例如：「今晚吃什么」→「不要辣的」→「只有 15 分钟，西红柿炒蛋昨天刚吃过」→「那就做第二个方案吧」）。为防止临时约束淹没在长文本或被压缩丢失，系统为每个 `Conversation` 持久化一份结构化 `WorkingContext`：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `mealSlot` | `breakfast \| lunch \| dinner \| snack \| unspecified` | 目标餐次 |
+| `servings` | `number \| null` | 当餐临时人数（为空时回退到 `UserProfile.defaultServings`） |
+| `maxPrepMinutes` | `number \| null` | 当餐可接受耗时上限（分钟） |
+| `cravings` | `string[]` | 当餐想吃的方向（如「清淡」「带汤」「下饭」） |
+| `exclusions` | `string[]` | 当餐临时排除的食材、口味或做法（如「不要辣」「不想开油锅」） |
+| `prioritizeIngredients` | `string[]` | 本餐明确想优先消耗的食材名称或 ID |
+| `candidates` | `Array<{ id, title, usedItemIds, missingItems, estMinutes, status }>` | 当前会话内已提出并跟踪的候选菜品（`proposed` / `rejected` / `selected`） |
+
+前端对话页顶部以可交互标签形式展示生效中的 `WorkingContext`（如「晚餐 · <=20分钟 · 排除: 辣」），用户可随时点击清除某个过时约束，无需重新用自然语言纠偏。
+
+## 3. Tool 契约清单与权限分级
+
+所有 Tool 的入参、出参均在 `packages/protocol` 中以 Zod Schema 定义。Tool 严格分为三级：**只读查询（Read）**、**会话态更新（SessionWrite）**、**持久化变更提案（MutateProposal）**。
+
+| Tool 名称 | 权限级别 | 用途 | 核心输入 | 副作用与确认要求 |
+| --- | --- | --- | --- | --- |
+| `inventory_search` | Read | 按关键词、分类、存储位置、状态分页查询真实库存 | `{ query?, category?, location?, status?, limit? }` | 无副作用，直接执行 |
+| `inventory_list_expiring` | Read | 查询指定天数内临期或已过期食材 | `{ withinDays: number, includeExpired?: boolean }` | 无副作用，直接执行 |
+| `meal_log_recent` | Read | 查询近 N 天餐食记录（含菜名、食材、反馈） | `{ days: number, limit?: number }` | 无副作用，直接执行 |
+| `profile_get` | Read | 读取完整用户画像（含全部常备调料与厨具） | `{}` | 无副作用，直接执行 |
+| `working_context_patch` | SessionWrite | 增量更新当前会话的当餐约束与候选菜品状态 | `{ mealSlot?, maxPrepMinutes?, addExclusions?, removeExclusions?, upsertCandidates?, ... }` | 仅修改当前会话 `WorkingContext`，可直接在 UI 撤销，无需二次弹窗 |
+| `inventory_propose_consume` | MutateProposal | 在用户决定做某道菜后，提议扣减对应食材数量或标记已用完 | `{ items: Array<{ itemId, deltaQty?, markConsumed?, reason }>, mealTitle? }` | **不直接写库存**；生成 `PendingAction`，待用户点确认后事务扣减 |
+| `meal_log_propose_record` | MutateProposal | 提议记录一顿已采纳的餐食（可与库存扣减合并为一个复合确认动作） | `{ mealDate, mealSlot, title, usedItems, notes? }` | **不直接写餐史**；生成 `PendingAction`，待用户确认 |
+| `profile_propose_update` | MutateProposal | 当用户在对话中表达长期偏好变更（如「我对花生过敏」「新买了电高压锅」），提议更新长期画像 | `{ patch: Partial<UserProfile>, reason: string }` | **不直接改画像**；生成 `PendingAction`，待用户确认 |
+
+> **命名兼容约束：** 所有 Tool 名称统一使用 `snake_case`（严格满足 `^[a-zA-Z0-9_-]+$`），兼容 DeepSeek、OpenAI、Anthropic 与 Gemini 等全部主流函数调用协议。
+
+### 组合动作体验约定
+
+当用户明确表示「就做番茄滑蛋吧」时，Agent 可通过单次复合提案（或在 UI 中自动归组同回合产生的 `meal_log_propose_record` + `inventory_propose_consume`）呈现一张统一的「采纳并更新库存」卡片，用户可微调扣减数量后一键确认，既保持安全门禁又减少点击次数。
+
+## 4. 上下文滚动压缩（Context Compaction）
+
+当满足任一条件时触发压缩：
+- 当前未压缩原始消息达到 **16 条（约 8 轮对话）**；或
+- L4 历史消息估算 Token 数超过预算阈值（默认 **4,500 tokens**）。
+
+压缩规则：
+1. 保留最近 **4 轮（8 条）** 完整原始消息不动，仅压缩更早的消息（连同上一版 `ContextSummary` 合并滚动更新）。
+2. 压缩产物必须符合结构化 `ContextSummary` Schema，包含：
+   - `confirmedDecisions`：本会话已敲定的决策；
+   - `rejectedOptions`：用户否决的菜品与原因；
+   - `mentionedFacts`：对话中提到但尚未写入长期画像的重要背景；
+   - `openQuestions`：尚未解决的追问；
+   - `coveredUntilMessageId`：覆盖截止消息 ID（保证幂等与可追溯）。
+3. **安全失败策略：** 若摘要压缩调用失败或输出未通过 Schema 校验，不覆盖旧 `ContextSummary`，回退为「保留上一版摘要 + 严格按 Token 预算截断最早原始消息」，并记录脱敏告警日志；**绝不丢弃 L1、L2（过敏原/忌口）与 L3（`WorkingContext`）**。
+
+## 5. Agent 执行循环与护栏（基于 Pi SDK）
+
+Agent Loop 默认由封装在 `packages/adapters/pi` 中的 **`@earendil-works/pi-agent-core`** 驱动，底层模型流式协议由 **`@earendil-works/pi-ai`** 提供（见 [ADR 0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)）。核心领域逻辑通过 Pi 原生生命周期钩子注入，确保「管线复用、业务解耦、离线可测」：
+
+| Pi SDK 管线节点 | AgentMeal 挂载职责 |
+| --- | --- |
+| `AgentMessage[]` 扩展消息 | 同时承载标准对话消息与应用自定义消息（如 `PendingAction` 卡片事件、`ContextSummary` 摘要锚点、状态提示） |
+| `transformContext(messages, signal)` | 调用 `packages/core/context` 执行四层上下文预算校验、滚动摘要压缩与近期窗口裁剪 |
+| `convertToLlm(messages)` | 过滤 UI 专用消息、将自定义状态块归一化为标准 LLM `Message[]` 并经过统一脱敏函数 |
+| `AgentTool`（Zod → JSON Schema 桥接） | 注册表驱动执行第 3 节定义的 Read / SessionWrite / MutateProposal 三级工具 |
+| `beforeToolCall` | 执行单回合最大工具轮次守卫、Zod 入参二次校验与过敏原确定性预拦截；违规时阻断执行或返回结构化错误 |
+| `afterToolCall` | 写入脱敏 `AuditEvent`、对工具结果执行长度截断/分页保护；必要时触发 `terminate` 收敛 |
+| `streamFn` | 生产环境接入 `@earendil-works/pi-ai`；E2E 测试注入 `packages/fakes` 的确定性 `FakeStreamFn`，直接验证真实 `pi-agent-core` 循环 |
+
+核心护栏规则（独立于底层 SDK 必须恒成立）：
+
+1. **最大工具轮次限制：** 单次用户消息触发的推理循环最多执行 **6 次 Tool 轮次**（支持单轮并行多个只读 Tool）。达到上限仍未结束时，在 `beforeToolCall` 拦截后续调用并注入收敛指令，要求模型基于已获取数据直接回复。
+2. **输入输出严格校验：** 模型生成的 Tool 参数在 `beforeToolCall` / 工具入口经 `packages/protocol` Zod Schema 校验；若参数非法，向模型返回结构化校验错误供其自修复（单 Tool 最多重试 1 次），再次失败则终止该 Tool 并安全提示用户。
+3. **禁止编造库存原则：** 若本轮用户询问可做什么菜且模型尚未通过 `inventory_search` / `inventory_list_expiring` 核实库存，核心层在 System Prompt 中强制约束先查后推；推荐输出结构中必须区分「现有库存食材」「常备调料」与「缺少/可替代食材」。
+4. **过敏原确定性二次防线：** 当 `UserProfile.allergens` 非空时，核心层在 `beforeToolCall` 对即将生成的 `PendingAction`（如 `meal_log_propose_record` 与 `inventory_propose_consume`）及最终回答文本执行确定性关键词/食材别名校验；若命中已知过敏原，直接拦截该提案或附加醒目安全警告并写入 `AuditEvent`，绝不静默通过。
+
+## 6. PendingAction 生命周期
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: Agent 调用 MutateProposal Tool
+  pending --> approved: 用户点击确认（可附带微调）
+  pending --> rejected: 用户点击取消/忽略
+  pending --> expired: 超过有效期（默认 24 小时）或关联库存已失效
+  approved --> [*]: 事务执行副作用 + 写入 AuditEvent
+  rejected --> [*]: 将拒绝结果反馈至 WorkingContext
+  expired --> [*]
+```
+
+- 同一 `PendingAction` 仅允许从 `pending` 跃迁一次；重复提交 `approve` 时按幂等语义返回首次执行结果。
+- 批准 `inventory_propose_consume` 时，若对应食材当前余额小于拟扣减量，后端在事务中将数量下限钳制为 `0` 并将状态更新为 `consumed`（绝不出现负数库存），同时在结果中明确告知用户实际扣减值。
