@@ -115,11 +115,11 @@ node scripts/typecheck-all.mjs
 
 ## 完成标准（Done criteria）
 
-- [ ] `Q03` 已附实测校准数据与测试路径在 [open-questions.md](../spec/open-questions.md) 中关闭（4 个未决问题全部 Closed）
-- [ ] `--lan` 局域网口令模式经 `apps/server/test/lan-auth.test.ts` 与前端锁屏流验证通过，且静态检查确认无浏览器明文口令/Key 存储、无日志口令泄露
-- [ ] `E2E-WEB-CORE-FLOW` 与 `E2E-LAN-AUTH` 在真实 Chromium 浏览器下通过 Playwright 自动化验证
-- [ ] `node scripts/check-deps.mjs`、`node scripts/typecheck-all.mjs`、`.\node_modules\.bin\vitest run`、`vite build` 与 `playwright test` 全部实际运行并通过
-- [ ] 已同步更新 [04-delivery.md](../spec/04-delivery.md) E2E 表与 [README.md](README.md)（Plan 004 状态 `DONE`）
+- [x] `Q03` 已附实测校准数据与测试路径在 [open-questions.md](../spec/open-questions.md) 中关闭（4 个未决问题全部 Closed）
+- [x] `--lan` 局域网口令模式经 `apps/server/test/lan-auth.test.ts` 与前端锁屏流验证通过，且静态检查确认无浏览器明文口令/Key 存储、无日志口令泄露
+- [x] `E2E-WEB-CORE-FLOW` 与 `E2E-LAN-AUTH` 在真实 Chromium 浏览器下通过 Playwright 自动化验证
+- [x] `node scripts/check-deps.mjs`、`node scripts/typecheck-all.mjs`、`.\node_modules\.bin\vitest run`、`vite build` 与 `playwright test` 全部实际运行并通过
+- [x] 已同步更新 [04-delivery.md](../spec/04-delivery.md) E2E 表与 [README.md](README.md)（Plan 004 状态 `DONE`）
 
 ## STOP 条件
 

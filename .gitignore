@@ -9,6 +9,8 @@ desktop.ini
 .env
 .env.*
 coverage/
+test-results/
+playwright-report/
 *.tsbuildinfo
 docs/imgs
 

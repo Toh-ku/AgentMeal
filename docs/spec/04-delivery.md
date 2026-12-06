@@ -47,4 +47,5 @@
 | `E2E-CONTEXT-COMPACTION` | 会话消息超过压缩阈值触发滚动摘要 → `ContextSummary` 持久化且 L4 仅保留最近窗口 + 摘要；压缩后追问仍严格遵守 `UserProfile` 过敏原与 `WorkingContext` 耗时约束 | M2 | `tests/e2e/context-compaction.test.ts` |
 | `E2E-ALLERGEN-GUARD` | `UserProfile.allergens` 包含「花生」→ Fake 模型故意生成含花生的扣减/餐史提案 → 核心层确定性校验拦截该 `PendingAction`，不落库并记录审计事件 | M2 | `tests/e2e/allergen-guard.test.ts` |
 | `E2E-REDACTION-BOUNDARY` | 配置 API Key 后触发错误与审计写入，并访问 `/api/v1/settings/provider` → 日志、数据库 `audit_events` 与 HTTP 响应中均不出现明文 Key | M1 | `tests/e2e/redaction-boundary.test.ts` |
-| `E2E-WEB-CORE-FLOW` | 浏览器访问本地 Web UI → 完成「上传小票确认入库 → 对话获取推荐 → 查看工作记忆标签 → 点击确认卡片扣减库存」完整闭环 | M2 | `待创建: tests/e2e/web-core-flow.spec.ts` |
+| `E2E-WEB-CORE-FLOW` | 浏览器访问本地 Web UI → 完成「上传小票确认入库 → 对话获取推荐 → 查看/移除工作记忆标签 → 点击确认卡片扣减库存」完整闭环 | M2 | `tests/e2e/web-core-flow.spec.ts` |
+| `E2E-LAN-AUTH` | 开启 `--lan` 口令模式后浏览器访问 Web UI → 自动展示锁屏口令页 → 错误口令被拒 → 正确口令经 `HttpOnly` Cookie 解锁（零浏览器存储）→ 点击锁定恢复锁屏 | M2 | `tests/e2e/web-core-flow.spec.ts` |
