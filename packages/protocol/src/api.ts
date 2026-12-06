@@ -120,6 +120,28 @@ export type ConfirmIntakeDraftOutput = z.infer<
   typeof ConfirmIntakeDraftOutputSchema
 >;
 
+export const ReceiptStorageStatsSchema = z.object({
+  unpurgedCount: z.number().int().min(0),
+  unpurgedBytes: z.number().int().min(0),
+  purgedCount: z.number().int().min(0),
+  purgeableCount: z.number().int().min(0),
+  purgeableBytes: z.number().int().min(0),
+});
+export type ReceiptStorageStats = z.infer<typeof ReceiptStorageStatsSchema>;
+
+export const PurgeReceiptsInputSchema = z.object({
+  olderThanDays: z.number().int().min(0).max(3650).optional(),
+  includeFailed: z.boolean().default(true),
+});
+export type PurgeReceiptsInput = z.infer<typeof PurgeReceiptsInputSchema>;
+
+export const PurgeReceiptsOutputSchema = z.object({
+  purgedCount: z.number().int().min(0),
+  freedBytes: z.number().int().min(0),
+  remainingCount: z.number().int().min(0),
+});
+export type PurgeReceiptsOutput = z.infer<typeof PurgeReceiptsOutputSchema>;
+
 export const UpdateUserProfileInputSchema = z.object({
   allergens: z.array(z.string().trim().min(1).max(60)).optional(),
   dislikes: z.array(z.string().trim().min(1).max(60)).optional(),

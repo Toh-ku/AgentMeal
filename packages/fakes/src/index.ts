@@ -203,6 +203,20 @@ export class InMemoryIntakeDraftRepository implements IntakeDraftRepository {
     return null;
   }
 
+  listReceiptImages(): ReceiptImage[] {
+    return [...this.db.receiptImages.values()]
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map((img) => structuredClone(img));
+  }
+
+  markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null {
+    const existing = this.db.receiptImages.get(id);
+    if (!existing) return null;
+    const updated: ReceiptImage = { ...existing, purgedAt };
+    this.db.receiptImages.set(id, updated);
+    return structuredClone(updated);
+  }
+
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null {
     const matches = [...this.db.intakeDrafts.values()]
       .filter((d) => d.receiptImageId === receiptImageId)

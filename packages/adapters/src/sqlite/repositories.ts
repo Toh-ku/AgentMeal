@@ -272,6 +272,23 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
     return row ? mapReceiptImageRow(row) : null;
   }
 
+  listReceiptImages(): ReceiptImage[] {
+    const rows = this.sqlite.db
+      .prepare("SELECT * FROM receipt_images ORDER BY created_at ASC, id ASC")
+      .all() as unknown as ReceiptImageRow[];
+    return rows.map(mapReceiptImageRow);
+  }
+
+  markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null {
+    const res = this.sqlite.db
+      .prepare("UPDATE receipt_images SET purged_at = ? WHERE id = ?")
+      .run(purgedAt, id);
+    if (Number(res.changes) === 0) {
+      return null;
+    }
+    return this.findReceiptImageById(id);
+  }
+
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null {
     const row = this.sqlite.db
       .prepare(

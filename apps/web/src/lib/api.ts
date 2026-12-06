@@ -19,7 +19,10 @@ import {
   type PatchWorkingContextInput,
   type PendingAction,
   type ProviderSettingsView,
+  type PurgeReceiptsInput,
+  type PurgeReceiptsOutput,
   type ReceiptSourceType,
+  type ReceiptStorageStats,
   type UpdateInventoryItemInput,
   type UpdateProviderSettingsInput,
   type UpdateUserProfileInput,
@@ -426,5 +429,22 @@ export const api = {
       },
     );
     return res.settings;
+  },
+
+  async getReceiptStorageStats(): Promise<ReceiptStorageStats> {
+    const res = await requestJson<{ stats: ReceiptStorageStats }>(
+      "/api/v1/privacy/receipts",
+    );
+    return res.stats;
+  },
+
+  purgeReceiptImages(
+    input: Partial<PurgeReceiptsInput> = {},
+  ): Promise<PurgeReceiptsOutput> {
+    return requestJson<PurgeReceiptsOutput>("/api/v1/privacy/receipts/purge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
   },
 };

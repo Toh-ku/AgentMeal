@@ -554,6 +554,22 @@ export function createServerApp(
     return c.json({ settings });
   });
 
+  app.get("/api/v1/privacy/receipts", (c) => {
+    const stats = intakeService.getReceiptStorageStats();
+    return c.json({ stats });
+  });
+
+  app.post("/api/v1/privacy/receipts/purge", async (c) => {
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+    const result = await intakeService.purgeReceiptImages(body);
+    return c.json(result);
+  });
+
   if (options.webDistDir) {
     mountStaticWebDist(app, options.webDistDir);
   }

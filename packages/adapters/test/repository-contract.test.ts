@@ -107,6 +107,12 @@ for (const [label, factory] of [
         purgedAt: null,
       });
       expect(fx.drafts.findReceiptImageBySha256("a".repeat(64))?.id).toBe(img.id);
+      expect(fx.drafts.listReceiptImages()).toHaveLength(1);
+      const purged = fx.drafts.markReceiptImagePurged(
+        img.id,
+        "2026-12-06T12:00:00.000Z",
+      );
+      expect(purged?.purgedAt).toBe("2026-12-06T12:00:00.000Z");
 
       const draft = fx.drafts.createDraft({
         id: "draft_1",
