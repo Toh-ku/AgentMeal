@@ -1,0 +1,363 @@
+import crypto from "node:crypto";
+import {
+  ConfirmIntakeDraftInputSchema,
+  VlmReceiptExtractionSchema,
+  type ConfirmIntakeDraftInput,
+  type ConfirmIntakeDraftOutput,
+  type IntakeDraft,
+  type IntakeDraftItem,
+  type InventoryItem,
+  type ReceiptImage,
+  type ReceiptSourceType,
+} from "@agent-meal/protocol";
+import { AppError } from "../errors.js";
+import { clampQuantity } from "../inventory/inventory-service.js";
+import type {
+  AuditRepository,
+  Clock,
+  IdGenerator,
+  ImageStore,
+  IntakeDraftRepository,
+  InventoryRepository,
+  TransactionManager,
+  VisionIntakeProvider,
+} from "../ports/index.js";
+import { redact, redactString } from "../security/redact.js";
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function computeExpiresAt(
+  baseIso: string,
+  shelfLifeDays: number | null | undefined,
+): string | null {
+  if (!shelfLifeDays || shelfLifeDays <= 0) {
+    return null;
+  }
+  const baseMs = Date.parse(baseIso);
+  if (Number.isNaN(baseMs)) {
+    return null;
+  }
+  return new Date(baseMs + shelfLifeDays * MS_PER_DAY).toISOString();
+}
+
+function normalizePurchasedAt(
+  rawPurchasedAt: string | null | undefined,
+  fallbackIso: string,
+): string {
+  if (!rawPurchasedAt) {
+    return fallbackIso;
+  }
+  const parsed = Date.parse(rawPurchasedAt);
+  if (Number.isNaN(parsed)) {
+    return fallbackIso;
+  }
+  return new Date(parsed).toISOString();
+}
+
+export class IntakeService {
+  constructor(
+    private readonly drafts: IntakeDraftRepository,
+    private readonly inventory: InventoryRepository,
+    private readonly audit: AuditRepository,
+    private readonly tx: TransactionManager,
+    private readonly imageStore: ImageStore,
+    private readonly visionProvider: VisionIntakeProvider,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async createDraftFromImage(params: {
+    bytes: Uint8Array;
+    declaredMimeType?: string;
+    sourceType: ReceiptSourceType;
+  }): Promise<IntakeDraft> {
+    const now = this.clock.now();
+    const nowIso = now.toISOString();
+    const sha256 = crypto
+      .createHash("sha256")
+      .update(params.bytes)
+      .digest("hex");
+
+    const existingImage = this.drafts.findReceiptImageBySha256(sha256);
+    const duplicateDraft = existingImage
+      ? this.drafts.findLatestDraftByReceiptImageId(existingImage.id)
+      : null;
+
+    const imageId = this.ids.nextId("img");
+    const saved = await this.imageStore.saveImage({
+      id: imageId,
+      bytes: params.bytes,
+      declaredMimeType: params.declaredMimeType,
+      createdAt: now,
+    });
+
+    const receiptImage: ReceiptImage = this.drafts.createReceiptImage({
+      id: imageId,
+      sha256,
+      sourceType: params.sourceType,
+      mimeType: saved.mimeType,
+      sizeBytes: saved.sizeBytes,
+      relativePath: saved.relativePath,
+      createdAt: nowIso,
+      purgedAt: null,
+    });
+
+    const draftId = this.ids.nextId("draft");
+
+    let rawExtraction: unknown;
+    try {
+      rawExtraction = await this.visionProvider.extractReceipt({
+        bytes: params.bytes,
+        mimeType: saved.mimeType,
+        sourceType: params.sourceType,
+      });
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const isTimeout = /timeout|timed out|abort/i.test(rawMessage);
+      const summary = redactString(rawMessage).slice(0, 450);
+
+      this.tx.runInTransaction(() => {
+        this.drafts.createDraft({
+          id: draftId,
+          receiptImageId: receiptImage.id,
+          status: "failed",
+          duplicateOfDraftId: duplicateDraft?.id ?? null,
+          purchasedAt: null,
+          errorSummary: summary,
+          items: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          confirmedAt: null,
+        });
+        this.audit.append({
+          id: this.ids.nextId("aud"),
+          eventType: "intake_draft.failed",
+          actor: "system",
+          entityType: "IntakeDraft",
+          entityId: draftId,
+          payload: redact({
+            reason: isTimeout ? "timeout" : "provider_error",
+            errorSummary: summary,
+          }),
+          createdAt: nowIso,
+        });
+      });
+
+      throw new AppError({
+        code: isTimeout ? "VLM_TIMEOUT" : "VLM_EXTRACTION_FAILED",
+        message: isTimeout
+          ? "小票识别超时，请重试或转为手动录入。"
+          : "小票识别失败，请重试或转为手动录入。",
+        statusCode: 502,
+        retryable: true,
+        details: { draftId },
+      });
+    }
+
+    const parsed = VlmReceiptExtractionSchema.safeParse(rawExtraction);
+    if (!parsed.success) {
+      const summary = redactString(
+        `VLM 返回结构校验失败: ${parsed.error.issues
+          .slice(0, 3)
+          .map((i) => `${i.path.join(".")}: ${i.message}`)
+          .join("; ")}`,
+      ).slice(0, 450);
+
+      this.tx.runInTransaction(() => {
+        this.drafts.createDraft({
+          id: draftId,
+          receiptImageId: receiptImage.id,
+          status: "failed",
+          duplicateOfDraftId: duplicateDraft?.id ?? null,
+          purchasedAt: null,
+          errorSummary: summary,
+          items: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          confirmedAt: null,
+        });
+        this.audit.append({
+          id: this.ids.nextId("aud"),
+          eventType: "intake_draft.failed",
+          actor: "system",
+          entityType: "IntakeDraft",
+          entityId: draftId,
+          payload: redact({
+            reason: "schema_validation_failed",
+            errorSummary: summary,
+          }),
+          createdAt: nowIso,
+        });
+      });
+
+      throw new AppError({
+        code: "VLM_EXTRACTION_FAILED",
+        message: "小票识别返回格式无效，已安全拦截，请重试或转为手动录入。",
+        statusCode: 502,
+        retryable: true,
+        details: { draftId },
+      });
+    }
+
+    const purchasedAt = normalizePurchasedAt(parsed.data.purchasedAt, nowIso);
+    const draftItems: IntakeDraftItem[] = parsed.data.items.map((item) => ({
+      id: this.ids.nextId("ditem"),
+      rawText: redactString(item.rawText),
+      name: redactString(item.name),
+      category: item.category,
+      quantity: clampQuantity(item.quantity) || 1,
+      unit: item.unit,
+      location: item.location,
+      expiresAt: computeExpiresAt(purchasedAt, item.estimatedShelfLifeDays),
+      confidence: item.confidence,
+      selected: item.isFood,
+      isFood: item.isFood,
+    }));
+
+    return this.tx.runInTransaction(() => {
+      const created = this.drafts.createDraft({
+        id: draftId,
+        receiptImageId: receiptImage.id,
+        status: "pending_review",
+        duplicateOfDraftId: duplicateDraft?.id ?? null,
+        purchasedAt,
+        errorSummary: null,
+        items: draftItems,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        confirmedAt: null,
+      });
+
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "intake_draft.created",
+        actor: "user",
+        entityType: "IntakeDraft",
+        entityId: created.id,
+        payload: redact({
+          receiptImageId: receiptImage.id,
+          itemCount: created.items.length,
+          duplicateOfDraftId: created.duplicateOfDraftId,
+        }),
+        createdAt: nowIso,
+      });
+
+      return created;
+    });
+  }
+
+  getDraft(id: string): IntakeDraft {
+    const draft = this.drafts.findDraftById(id);
+    if (!draft) {
+      throw new AppError({
+        code: "NOT_FOUND",
+        message: `未找到入库草稿: ${id}`,
+        statusCode: 404,
+      });
+    }
+    return draft;
+  }
+
+  confirmDraft(
+    id: string,
+    rawInput: ConfirmIntakeDraftInput,
+  ): ConfirmIntakeDraftOutput {
+    const input = ConfirmIntakeDraftInputSchema.parse(rawInput);
+
+    return this.tx.runInTransaction(() => {
+      const existing = this.getDraft(id);
+
+      if (existing.status === "confirmed") {
+        const existingItems = this.inventory.findBySourceDraftId(existing.id);
+        return {
+          draft: existing,
+          createdItems: existingItems,
+          alreadyConfirmed: true,
+        };
+      }
+
+      if (existing.status !== "pending_review") {
+        throw new AppError({
+          code: "CONFLICT",
+          message: `当前草稿状态为 ${existing.status}，无法确认入库。`,
+          statusCode: 409,
+        });
+      }
+
+      const nowIso = this.clock.now().toISOString();
+      const purchasedAt = normalizePurchasedAt(
+        input.purchasedAt ?? existing.purchasedAt,
+        nowIso,
+      );
+
+      const originalMap = new Map(existing.items.map((i) => [i.id, i]));
+      const updatedItems: IntakeDraftItem[] = input.items.map((item) => {
+        const original = originalMap.get(item.id);
+        return {
+          id: item.id,
+          rawText: original?.rawText ?? item.name,
+          name: item.name,
+          category: item.category,
+          quantity: clampQuantity(item.quantity),
+          unit: item.unit,
+          location: item.location,
+          expiresAt: item.expiresAt,
+          confidence: original?.confidence ?? 1,
+          selected: item.selected,
+          isFood: original?.isFood ?? true,
+        };
+      });
+
+      const selectedItems = updatedItems.filter(
+        (item) => item.selected && item.quantity > 0,
+      );
+
+      const batchItems: InventoryItem[] = selectedItems.map((item) => ({
+        id: this.ids.nextId("inv"),
+        name: item.name,
+        category: item.category,
+        quantity: item.quantity,
+        unit: item.unit,
+        location: item.location,
+        purchasedAt,
+        expiresAt: item.expiresAt,
+        sourceDraftId: existing.id,
+        status: "active",
+        notes: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }));
+
+      const createdItems =
+        batchItems.length > 0 ? this.inventory.createMany(batchItems) : [];
+
+      const confirmedDraft = this.drafts.updateDraft({
+        ...existing,
+        status: "confirmed",
+        purchasedAt,
+        items: updatedItems,
+        updatedAt: nowIso,
+        confirmedAt: nowIso,
+      });
+
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "intake_draft.confirmed",
+        actor: "user",
+        entityType: "IntakeDraft",
+        entityId: confirmedDraft.id,
+        payload: redact({
+          createdItemIds: createdItems.map((i) => i.id),
+          createdCount: createdItems.length,
+        }),
+        createdAt: nowIso,
+      });
+
+      return {
+        draft: confirmedDraft,
+        createdItems,
+        alreadyConfirmed: false,
+      };
+    });
+  }
+}

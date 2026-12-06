@@ -1,0 +1,22 @@
+# 实施计划（Plans）
+
+计划是一份**无需猜测即可按步骤执行**的实施说明书，面向 Coding Agent 与人类开发者。只有当对应的 `docs/spec/` 规范稳定后才编写计划。
+
+**保留历史原则：** 计划文件永远不删除，只在下方总表中更新状态，以便追溯每次变更的上下文与实测结论。
+
+## 命名与格式
+
+- 复制 [TEMPLATE.md](TEMPLATE.md) 创建新计划。
+- 文件命名：`NNN-<达成的结果-kebab-case>.md`，名称必须描述**完成后什么成为事实**，而不是笼统的模块名（例如 `001-workspace-builds-and-core-rules-pass.md`）。
+- 每一份 `plans/NNN-*.md` 都必须登记在下方总表中（由 CI 自动检查）。
+
+## 状态说明
+
+`TODO`（待执行）｜`IN PROGRESS`（进行中）｜`DONE`（已完成）｜`DONE (manual run pending)`（代码完成，待手工实测）｜`BLOCKED: <原因>`（阻塞）｜`WITHDRAWN`（已撤回）｜`SUPERSEDED BY NNN`（已被替代）。
+
+## 计划总表
+
+| 编号 | 达成结果 | 里程碑 | 规模 | 依赖 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| [001](001-workspace-protocol-sqlite-and-intake-core.md) | 搭建 Monorepo 骨架、共享契约、SQLite 存储与小票草稿入库闭环 | M1 | M | M0 基线冻结 | DONE |
+| [002](002-pi-sdk-agent-context-and-pending-action-gate.md) | 接入 Pi SDK 与 DeepSeek、落地四层上下文引擎与 PendingAction 确认门禁 | M1 | L | plan 001 | DONE |

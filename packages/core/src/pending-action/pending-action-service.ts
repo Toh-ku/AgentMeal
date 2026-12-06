@@ -1,0 +1,333 @@
+import {
+  DecidePendingActionInputSchema,
+  InventoryProposeConsumeInputSchema,
+  MealLogProposeRecordInputSchema,
+  ProfileProposeUpdateInputSchema,
+  type DecidePendingActionInput,
+  type DecidePendingActionOutput,
+  type PendingAction,
+  type PendingActionType,
+} from "@agent-meal/protocol";
+import { AppError } from "../errors.js";
+import type { ConversationService } from "../conversation/conversation-service.js";
+import type { InventoryService } from "../inventory/inventory-service.js";
+import type { MealLogService } from "../meal-log/meal-log-service.js";
+import type {
+  AuditRepository,
+  Clock,
+  IdGenerator,
+  InventoryRepository,
+  PendingActionRepository,
+  TransactionManager,
+} from "../ports/index.js";
+import type { ProfileService } from "../profile/profile-service.js";
+import { checkAllergens } from "../security/allergen-guard.js";
+import { redact } from "../security/redact.js";
+
+const DEFAULT_PENDING_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
+
+export class PendingActionService {
+  constructor(
+    private readonly repo: PendingActionRepository,
+    private readonly inventoryRepo: InventoryRepository,
+    private readonly inventoryService: InventoryService,
+    private readonly mealLogService: MealLogService,
+    private readonly profileService: ProfileService,
+    private readonly conversationService: ConversationService,
+    private readonly audit: AuditRepository,
+    private readonly tx: TransactionManager,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  propose(params: {
+    conversationId: string;
+    actionType: PendingActionType;
+    title: string;
+    payload: Record<string, unknown>;
+  }): PendingAction {
+    const now = this.clock.now();
+    const nowIso = now.toISOString();
+
+    if (
+      params.actionType === "inventory_consume" ||
+      params.actionType === "meal_log_record"
+    ) {
+      this.assertAllergenSafe(
+        params.actionType,
+        params.title,
+        params.payload,
+        params.conversationId,
+      );
+    }
+
+    const action: PendingAction = {
+      id: this.ids.nextId("pa"),
+      conversationId: params.conversationId,
+      actionType: params.actionType,
+      status: "pending",
+      title: params.title,
+      payload: redact(params.payload),
+      result: null,
+      createdAt: nowIso,
+      expiresAt: new Date(
+        now.getTime() + DEFAULT_PENDING_ACTION_TTL_MS,
+      ).toISOString(),
+      decidedAt: null,
+    };
+
+    const created = this.repo.create(action);
+    this.audit.append({
+      id: this.ids.nextId("aud"),
+      eventType: "pending_action.created",
+      actor: "agent",
+      entityType: "PendingAction",
+      entityId: created.id,
+      payload: redact({
+        conversationId: created.conversationId,
+        actionType: created.actionType,
+        title: created.title,
+      }),
+      createdAt: nowIso,
+    });
+    return created;
+  }
+
+  getById(id: string): PendingAction {
+    const found = this.repo.findById(id);
+    if (!found) {
+      throw new AppError({
+        code: "NOT_FOUND",
+        message: `未找到待确认动作: ${id}`,
+        statusCode: 404,
+      });
+    }
+    return found;
+  }
+
+  decide(
+    id: string,
+    rawInput: DecidePendingActionInput,
+  ): DecidePendingActionOutput {
+    const input = DecidePendingActionInputSchema.parse(rawInput);
+
+    return this.tx.runInTransaction(() => {
+      const existing = this.getById(id);
+
+      if (existing.status === "approved" || existing.status === "rejected") {
+        return {
+          pendingAction: existing,
+          alreadyDecided: true,
+          appliedResult: existing.result,
+        };
+      }
+
+      const now = this.clock.now();
+      const nowIso = now.toISOString();
+
+      if (
+        existing.status === "expired" ||
+        now.getTime() > Date.parse(existing.expiresAt)
+      ) {
+        if (existing.status !== "expired") {
+          this.repo.update({
+            ...existing,
+            status: "expired",
+            decidedAt: nowIso,
+          });
+        }
+        throw new AppError({
+          code: "CONFLICT",
+          message: "该待确认动作已过期，请重新发起确认。",
+          statusCode: 409,
+        });
+      }
+
+      if (input.decision === "reject") {
+        const rejected = this.repo.update({
+          ...existing,
+          status: "rejected",
+          result: { rejected: true },
+          decidedAt: nowIso,
+        });
+
+        this.audit.append({
+          id: this.ids.nextId("aud"),
+          eventType: "pending_action.rejected",
+          actor: "user",
+          entityType: "PendingAction",
+          entityId: rejected.id,
+          payload: redact({
+            conversationId: rejected.conversationId,
+            actionType: rejected.actionType,
+            title: rejected.title,
+          }),
+          createdAt: nowIso,
+        });
+
+        const dishTitle =
+          typeof existing.payload.title === "string"
+            ? existing.payload.title
+            : typeof existing.payload.mealTitle === "string"
+              ? existing.payload.mealTitle
+              : null;
+        if (dishTitle) {
+          this.conversationService.patchWorkingContext(
+            existing.conversationId,
+            {
+              addExclusions: [dishTitle],
+            },
+          );
+        }
+
+        return {
+          pendingAction: rejected,
+          alreadyDecided: false,
+          appliedResult: rejected.result,
+        };
+      }
+
+      const effectivePayload = input.overridePayload
+        ? { ...existing.payload, ...input.overridePayload }
+        : existing.payload;
+
+      if (
+        existing.actionType === "inventory_consume" ||
+        existing.actionType === "meal_log_record"
+      ) {
+        this.assertAllergenSafe(
+          existing.actionType,
+          existing.title,
+          effectivePayload,
+          existing.conversationId,
+        );
+      }
+
+      let appliedResult: Record<string, unknown>;
+      if (existing.actionType === "inventory_consume") {
+        const parsed =
+          InventoryProposeConsumeInputSchema.parse(effectivePayload);
+        const consumedItems = parsed.items.map((entry) => {
+          const outcome = this.inventoryService.consume({
+            id: entry.itemId,
+            deltaQty: entry.deltaQty,
+            markConsumed: entry.markConsumed,
+          });
+          return {
+            itemId: outcome.item.id,
+            name: outcome.item.name,
+            actualDelta: outcome.actualDelta,
+            remainingQty: outcome.item.quantity,
+            status: outcome.item.status,
+          };
+        });
+        appliedResult = { consumedItems };
+      } else if (existing.actionType === "meal_log_record") {
+        const parsed = MealLogProposeRecordInputSchema.parse(effectivePayload);
+        const mealLog = this.mealLogService.create(
+          {
+            mealDate: parsed.mealDate,
+            mealSlot: parsed.mealSlot,
+            title: parsed.title,
+            usedItems: parsed.usedItems,
+            notes: parsed.notes ?? null,
+          },
+          "user",
+        );
+        appliedResult = { mealLog };
+      } else {
+        const parsed = ProfileProposeUpdateInputSchema.parse(effectivePayload);
+        const profile = this.profileService.update(parsed.patch);
+        appliedResult = { profile };
+      }
+
+      const approved = this.repo.update({
+        ...existing,
+        status: "approved",
+        payload: redact(effectivePayload),
+        result: redact(appliedResult),
+        decidedAt: nowIso,
+      });
+
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "pending_action.approved",
+        actor: "user",
+        entityType: "PendingAction",
+        entityId: approved.id,
+        payload: redact({
+          conversationId: approved.conversationId,
+          actionType: approved.actionType,
+          title: approved.title,
+          result: appliedResult,
+        }),
+        createdAt: nowIso,
+      });
+
+      return {
+        pendingAction: approved,
+        alreadyDecided: false,
+        appliedResult: approved.result,
+      };
+    });
+  }
+
+  private assertAllergenSafe(
+    actionType: "inventory_consume" | "meal_log_record",
+    title: string,
+    payload: Record<string, unknown>,
+    conversationId: string,
+  ): void {
+    const profile = this.profileService.get();
+    if (profile.allergens.length === 0) return;
+
+    const resolvedNames: string[] = [];
+    if (actionType === "inventory_consume" && Array.isArray(payload.items)) {
+      for (const entry of payload.items) {
+        if (
+          entry &&
+          typeof entry === "object" &&
+          typeof (entry as { itemId?: unknown }).itemId === "string"
+        ) {
+          const item = this.inventoryRepo.findById(
+            (entry as { itemId: string }).itemId,
+          );
+          if (item) {
+            resolvedNames.push(item.name);
+          }
+        }
+      }
+    }
+
+    const check = checkAllergens(profile.allergens, {
+      title,
+      payload,
+      resolvedNames,
+    });
+    if (check.blocked) {
+      const matchedSummary = check.matches
+        .map((m) => `${m.allergen}(命中:${m.matchedTerm})`)
+        .join("、");
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "allergen.blocked",
+        actor: "system",
+        entityType: "Conversation",
+        entityId: conversationId,
+        payload: redact({
+          actionType,
+          title,
+          matches: check.matches,
+        }),
+        createdAt: this.clock.now().toISOString(),
+      });
+      throw new AppError({
+        code: "ALLERGEN_BLOCKED",
+        message: `安全拦截：该操作命中已知过敏原（${matchedSummary}），已拒绝生成或执行。`,
+        statusCode: 422,
+        retryable: false,
+        details: { matches: check.matches },
+      });
+    }
+  }
+}

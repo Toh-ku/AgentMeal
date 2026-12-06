@@ -1,0 +1,90 @@
+import {
+  UpdateUserProfileInputSchema,
+  type UpdateUserProfileInput,
+  type UserProfile,
+} from "@agent-meal/protocol";
+import type {
+  AuditRepository,
+  Clock,
+  IdGenerator,
+  ProfileRepository,
+} from "../ports/index.js";
+import { redact } from "../security/redact.js";
+
+const DEFAULT_PROFILE_ID = "default";
+
+export class ProfileService {
+  constructor(
+    private readonly repo: ProfileRepository,
+    private readonly audit: AuditRepository,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  get(): UserProfile {
+    const existing = this.repo.get();
+    if (existing) {
+      return existing;
+    }
+    const nowIso = this.clock.now().toISOString();
+    const initial: UserProfile = {
+      id: DEFAULT_PROFILE_ID,
+      allergens: [],
+      dislikes: [],
+      tastes: [],
+      defaultServings: 2,
+      appliances: [],
+      pantryStaples: [],
+      defaultMaxPrepMinutes: 30,
+      updatedAt: nowIso,
+    };
+    return this.repo.save(initial);
+  }
+
+  update(rawInput: UpdateUserProfileInput): UserProfile {
+    const existing = this.get();
+    const input = UpdateUserProfileInputSchema.parse(rawInput);
+    const nowIso = this.clock.now().toISOString();
+
+    const next: UserProfile = {
+      ...existing,
+      allergens: input.allergens ?? existing.allergens,
+      dislikes: input.dislikes ?? existing.dislikes,
+      tastes: input.tastes ?? existing.tastes,
+      defaultServings: input.defaultServings ?? existing.defaultServings,
+      appliances: input.appliances ?? existing.appliances,
+      pantryStaples: input.pantryStaples ?? existing.pantryStaples,
+      defaultMaxPrepMinutes:
+        input.defaultMaxPrepMinutes !== undefined
+          ? input.defaultMaxPrepMinutes
+          : existing.defaultMaxPrepMinutes,
+      updatedAt: nowIso,
+    };
+
+    const saved = this.repo.save(next);
+
+    const allergensChanged =
+      JSON.stringify(existing.allergens) !== JSON.stringify(saved.allergens);
+    const dislikesChanged =
+      JSON.stringify(existing.dislikes) !== JSON.stringify(saved.dislikes);
+
+    if (allergensChanged || dislikesChanged) {
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "profile.safety_constraints_updated",
+        actor: "user",
+        entityType: "UserProfile",
+        entityId: saved.id,
+        payload: redact({
+          previousAllergens: existing.allergens,
+          nextAllergens: saved.allergens,
+          previousDislikes: existing.dislikes,
+          nextDislikes: saved.dislikes,
+        }),
+        createdAt: nowIso,
+      });
+    }
+
+    return saved;
+  }
+}

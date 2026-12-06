@@ -1,0 +1,187 @@
+import type {
+  AgentSseEvent,
+  AgentToolName,
+  AuditEvent,
+  ContextCompactionResult,
+  ContextSummary,
+  Conversation,
+  IntakeDraft,
+  InventoryItem,
+  ListInventoryQuery,
+  MealLog,
+  Message,
+  PendingAction,
+  PendingActionStatus,
+  ProviderKind,
+  ReceiptImage,
+  ReceiptSourceType,
+  UserProfile,
+  WorkingContext,
+} from "@agent-meal/protocol";
+
+export interface Clock {
+  now(): Date;
+}
+
+export interface IdGenerator {
+  nextId(prefix?: string): string;
+}
+
+export interface TransactionManager {
+  runInTransaction<T>(fn: () => T): T;
+}
+
+export interface InventoryRepository {
+  create(item: InventoryItem): InventoryItem;
+  createMany(items: InventoryItem[]): InventoryItem[];
+  findById(id: string): InventoryItem | null;
+  findBySourceDraftId(draftId: string): InventoryItem[];
+  list(query?: ListInventoryQuery): InventoryItem[];
+  update(item: InventoryItem): InventoryItem;
+  delete(id: string): boolean;
+}
+
+export interface IntakeDraftRepository {
+  createReceiptImage(image: ReceiptImage): ReceiptImage;
+  findReceiptImageById(id: string): ReceiptImage | null;
+  findReceiptImageBySha256(sha256: string): ReceiptImage | null;
+  findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null;
+  createDraft(draft: IntakeDraft): IntakeDraft;
+  findDraftById(id: string): IntakeDraft | null;
+  updateDraft(draft: IntakeDraft): IntakeDraft;
+}
+
+export interface ProfileRepository {
+  get(): UserProfile | null;
+  save(profile: UserProfile): UserProfile;
+}
+
+export interface AuditRepository {
+  append(event: AuditEvent): AuditEvent;
+  listRecent(limit?: number): AuditEvent[];
+}
+
+export interface SavedImageInfo {
+  relativePath: string;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  sizeBytes: number;
+}
+
+export interface ImageStore {
+  saveImage(input: {
+    id: string;
+    bytes: Uint8Array;
+    declaredMimeType?: string;
+    createdAt: Date;
+  }): Promise<SavedImageInfo>;
+  purgeImage(relativePath: string): Promise<void>;
+}
+
+export interface StoredProviderSettings {
+  provider: ProviderKind;
+  baseUrl: string | null;
+  chatModel: string;
+  visionModel: string;
+  apiKey: string | null;
+  visionProvider: ProviderKind | null;
+  visionBaseUrl: string | null;
+  visionApiKey: string | null;
+  updatedAt: string | null;
+}
+
+export interface SecretStore {
+  getProviderSettings(): StoredProviderSettings | null;
+  saveProviderSettings(settings: StoredProviderSettings): void;
+}
+
+export interface VisionIntakeProvider {
+  extractReceipt(input: {
+    bytes: Uint8Array;
+    mimeType: "image/jpeg" | "image/png" | "image/webp";
+    sourceType: ReceiptSourceType;
+  }): Promise<unknown>;
+}
+
+export interface MealLogRepository {
+  create(log: MealLog): MealLog;
+  findById(id: string): MealLog | null;
+  listRecent(params: { sinceIso?: string; limit?: number }): MealLog[];
+  delete(id: string): boolean;
+}
+
+export interface ConversationRepository {
+  createConversation(conversation: Conversation): Conversation;
+  findConversationById(id: string): Conversation | null;
+  listConversations(limit?: number): Conversation[];
+  updateConversation(conversation: Conversation): Conversation;
+  appendMessage(message: Message): Message;
+  listMessages(conversationId: string): Message[];
+  getWorkingContext(conversationId: string): WorkingContext | null;
+  saveWorkingContext(context: WorkingContext): WorkingContext;
+  getLatestContextSummary(conversationId: string): ContextSummary | null;
+  saveContextSummary(summary: ContextSummary): ContextSummary;
+}
+
+export interface PendingActionRepository {
+  create(action: PendingAction): PendingAction;
+  findById(id: string): PendingAction | null;
+  listByConversation(
+    conversationId: string,
+    status?: PendingActionStatus,
+  ): PendingAction[];
+  update(action: PendingAction): PendingAction;
+}
+
+export interface ContextSummarizer {
+  summarize(input: {
+    previousSummary: ContextSummary | null;
+    messagesToCompact: Message[];
+    workingContext: WorkingContext;
+  }): Promise<ContextCompactionResult>;
+}
+
+export interface AgentToolExecutionResult {
+  content: unknown;
+  isError?: boolean;
+  workingContext?: WorkingContext;
+  createdPendingAction?: PendingAction;
+}
+
+export interface AgentToolDefinition {
+  name: AgentToolName;
+  description: string;
+  permissionLevel: "read" | "session_write" | "mutate_proposal";
+  execute(
+    rawArgs: unknown,
+    ctx: { conversationId: string },
+  ): Promise<AgentToolExecutionResult> | AgentToolExecutionResult;
+}
+
+export interface AgentTurnInput {
+  conversationId: string;
+  systemPrompt: string;
+  historyMessages: Message[];
+  userMessage: Message;
+  tools: AgentToolDefinition[];
+  maxToolRounds: number;
+  allergens: string[];
+  onEvent?: (event: AgentSseEvent) => void;
+  signal?: AbortSignal;
+}
+
+export interface AgentTurnOutput {
+  assistantText: string;
+  toolMessages: Array<{
+    toolCallId: string;
+    toolName: string;
+    result: unknown;
+    isError: boolean;
+  }>;
+  createdPendingActions: PendingAction[];
+  latestWorkingContext?: WorkingContext;
+  allergenBlockedReasons: string[];
+}
+
+export interface AgentRuntime {
+  runTurn(input: AgentTurnInput): Promise<AgentTurnOutput>;
+}

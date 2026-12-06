@@ -1,0 +1,236 @@
+import { z } from "zod";
+
+export const IsoDateStringSchema = z.string().min(1);
+
+export const StorageLocationSchema = z.enum(["fridge", "freezer", "pantry"]);
+export type StorageLocation = z.infer<typeof StorageLocationSchema>;
+
+export const InventoryStatusSchema = z.enum([
+  "active",
+  "low",
+  "consumed",
+  "discarded",
+]);
+export type InventoryStatus = z.infer<typeof InventoryStatusSchema>;
+
+export const InventoryItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  category: z.string().min(1).max(60).default("other"),
+  quantity: z.number().finite().min(0),
+  unit: z.string().min(1).max(32),
+  location: StorageLocationSchema,
+  purchasedAt: IsoDateStringSchema,
+  expiresAt: IsoDateStringSchema.nullable(),
+  sourceDraftId: z.string().min(1).nullable(),
+  status: InventoryStatusSchema,
+  notes: z.string().max(500).nullable(),
+  createdAt: IsoDateStringSchema,
+  updatedAt: IsoDateStringSchema,
+});
+export type InventoryItem = z.infer<typeof InventoryItemSchema>;
+
+export const ReceiptSourceTypeSchema = z.enum([
+  "receipt_photo",
+  "app_order_screenshot",
+]);
+export type ReceiptSourceType = z.infer<typeof ReceiptSourceTypeSchema>;
+
+export const ReceiptImageSchema = z.object({
+  id: z.string().min(1),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  sourceType: ReceiptSourceTypeSchema,
+  mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+  sizeBytes: z.number().int().positive(),
+  relativePath: z.string().min(1),
+  createdAt: IsoDateStringSchema,
+  purgedAt: IsoDateStringSchema.nullable(),
+});
+export type ReceiptImage = z.infer<typeof ReceiptImageSchema>;
+
+export const IntakeDraftStatusSchema = z.enum([
+  "pending_review",
+  "confirmed",
+  "cancelled",
+  "failed",
+]);
+export type IntakeDraftStatus = z.infer<typeof IntakeDraftStatusSchema>;
+
+export const IntakeDraftItemSchema = z.object({
+  id: z.string().min(1),
+  rawText: z.string().min(1).max(200),
+  name: z.string().min(1).max(120),
+  category: z.string().min(1).max(60).default("other"),
+  quantity: z.number().finite().positive(),
+  unit: z.string().min(1).max(32),
+  location: StorageLocationSchema,
+  expiresAt: IsoDateStringSchema.nullable(),
+  confidence: z.number().min(0).max(1),
+  selected: z.boolean(),
+  isFood: z.boolean().default(true),
+});
+export type IntakeDraftItem = z.infer<typeof IntakeDraftItemSchema>;
+
+export const IntakeDraftSchema = z.object({
+  id: z.string().min(1),
+  receiptImageId: z.string().min(1),
+  status: IntakeDraftStatusSchema,
+  duplicateOfDraftId: z.string().min(1).nullable(),
+  purchasedAt: IsoDateStringSchema.nullable(),
+  errorSummary: z.string().max(500).nullable(),
+  items: z.array(IntakeDraftItemSchema),
+  createdAt: IsoDateStringSchema,
+  updatedAt: IsoDateStringSchema,
+  confirmedAt: IsoDateStringSchema.nullable(),
+});
+export type IntakeDraft = z.infer<typeof IntakeDraftSchema>;
+
+export const PantryStapleSchema = z.object({
+  name: z.string().min(1).max(60),
+  available: z.boolean().default(true),
+});
+export type PantryStaple = z.infer<typeof PantryStapleSchema>;
+
+export const UserProfileSchema = z.object({
+  id: z.string().min(1),
+  allergens: z.array(z.string().min(1).max(60)),
+  dislikes: z.array(z.string().min(1).max(60)),
+  tastes: z.array(z.string().min(1).max(60)),
+  defaultServings: z.number().int().min(1).max(20),
+  appliances: z.array(z.string().min(1).max(60)),
+  pantryStaples: z.array(PantryStapleSchema),
+  defaultMaxPrepMinutes: z.number().int().min(5).max(240).nullable(),
+  updatedAt: IsoDateStringSchema,
+});
+export type UserProfile = z.infer<typeof UserProfileSchema>;
+
+export const MealSlotSchema = z.enum([
+  "breakfast",
+  "lunch",
+  "dinner",
+  "snack",
+  "unspecified",
+]);
+export type MealSlot = z.infer<typeof MealSlotSchema>;
+
+export const MealLogUsedItemSchema = z.object({
+  itemId: z.string().min(1).nullable(),
+  name: z.string().min(1).max(120),
+  quantity: z.number().finite().min(0).nullable(),
+  unit: z.string().min(1).max(32).nullable(),
+});
+export type MealLogUsedItem = z.infer<typeof MealLogUsedItemSchema>;
+
+export const MealLogSchema = z.object({
+  id: z.string().min(1),
+  mealDate: IsoDateStringSchema,
+  mealSlot: MealSlotSchema,
+  title: z.string().min(1).max(160),
+  usedItems: z.array(MealLogUsedItemSchema),
+  notes: z.string().max(500).nullable(),
+  createdAt: IsoDateStringSchema,
+});
+export type MealLog = z.infer<typeof MealLogSchema>;
+
+export const WorkingContextCandidateSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).max(160),
+  usedItemIds: z.array(z.string().min(1)),
+  missingItems: z.array(z.string().min(1)),
+  estMinutes: z.number().int().min(1).max(360).nullable(),
+  status: z.enum(["proposed", "rejected", "selected"]),
+});
+export type WorkingContextCandidate = z.infer<typeof WorkingContextCandidateSchema>;
+
+export const WorkingContextSchema = z.object({
+  conversationId: z.string().min(1),
+  mealSlot: MealSlotSchema,
+  servings: z.number().int().min(1).max(20).nullable(),
+  maxPrepMinutes: z.number().int().min(5).max(240).nullable(),
+  cravings: z.array(z.string().min(1).max(80)),
+  exclusions: z.array(z.string().min(1).max(80)),
+  prioritizeIngredients: z.array(z.string().min(1).max(80)),
+  candidates: z.array(WorkingContextCandidateSchema),
+  updatedAt: IsoDateStringSchema,
+});
+export type WorkingContext = z.infer<typeof WorkingContextSchema>;
+
+export const ContextSummarySchema = z.object({
+  id: z.string().min(1),
+  conversationId: z.string().min(1),
+  confirmedDecisions: z.array(z.string().min(1)),
+  rejectedOptions: z.array(z.string().min(1)),
+  mentionedFacts: z.array(z.string().min(1)),
+  openQuestions: z.array(z.string().min(1)),
+  coveredUntilMessageId: z.string().min(1),
+  createdAt: IsoDateStringSchema,
+});
+export type ContextSummary = z.infer<typeof ContextSummarySchema>;
+
+export const ConversationSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).max(160),
+  createdAt: IsoDateStringSchema,
+  updatedAt: IsoDateStringSchema,
+});
+export type Conversation = z.infer<typeof ConversationSchema>;
+
+export const MessageRoleSchema = z.enum([
+  "user",
+  "assistant",
+  "tool",
+  "system_note",
+]);
+export type MessageRole = z.infer<typeof MessageRoleSchema>;
+
+export const MessageSchema = z.object({
+  id: z.string().min(1),
+  conversationId: z.string().min(1),
+  role: MessageRoleSchema,
+  content: z.string(),
+  toolName: z.string().min(1).nullable(),
+  toolCallId: z.string().min(1).nullable(),
+  metadata: z.record(z.unknown()).nullable(),
+  createdAt: IsoDateStringSchema,
+});
+export type Message = z.infer<typeof MessageSchema>;
+
+export const PendingActionTypeSchema = z.enum([
+  "inventory_consume",
+  "meal_log_record",
+  "profile_update",
+]);
+export type PendingActionType = z.infer<typeof PendingActionTypeSchema>;
+
+export const PendingActionStatusSchema = z.enum([
+  "pending",
+  "approved",
+  "rejected",
+  "expired",
+]);
+export type PendingActionStatus = z.infer<typeof PendingActionStatusSchema>;
+
+export const PendingActionSchema = z.object({
+  id: z.string().min(1),
+  conversationId: z.string().min(1),
+  actionType: PendingActionTypeSchema,
+  status: PendingActionStatusSchema,
+  title: z.string().min(1).max(160),
+  payload: z.record(z.unknown()),
+  result: z.record(z.unknown()).nullable(),
+  createdAt: IsoDateStringSchema,
+  expiresAt: IsoDateStringSchema,
+  decidedAt: IsoDateStringSchema.nullable(),
+});
+export type PendingAction = z.infer<typeof PendingActionSchema>;
+
+export const AuditEventSchema = z.object({
+  id: z.string().min(1),
+  eventType: z.string().min(1).max(100),
+  actor: z.enum(["user", "agent", "system"]),
+  entityType: z.string().min(1).max(60).nullable(),
+  entityId: z.string().min(1).nullable(),
+  payload: z.record(z.unknown()),
+  createdAt: IsoDateStringSchema,
+});
+export type AuditEvent = z.infer<typeof AuditEventSchema>;
