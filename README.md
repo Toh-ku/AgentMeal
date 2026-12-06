@@ -1,121 +1,128 @@
 # AgentMeal
 
-**拍小票管库存，聊两句定三餐——懂你冰箱和口味的本地优先饮食决策 Agent。**
+**拍小票管库存，聊两句定三餐——部署在一台 MiniPC 上、亲友打开浏览器即可免部署使用的饮食决策 Agent。**
 
 ## 当前状态
 
-**v0.1.0 发布就绪（M0–M3 已完成）：** 已完整打通本地 SQLite 存储、可插拔小票/订单截图 VLM 解析入库、基于 Pi SDK（`@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`）的四层上下文管理与 `PendingAction` 写前确认门禁、手机/桌面自适应 Web 前端、`--lan` 局域网口令模式、原图一键隐私清理与 10MB×5 份脱敏轮转日志。
+**v0.2.0 发布就绪（M0–M5 全部完成）：** 采用单进程多用户物理分目录隔离架构（[ADR 0006](docs/adr/0006-single-process-tenant-per-directory-multi-user.md)），完整支持邀请码准入注册、管理员共享模型 Key + 每日配额（可选个人 BYOK 覆盖）、小票/订单截图 VLM 解析入库、基于 Pi SDK 的四层上下文管理与 `PendingAction` 写前确认门禁、管理员轻运维 Web 后台、PWA 手机主屏体验、原图一键隐私清理与 10MB×5 份脱敏轮转日志。
 
 ## 核心能力
 
-- **低摩擦食材入库（草稿确认流）：** 上传超市小票或买菜 App 订单截图，经视觉模型（默认 DeepSeek `deepseek-flash`）提取食材生成 `IntakeDraft`，用户勾选微调后按采购批次幂等入库；解析失败自动安全降级，不脏写库存。
-- **四层上下文管理 Agent（非纯问答壳）：**
-  - **L1 静态规则与红线：** 过敏原确定性拦截、禁编库存、写前确认；
-  - **L2 持久化记忆：** 跨会话记住过敏原、忌口、口味、厨具、人数、常备调料，轻量注入临期 Top-N 与近 5 天餐史；
-  - **L3 当餐工作记忆（`WorkingContext`）：** 多轮对话结构化追踪餐次、人数、耗时上限、想吃方向、临时排除与已否决菜品，顶部标签可一键清除；
-  - **L4 滚动摘要与按需 Tool 取数：** 超过阈值自动压缩为结构化 `ContextSummary`，库存与餐史由 Agent 通过 8 个 `snake_case` 权限分级 Tool 按需查询。
-- **安全可控的状态闭环：** 采纳菜品后，Agent 仅生成 `PendingAction` 待确认卡片，经用户点「确认生效」才事务扣减库存、写入餐史或更新画像。
-- **本地优先与隐私边界：** 所有数据仅保存在本机目录；API Key 仅存于隔离密钥文件 `secrets.json`（前端零明文存储与回显）；支持一键清理已确认小票原图。
+- **终端零部署 Web / PWA 客户端：** 维护者将服务部署在一台 MiniPC 并接入自有域名与 Cloudflare Tunnel，亲友点击邀请注册链接即可在手机/电脑浏览器开箱使用，支持「添加到主屏幕」近似 App 体验。
+- **单进程物理分目录隔离：** `control.db` 集中管理账号、会话哈希、邀请码与每日配额；每位用户独占 `<DATA_DIR>/users/<userId>/`（独立 SQLite 库、`receipts/` 原图目录与个人 `secrets.json`），从物理层杜绝跨用户数据与过敏原串号。
+- **管理员共享配额 + 可选个人 BYOK：** 管理员配置共享 DeepSeek Key 与默认每日配额，受邀用户免填 Key 即可上手；用户亦可在个人设置页填入自己的 API Key（BYOK），优先走个人 Key 且不消耗共享配额；普通用户对管理员 Key 零可见性。
+- **低摩擦食材入库（草稿确认流）：** 上传超市小票或买菜 App 订单截图，经视觉模型（默认 DeepSeek `deepseek-flash`）提取生成 `IntakeDraft`，勾选微调后按采购批次幂等入库。
+- **四层上下文管理 + `PendingAction` 确认门禁：** 跨会话记忆过敏原红线、忌口、厨具与常备调料；会话内追踪当餐 `WorkingContext` 约束标签；长对话自动滚动压缩；所有库存扣减、餐史写入与画像更新均需用户点击卡片确认后事务执行。
+- **管理员轻运维 Web 后台：** 管理员登录后在「管理后台」一键配置共享模型 Key、生成/复制注册链接/吊销邀请码、查看全站与单用户磁盘占用、调整每日限额及即时禁用账号。
 
-## 5 分钟快速开始
+## MiniPC + Cloudflare Tunnel 5 分钟部署指南
 
 ### 1. 环境要求
 
-- **Node.js >= 22 LTS**（使用内置 `node:sqlite`，无需 C++ 编译环境）
+- **Node.js >= 22 LTS**（使用内置 `node:sqlite`，零 C++ 原生编译依赖）
 - **pnpm >= 10**
+- 一台运行 Linux / Windows / macOS 的 MiniPC、自有域名与 [Cloudflare Tunnel (`cloudflared`)](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
 
-### 2. 安装依赖
+### 2. 安装依赖与一键启动
 
 ```bash
 pnpm install
-```
-
-### 3. 一键构建并启动（单进程托管 Web + API）
-
-```bash
 pnpm start
 ```
 
-首次运行若检测到 `apps/web/dist` 不存在，会自动执行前端生产构建并启动本地服务：
+`pnpm start` 会自动检测并在缺失时构建 `apps/web/dist`，随后单进程监听本机回环 `http://127.0.0.1:3000`。
 
-- 浏览器打开 `http://127.0.0.1:3000`
-- 进入 **「画像与设置」→「模型 Provider 设置」** 填写 DeepSeek API Key（默认对话模型 `deepseek-chat`、视觉模型 `deepseek-flash`），或启动前通过环境变量传入：
+### 3. 生产环境变量配置
 
-```bash
-# Linux / macOS
-export AGENTMEAL_MODEL_API_KEY="sk-your-key"
-pnpm start
-
-# Windows PowerShell
-$env:AGENTMEAL_MODEL_API_KEY="sk-your-key"
-pnpm start
-```
-
-### 4. 手机/平板局域网访问（可选 `--lan` 口令模式）
-
-默认仅监听 `127.0.0.1`。如需在家庭局域网内用手机浏览器访问，请使用 `--lan` 模式（强制口令保护，严禁无口令监听 `0.0.0.0`）：
-
-```bash
-# 自定义至少 8 位口令（推荐）
-AGENTMEAL_LAN_PASSPHRASE="your-strong-passphrase" pnpm start:lan
-
-# 或不传环境变量，启动时自动生成随机口令并仅在终端打印一次
-pnpm start:lan
-```
-
-手机打开 `http://<本机局域网IP>:3000`，输入口令即可通过 `HttpOnly; SameSite=Strict` 会话 Cookie 解锁使用。
-
-## 本地数据目录、备份与原图清理
-
-默认数据根目录 `<DATA_DIR>` 为 `~/.agent-meal`（可通过环境变量 `AGENTMEAL_DATA_DIR` 自定义）：
-
-| 路径 | 用途 | 备份建议 |
+| 环境变量 | 是否必填 | 说明 |
 | --- | --- | --- |
-| `<DATA_DIR>/agentmeal.db` | SQLite 业务数据库（库存、草稿、画像、餐史、会话、审计） | 定期冷备核心文件 |
-| `<DATA_DIR>/secrets.json` | 隔离存储的模型 API Key（权限 `0600`） | 按需加密保管，切勿上传仓库 |
-| `<DATA_DIR>/receipts/` | 上传的小票/订单原图（按 `YYYY-MM/<id>.ext` 存放） | 可随时在设置页一键清理 |
-| `<DATA_DIR>/logs/server.log*` | 脱敏 JSONL 日志（单文件 10MB，最多保留 5 份轮转） | 无需备份 |
+| `PORT` | 可选 | 本地监听端口，默认 `3000`（服务端始终仅绑定 `127.0.0.1`） |
+| `AGENTMEAL_DATA_DIR` | 可选 | 数据根目录，默认 `~/.agent-meal`（建议指向 MiniPC 独立持久化目录） |
+| `AGENTMEAL_TRUST_PROXY` | 接入 Tunnel 必填 | 设为 `1`，用于识别 Cloudflare 传入的 `X-Forwarded-Proto: https`（自动下发 `Secure` Cookie）与 `CF-Connecting-IP`（登录/注册防爆破限流） |
+| `AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD` | 可选 | 首次启动自动创建首位管理员（密码 >= 8 位）；也可留空，首次打开网页通过表单初始化 |
+| `AGENTMEAL_MODEL_API_KEY` | 可选 | 管理员共享 DeepSeek Key 初始回退值；也可在登录后的「管理后台」直接配置保存 |
+
+Linux `systemd` 常驻示例（`/etc/systemd/system/agentmeal.service`）：
+
+```ini
+[Unit]
+Description=AgentMeal Multi-User Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/AgentMeal
+Environment=PORT=3000
+Environment=AGENTMEAL_DATA_DIR=/var/lib/agentmeal
+Environment=AGENTMEAL_TRUST_PROXY=1
+ExecStart=/usr/bin/node /opt/AgentMeal/scripts/start-local.mjs
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### 4. 通过 Cloudflare Tunnel 绑定自有域名
+
+1. 在 Cloudflare Zero Trust 控制台创建一条 Tunnel 并在 MiniPC 上安装运行 `cloudflared`。
+2. 在该 Tunnel 的 **Public Hostname** 中添加路由：
+   - **Hostname：** 例如 `meal.yourdomain.com`
+   - **Service：** `http://127.0.0.1:3000`
+3. 浏览器打开 `https://meal.yourdomain.com`：
+   - 首次打开创建管理员账号 → 进入 **「管理后台」** 配置共享 DeepSeek Key（默认对话 `deepseek-chat`、视觉 `deepseek-flash`）并生成邀请码；
+   - 点击 **「复制注册链接」**（形如 `https://meal.yourdomain.com/?invite=INV-...`）发给亲友，对方打开即可自动填入邀请码完成注册；
+   - 手机浏览器访问时可点击菜单「添加到主屏幕」（iOS Safari 分享 → 添加到主屏幕；Android Chrome → 安装应用）获得独立主屏图标与全屏体验。
+
+## 数据目录、备份恢复与原图隐私清理
+
+默认数据根目录 `<DATA_DIR>` 为 `~/.agent-meal`（可通过 `AGENTMEAL_DATA_DIR` 自定义）：
+
+| 路径 | 用途 | 运维说明 |
+| --- | --- | --- |
+| `<DATA_DIR>/control.db` | 控制面 SQLite（账号、`scrypt` 密码哈希、会话 `SHA-256` 哈希、邀请码、每日配额、管理审计） | 整机备份必含文件 |
+| `<DATA_DIR>/secrets.json` | 管理员共享模型 API Key（权限 `0600`） | 切勿提交仓库，按需加密保管 |
+| `<DATA_DIR>/users/<userId>/agentmeal.db` | 该用户独占的 12 张业务 SQLite 表 | 物理隔离，可按目录单独导出或清理 |
+| `<DATA_DIR>/users/<userId>/receipts/` | 该用户上传的小票/订单原图 | 用户可在设置页一键清理已确认原图 |
+| `<DATA_DIR>/users/<userId>/secrets.json` | 该用户可选的个人 BYOK API Key（权限 `0600`） | 仅该用户个人生效 |
+| `<DATA_DIR>/logs/server.log*` | 脱敏 JSONL 运行日志（单文件 10MB，最多保留 5 份轮转） | 无需备份 |
 
 ### 备份与恢复
 
-1. **备份：** 停止正在运行的 AgentMeal 进程，复制 `<DATA_DIR>/agentmeal.db`（如存在 `-wal`/`-shm` 一并复制）至安全位置。
-2. **恢复：** 停止进程，将备份的 `agentmeal.db` 放回 `<DATA_DIR>/` 后重新运行 `pnpm start`。
+1. **整机冷备：** 停止 AgentMeal 服务，打包备份 `<DATA_DIR>/control.db` 与 `<DATA_DIR>/users/`（如存在 `-wal`/`-shm` 一并打包）。
+2. **单用户导出或删号：** 管理员在后台禁用对应账号后，直接打包导出或删除 `<DATA_DIR>/users/<userId>/` 目录即可，不影响其他用户。
 
 ### 小票原图隐私清理
 
-小票照片可能包含收货地址、手机号或支付尾号。确认入库后可随时清理磁盘原图，**已入库食材、历史草稿与重复小票校验元数据均不受影响**：
-
-- **Web 界面：** 打开「画像与设置」→ 底部「隐私与小票原图清理」卡片 → 点击 **「一键清理已确认原图」**（处于待核对中的草稿原图自动受保护不被误删）。
-- **API 策略清理：** `POST /api/v1/privacy/receipts/purge` 支持 `{ "olderThanDays": 7, "includeFailed": true }` 按天数清理。
+用户可在 **「画像与设置」→「隐私与小票原图清理」** 点击「一键清理已确认原图」（或调用 `POST /api/v1/privacy/receipts/purge`），物理删除已确认/失败草稿的原图文件，同时保护待核对草稿并完整保留已入库食材与审计记录。
 
 ## 开发与验证命令
 
 | 命令 | 说明 |
 | --- | --- |
-| `pnpm dev:server` / `pnpm dev:web` | 前后端分离开发热重载（Vite 自动将 `/api` 代理到 `127.0.0.1:3000`） |
-| `pnpm build` | 生产构建前端静态资源至 `apps/web/dist` |
+| `pnpm dev:server` / `pnpm dev:web` | 前后端分离开发热重载（Vite 自动将 `/api` 代理至 `127.0.0.1:3000`） |
+| `pnpm build` | 生产构建前端静态资源与 PWA 清单至 `apps/web/dist` |
 | `pnpm start` | 一键构建（如未构建）并单进程启动（支持 `--rebuild` 强制重编） |
-| `pnpm start:lan` | 以 `--lan` 局域网口令保护模式启动 |
-| `pnpm check:deps` | 校验 Monorepo 分层依赖边界 |
+| `pnpm check:deps` | 校验 Monorepo 分层与适配器依赖边界 |
 | `pnpm typecheck` | 全工作区 7 个 TypeScript 工程严格类型检查 |
-| `pnpm test` | 运行全部单元、契约与后端/离线夹具 E2E 测试（Vitest） |
+| `pnpm test` | 运行全部单元、契约与多用户后端/离线夹具 E2E 测试（Vitest） |
 | `pnpm test:e2e:web` | 运行 Playwright 确定性浏览器自动化 E2E 测试 |
-| `pnpm verify:all` | 串行执行全量静态检查、单测、前端构建与浏览器 E2E |
+| `pnpm verify:all` | 串行执行全量依赖检查、类型检查、Vitest、前端构建与 Playwright E2E |
 
 ## 文档导航
 
 | 文档 | 说明 |
 | --- | --- |
-| [docs/spec/00-baseline.md](docs/spec/00-baseline.md) | 基线版本、冻结默认铁律与规范目录 |
-| [docs/spec/01-product.md](docs/spec/01-product.md) | 产品定位、目标用户、v1 目标与非目标 |
-| [docs/spec/02-architecture.md](docs/spec/02-architecture.md) | TypeScript 全栈 Monorepo 分层、接口协议与 SQLite 存储 |
-| [docs/spec/03-security.md](docs/spec/03-security.md) | 信任边界、隐私脱敏、密钥隔离与失败降级 |
-| [docs/spec/04-delivery.md](docs/spec/04-delivery.md) | 里程碑、测试策略与 E2E 验收场景表 |
+| [docs/spec/00-baseline.md](docs/spec/00-baseline.md) | 基线版本（`0.2.0` 已冻结）与默认铁律 |
+| [docs/spec/01-product.md](docs/spec/01-product.md) | 产品定位、目标用户、v1/v2 目标与非目标 |
+| [docs/spec/02-architecture.md](docs/spec/02-architecture.md) | 单进程物理分目录多用户架构、协议端点与存储方案 |
+| [docs/spec/03-security.md](docs/spec/03-security.md) | 信任边界、凭据/限流、隐私脱敏与失败降级 |
+| [docs/spec/04-delivery.md](docs/spec/04-delivery.md) | M0–M5 里程碑、测试策略与完整 E2E 验收场景表 |
 | [docs/spec/05-agent-context.md](docs/spec/05-agent-context.md) | 四层上下文管理、Tool 契约、压缩策略与 `PendingAction` 状态机 |
 | [docs/spec/glossary.md](docs/spec/glossary.md) | 全局统一术语表 |
 | [docs/spec/open-questions.md](docs/spec/open-questions.md) | 已验证并关闭的技术决策记录（`Q01–Q04`） |
-| [docs/adr/README.md](docs/adr/README.md) | 架构决策记录（ADR 0001–0005） |
-| [docs/plans/README.md](docs/plans/README.md) | M1–M3 实施计划总表（Plan 001–005） |
+| [docs/adr/README.md](docs/adr/README.md) | 架构决策记录（ADR 0001–0006） |
+| [docs/plans/README.md](docs/plans/README.md) | M1–M5 实施计划总表（Plan 001–007） |
 | [docs/references.md](docs/references.md) | 参考与复用开源项目登记（含 Pi SDK） |
 | [AGENTS.md](AGENTS.md) | 面向人类与 Coding Agent 的协作规范与红线 |
 

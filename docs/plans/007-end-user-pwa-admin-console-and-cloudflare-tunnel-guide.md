@@ -113,11 +113,11 @@ node apps/web/node_modules/vite/bin/vite.js build apps/web
 
 ## 完成标准（Done criteria）
 
-- [ ] PWA `manifest.json` + 图标、`?invite=` 邀请链接自动预填与个人共享配额可视化全部就绪
-- [ ] 管理员轻运维后台 `AdminView`（概览、共享 Key、邀请码生成/复制/吊销、用户磁盘/配额/启停）全部落地且仅管理员可见
-- [ ] `E2E-WEB-MULTI-USER-FLOW` 与 `E2E-WEB-CORE-FLOW` 在真实 Chromium 浏览器下全绿通过
-- [ ] [README.md](../../README.md) 已更新为 v0.2.0 MiniPC + Cloudflare Tunnel 完整部署指南且所有站内链接有效
-- [ ] `check-deps`、`typecheck-all`、`vitest run`、`vite build`、`playwright test` 全部实际运行通过，且已更新 [04-delivery.md](../spec/04-delivery.md) 与 [README.md](README.md)（Plan 007 状态 `DONE`）
+- [x] PWA `manifest.json` + 图标、`?invite=` 邀请链接自动预填与个人共享配额可视化全部就绪
+- [x] 管理员轻运维后台 `AdminView`（概览、共享 Key、邀请码生成/复制/吊销、用户磁盘/配额/启停）全部落地且仅管理员可见
+- [x] `E2E-WEB-MULTI-USER-FLOW` 与 `E2E-WEB-CORE-FLOW` 在真实 Chromium 浏览器下全绿通过
+- [x] [README.md](../../README.md) 已更新为 v0.2.0 MiniPC + Cloudflare Tunnel 完整部署指南且所有站内链接有效
+- [x] `check-deps`、`typecheck-all`、`vitest run`、`vite build`、`playwright test` 全部实际运行通过，且已更新 [04-delivery.md](../spec/04-delivery.md) 与 [README.md](README.md)（Plan 007 状态 `DONE`）
 
 ## STOP 条件
 

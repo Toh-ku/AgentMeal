@@ -28,7 +28,7 @@
 
 - 基线 `0.2.0` 与 ADR 0006 已于 `8099725` 冻结接受，ADR 0002 已标记为 `Superseded by 0006`。
 - 代码仍停留在 v0.1.0 单机 + `--lan` 模式：[apps/server/src/app.ts](../../apps/server/src/app.ts) 直接挂载单份 `dataDir/agentmeal.db` 与 `lan-auth.ts`，尚未创建 `control.db`、`TenantRuntimePool`、邀请码/配额服务或 `/api/v1/admin/*`。
-- `apps/web` 的 [LanAuthGate.tsx](../../apps/web/src/components/LanAuthGate.tsx) 与 `api.ts` 仍依赖旧 `AuthStatusViewSchema`（`lanMode`/`authRequired`）。
+- `apps/web` 的 `LanAuthGate.tsx` 与 `api.ts` 仍依赖旧 `AuthStatusViewSchema`（`lanMode`/`authRequired`）。
 
 ## 范围边界
 
