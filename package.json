@@ -6,6 +6,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "dev:server": "pnpm --filter @agent-meal/server dev",
+    "dev:web": "pnpm --filter @agent-meal/web dev",
+    "build:web": "pnpm --filter @agent-meal/web build",
     "typecheck": "node scripts/typecheck-all.mjs",
     "test": "vitest run",
     "test:watch": "vitest",

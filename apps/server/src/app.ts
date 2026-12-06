@@ -67,6 +67,7 @@ class FileAndConsoleLogSink implements LogSink {
 
 export interface CreateServerAppOptions {
   dataDir: string;
+  webDistDir?: string;
   visionProvider?: VisionIntakeProvider;
   agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
@@ -452,6 +453,10 @@ export function createServerApp(
     return c.json({ settings });
   });
 
+  if (options.webDistDir) {
+    mountStaticWebDist(app, options.webDistDir);
+  }
+
   return {
     app,
     dbPath,
@@ -459,4 +464,133 @@ export function createServerApp(
     auditRepo,
     close: () => sqlite.close(),
   };
+}
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+function mountStaticWebDist(app: Hono, webDistDir: string): void {
+  const distRoot = path.resolve(webDistDir);
+
+  app.get("*", (c) => {
+    const reqPath = c.req.path;
+    if (reqPath === "/api" || reqPath.startsWith("/api/")) {
+      return c.json(
+        {
+          error: {
+            code: "NOT_FOUND",
+            message: `未找到接口路径: ${reqPath}`,
+            retryable: false,
+          },
+        },
+        404,
+      );
+    }
+
+    if (
+      /(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(reqPath) ||
+      /%2e%2e|%5c|%00|\0|\\/i.test(c.req.url)
+    ) {
+      throw new AppError({
+        code: "PATH_TRAVERSAL_BLOCKED",
+        message: "非法静态资源路径。",
+        statusCode: 403,
+      });
+    }
+
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(reqPath);
+    } catch {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "静态资源路径编码无效。",
+        statusCode: 400,
+      });
+    }
+
+    if (
+      decodedPath.includes("..") ||
+      decodedPath.includes("\\") ||
+      decodedPath.includes("\0")
+    ) {
+      throw new AppError({
+        code: "PATH_TRAVERSAL_BLOCKED",
+        message: "非法静态资源路径。",
+        statusCode: 403,
+      });
+    }
+
+    if (!fs.existsSync(distRoot)) {
+      return c.text("Web UI not built.", 404);
+    }
+    const realDistRoot = fs.realpathSync(distRoot);
+
+    const relPath =
+      decodedPath === "/" ? "index.html" : decodedPath.replace(/^\/+/, "");
+    const candidate = path.resolve(distRoot, relPath);
+    if (
+      candidate !== distRoot &&
+      !candidate.startsWith(`${distRoot}${path.sep}`)
+    ) {
+      throw new AppError({
+        code: "PATH_TRAVERSAL_BLOCKED",
+        message: "非法静态资源路径。",
+        statusCode: 403,
+      });
+    }
+
+    let fileToServe: string | null = null;
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      const realCandidate = fs.realpathSync(candidate);
+      if (
+        realCandidate !== realDistRoot &&
+        !realCandidate.startsWith(`${realDistRoot}${path.sep}`)
+      ) {
+        throw new AppError({
+          code: "PATH_TRAVERSAL_BLOCKED",
+          message: "非法静态资源路径。",
+          statusCode: 403,
+        });
+      }
+      fileToServe = realCandidate;
+    } else if (!relPath.startsWith("assets/")) {
+      const indexFile = path.join(realDistRoot, "index.html");
+      if (fs.existsSync(indexFile) && fs.statSync(indexFile).isFile()) {
+        fileToServe = indexFile;
+      }
+    }
+
+    if (!fileToServe) {
+      return c.text("Not Found", 404);
+    }
+
+    const ext = path.extname(fileToServe).toLowerCase();
+    const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+    const cacheControl = relPath.startsWith("assets/")
+      ? "public, max-age=31536000, immutable"
+      : "no-cache";
+    const body = fs.readFileSync(fileToServe);
+
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        "Cache-Control": cacheControl,
+      },
+    });
+  });
 }
