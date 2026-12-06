@@ -21,3 +21,4 @@
 | [001](001-workspace-protocol-sqlite-and-intake-core.md) | 搭建 Monorepo 骨架、共享契约、SQLite 存储与小票草稿入库闭环 | M1 | M | M0 基线冻结 | DONE |
 | [002](002-pi-sdk-agent-context-and-pending-action-gate.md) | 接入 Pi SDK 与 DeepSeek、落地四层上下文引擎与 PendingAction 确认门禁 | M1 | L | plan 001 | DONE |
 | [003](003-responsive-web-ui-for-chat-inventory-and-intake.md) | 搭建响应式 Web 前端（对话推荐、库存小票核对、画像与模型设置） | M2 | L | plan 002 | DONE |
+| [004](004-lan-auth-q03-calibration-and-web-e2e.md) | 补齐局域网口令鉴权、关闭 Q03 Token 校准并落地浏览器 E2E（完成 M2） | M2 | M | plan 003, Q03 | TODO |
