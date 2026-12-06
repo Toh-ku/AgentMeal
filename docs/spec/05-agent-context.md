@@ -42,7 +42,7 @@ flowchart LR
 | **L3 工作记忆** | 当前会话 `WorkingContext` JSON 摘要 | System Prompt 尾部动态块 | ~600 tokens | 超限时仅保留最近 5 条候选/已拒绝记录；当前餐次、耗时上限与临时排除项永不裁剪 |
 | **L4 历史与工具结果** | `ContextSummary` + 最近 6–8 轮消息 + 本轮 Tool 返回 | Messages 列表 | ~5,400 tokens | 触发滚动压缩（见第 4 节）；单条 Tool 返回超过上限时由核心层分页/截断并提示筛选条件 |
 
-> 上述 Token 估算阈值基于典型 8k–16k 有效关注窗口设计（避免长上下文注意力退化与过高费用），支持通过配置按模型档位调整；具体中英文混合 Token 估算误差容忍度需在 M1 实测确认，记为 `**(待验证)**`（见 [open-questions.md](open-questions.md) `Q03`）。
+> 上述 Token 估算阈值基于典型 8k–16k 有效关注窗口设计（避免长上下文注意力退化与过高费用），支持通过配置按模型档位调整；本地零依赖四分桶 Token 估算器（汉字 `1.2`、全角标点 `1.0`、数字/JSON 结构符 `0.5`、其他 ASCII `0.28`）已在 M2 校准并验证，默认压缩阈值（16 条消息 / 4,500 tokens）保持不变（见 [open-questions.md](open-questions.md) `Q03`）。
 
 ## 2. 工作记忆（WorkingContext）结构与收敛机制
 
