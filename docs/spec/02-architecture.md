@@ -75,7 +75,7 @@ flowchart LR
 ```
 
 - **模型凭据与配额解析顺序：** 租户发起对话或小票识别前，优先读取 `<DATA_DIR>/users/<userId>/secrets.json`（若用户配置了个人 BYOK Key，直接走个人 Key 且不扣共享配额）；否则在完成本地前置校验（会话锁、图片大小/魔数与有效 Key）后，先经 `control.db` 按配置时区（默认 `Asia/Shanghai`）原子预留当日 `chat` 或 `vision` 配额；若上游模型失败/超时且未产出有效结果则自动补偿回滚。
-- **租户池引用计数与优雅停机：** `TenantRuntimePool` 为每笔在途请求签发租约（`inFlight` 引用计数），被 LRU 挤出、空闲回收或管理员禁用时延迟关闭活跃 SQLite 连接，待在途请求归零后释放；`apps/server` 收到 `SIGINT` / `SIGTERM` 后拒绝新业务请求（`503 SERVICE_UNAVAILABLE`）、中止活跃 SSE 并排空在途租约后再安全关库，同时由后台定时器每 5 分钟清理空闲租户与过期会话。
+- **租户池引用计数与优雅停机：** `TenantRuntimePool` 为每笔在途请求签发租约（`inFlight` 引用计数），被 LRU 挤出、空闲回收或管理员禁用时延迟关闭活跃 SQLite 连接，待在途请求归零后释放；`apps/server` 收到 `SIGINT` / `SIGTERM` 后拒绝新业务请求（`503 SERVICE_UNAVAILABLE`）、中止活跃 SSE 并排空在途租约后再安全关库，同时由后台定时器每 5 分钟清理空闲租户、过期会话及（按可选 `AGENTMEAL_RECEIPT_RETENTION_DAYS`）超期已确认/已取消小票原图。
 - **首位管理员初始化：** 通过环境变量（`AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD`）或初始化命令创建首位管理员账号，管理员登录即可使用全部饮食功能并进入管理后台签发邀请码。
 
 ## 2. 进程与运行单元
@@ -143,7 +143,7 @@ packages/
 | `<DATA_DIR>/control.db` | 控制面表：`users`、`sessions`、`invite_codes`、`quota_usage_daily`、`admin_audit_events` | 版本化单向 SQL 迁移；密码仅存 `scrypt` 盐哈希，会话仅存 `SHA-256` 哈希 |
 | `<DATA_DIR>/users/<userId>/agentmeal.db` | 该用户独占的 12 张业务主表：`inventory_items`、`receipt_images`、`intake_drafts`、`intake_draft_items`、`user_profiles`、`meal_logs`、`conversations`、`messages`、`working_contexts`、`context_summaries`、`pending_actions`、`audit_events` | Node 22+ 内置 `node:sqlite`（WAL + 外键）；由 `TenantRuntimePool` 按 LRU 懒加载并空闲关闭 |
 | `<DATA_DIR>/users/<userId>/receipts/<yyyy-mm>/<id>.<ext>` | 该用户上传的小票/订单截图原图 | 仅服务端按归一化白名单路径读写；支持一键或按天数清理已确认原图而不影响库存 |
-| `<DATA_DIR>/secrets.json` 与 `<DATA_DIR>/users/<userId>/secrets.json` | 管理员共享模型 API Key / 用户个人 BYOK Key | 独立于 SQLite 与普通配置（POSIX `0600`），严禁写入数据库或前端存储 |
+| `<DATA_DIR>/secrets.json` 与 `<DATA_DIR>/users/<userId>/secrets.json` | 管理员共享模型 API Key / 用户个人 BYOK Key | 独立于 SQLite 与普通配置（POSIX `0600`），采用临时文件 + `fsync` + 原子 `rename` 写入，支持可选 `AGENTMEAL_SECRETS_MASTER_KEY`（AES-256-GCM 静态加密），严禁写入数据库或前端存储 |
 | `<DATA_DIR>/logs/server.log*` | 脱敏 JSONL 运行日志 | 统一经 `redact()` 写入，单文件 10MB、最多保留 5 份轮转 |
 
 ## 6. 性能、成本与资源约束

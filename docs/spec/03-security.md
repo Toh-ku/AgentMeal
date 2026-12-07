@@ -17,7 +17,7 @@ AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收
 
 ## 2. 密钥与敏感数据
 
-- **存储位置：** 模型 API Key 优先从环境变量（如 `AGENTMEAL_MODEL_API_KEY`）读取；若通过 Web 设置页本地保存，必须写入独立密钥文件 `<DATA_DIR>/secrets.json`（POSIX 权限 `0600`，Windows 仅限当前用户 ACL），**严禁写入业务 SQLite 数据库、Git 仓库或前端 `localStorage`**。
+- **存储位置：** 模型 API Key 优先从环境变量（如 `AGENTMEAL_MODEL_API_KEY`）读取；若通过 Web 设置页本地保存，必须写入独立密钥文件 `<DATA_DIR>/secrets.json`（POSIX 权限 `0600`，Windows 仅限当前用户 ACL），采用临时文件 + `fsync` + 原子 `rename` 写入防半写损坏，并支持通过可选 `AGENTMEAL_SECRETS_MASTER_KEY`（32 字节 Hex/Base64）开启 `AES-256-GCM` 静态信封加密；**严禁写入业务 SQLite 数据库、Git 仓库或前端 `localStorage`**。
 - **访问范围：** 仅 `apps/server` 组装根与 `packages/adapters` 中的 `ModelProvider` 可读取密钥；`packages/core` 与 `apps/web` 不接触原始密钥。
 - **账号凭证安全：** 用户密码使用 Node 内置 `crypto.scrypt` + 16 字节随机盐派生存储，`crypto.timingSafeEqual` 校验；会话 Token 仅向浏览器下发 `HttpOnly` Cookie，服务端 `control.db` 仅存其 `SHA-256` 哈希（数据库泄露亦无法直接冒用活跃会话）。
 - **统一脱敏：** 日志、审计记录、错误响应、测试夹具与模型 Prompt 必须经过 `packages/core/security/redact` 统一脱敏函数，将已知密钥模式（如 `sk-...`、`AIza...`、Bearer Token）及键名包含 `KEY`、`TOKEN`、`SECRET`、`PASSWORD`、`AUTHORIZATION`、`PHONE`、`ADDRESS` 的字段值替换为 `«redacted»`。
@@ -29,7 +29,7 @@ AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收
 | --- | --- |
 | VLM 识别小票超时、接口报错或返回非合规 JSON | 将 `IntakeDraft` 标记为 `failed` 并记录脱敏错误摘要；不写入任何库存数据；前端提示重试或转手动录入。 |
 | Agent Tool Call 参数校验失败或连续失败 | 将结构化校验错误回传模型尝试最多 1 次自修复；仍失败则中止该 Tool，告知用户未能完成查询/提案，绝不跳过校验强行执行。 |
-| 推荐菜品或待确认动作命中 `UserProfile.allergens` | 核心层确定性校验拦截对应 `PendingAction`（拒绝创建或标记拦截），并在回复中显著提示命中过敏原，同时写入 `AuditEvent`。 |
+| 推荐菜品或待确认动作命中 `UserProfile.allergens` | 工具层（`beforeToolCall`）执行零豁免确定性拦截（拒绝创建对应 `PendingAction` 并写 `allergen.blocked` 审计）；纯文本回复层执行分句 + 规避语境消歧（对「不含/避开/过敏」等明确安全规避提及避免误报，其余不确定或正向提及一律 Fail-safe 追加显著警告并写 `allergen.text_warning` 审计）。 |
 | 上下文摘要压缩失败或返回非法结构 | 保留上一版有效 `ContextSummary`，退化为按 Token 预算保留最近窗口原始消息，绝不覆盖旧摘要或丢弃 L1/L2/L3 约束。 |
 | `apps/server` 在流式对话或确认动作途中异常退出 | SQLite 事务保证原子性，未提交事务自动回滚；草稿与 `PendingAction` 状态在重启后仍保持一致；重启后前端重发确认请求受幂等键保护不重复扣减库存。 |
 | 外部模型网络断开、超时、配额耗尽或超出用户每日共享配额 | 对话与视觉调用均受服务端硬超时保护（默认 `90s` / `60s`，超时返回 `MODEL_TIMEOUT` / `VLM_TIMEOUT`）；未产出有效结果的上游失败自动回滚本次预留的共享配额；超配额时清晰引导按配置时区次日重置或填写个人 BYOK Key；本地库存、手动入库、画像与餐史保持 100% 可用。 |

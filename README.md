@@ -44,6 +44,9 @@ pnpm start
 | `AGENTMEAL_TIMEZONE` | 可选 | 每日共享配额切日时区（IANA 标识），默认 `Asia/Shanghai`（非法值安全回退 `UTC`） |
 | `AGENTMEAL_CHAT_TIMEOUT_MS` | 可选 | 对话单回合上游模型服务端硬超时（毫秒），默认 `90000`（90 秒） |
 | `AGENTMEAL_VISION_TIMEOUT_MS` | 可选 | 小票/截图视觉识别上游服务端硬超时（毫秒），默认 `60000`（60 秒） |
+| `AGENTMEAL_SUMMARIZER_TIMEOUT_MS` | 可选 | 长对话 LLM 滚动摘要压缩硬超时（毫秒），默认 `25000`（超时自动降级确定性摘要） |
+| `AGENTMEAL_SECRETS_MASTER_KEY` | 可选 | 32 字节（64 位 Hex 或 Base64）静态加密主密钥；配置后 `secrets.json` 采用 `AES-256-GCM` 加密落盘，未配置则保持明文 `0600` 兼容 |
+| `AGENTMEAL_RECEIPT_RETENTION_DAYS` | 可选 | 小票原图自动留存天数（如 `30`）；未配置或 `<= 0` 时不自动删图，启用后仅定期清理超期的已确认/已取消原图，绝不删待核对与失败草稿原图 |
 
 Linux `systemd` 常驻示例（`/etc/systemd/system/agentmeal.service`）：
 
@@ -92,7 +95,7 @@ WantedBy=multi-user.target
 
 ### 备份与恢复
 
-1. **整机冷备：** 停止 AgentMeal 服务，打包备份 `<DATA_DIR>/control.db` 与 `<DATA_DIR>/users/`（如存在 `-wal`/`-shm` 一并打包）。
+1. **零停机在线热备（推荐）：** 运行 `pnpm backup`（或 `node scripts/backup-data.mjs --data-dir /var/lib/agentmeal --out /backup/agentmeal-20261207`），内置脚本会通过 SQLite 原生 `VACUUM INTO` 生成 `control.db` 与全部 `users/<userId>/agentmeal.db` 的一致性快照并自动执行 `PRAGMA integrity_check`（默认不复制 `secrets.json`，如需包含请显式追加 `--include-secrets`）。**在线运行期间请勿直接 `cp` 活跃 `.db` 文件，以免丢失 WAL 日志中尚未 checkpoint 的数据。**
 2. **单用户导出或删号：** 管理员在后台禁用对应账号后，直接打包导出或删除 `<DATA_DIR>/users/<userId>/` 目录即可，不影响其他用户。
 
 ### 小票原图隐私清理
@@ -106,6 +109,7 @@ WantedBy=multi-user.target
 | `pnpm dev:server` / `pnpm dev:web` | 前后端分离开发热重载（Vite 自动将 `/api` 代理至 `127.0.0.1:3000`） |
 | `pnpm build` | 生产构建前端静态资源与 PWA 清单至 `apps/web/dist` |
 | `pnpm start` | 一键构建（如未构建）并单进程启动（支持 `--rebuild` 强制重编） |
+| `pnpm backup` | 零停机在线 WAL 一致性热备（`VACUUM INTO` + `PRAGMA integrity_check`） |
 | `pnpm check:deps` | 校验 Monorepo 分层与适配器依赖边界 |
 | `pnpm typecheck` | 全工作区 7 个 TypeScript 工程严格类型检查 |
 | `pnpm test` | 运行全部单元、契约与多用户后端/离线夹具 E2E 测试（Vitest） |
@@ -120,12 +124,12 @@ WantedBy=multi-user.target
 | [docs/spec/01-product.md](docs/spec/01-product.md) | 产品定位、目标用户、v1/v2 目标与非目标 |
 | [docs/spec/02-architecture.md](docs/spec/02-architecture.md) | 单进程物理分目录多用户架构、协议端点与存储方案 |
 | [docs/spec/03-security.md](docs/spec/03-security.md) | 信任边界、凭据/限流、隐私脱敏与失败降级 |
-| [docs/spec/04-delivery.md](docs/spec/04-delivery.md) | M0–M6 里程碑、测试策略与完整 E2E 验收场景表 |
+| [docs/spec/04-delivery.md](docs/spec/04-delivery.md) | M0–M7 里程碑、测试策略与完整 E2E 验收场景表 |
 | [docs/spec/05-agent-context.md](docs/spec/05-agent-context.md) | 四层上下文管理、Tool 契约、压缩策略与 `PendingAction` 状态机 |
 | [docs/spec/glossary.md](docs/spec/glossary.md) | 全局统一术语表 |
 | [docs/spec/open-questions.md](docs/spec/open-questions.md) | 已验证并关闭的技术决策记录（`Q01–Q04`） |
 | [docs/adr/README.md](docs/adr/README.md) | 架构决策记录（ADR 0001–0014） |
-| [docs/plans/README.md](docs/plans/README.md) | M1–M6 实施计划总表（Plan 001–008） |
+| [docs/plans/README.md](docs/plans/README.md) | M1–M7 实施计划总表（Plan 001–009） |
 | [docs/references.md](docs/references.md) | 参考与复用开源项目登记（含 Pi SDK） |
 | [AGENTS.md](AGENTS.md) | 面向人类与 Coding Agent 的协作规范与红线 |
 

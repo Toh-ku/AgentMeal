@@ -95,7 +95,7 @@ flowchart LR
    - `mentionedFacts`：对话中提到但尚未写入长期画像的重要背景；
    - `openQuestions`：尚未解决的追问；
    - `coveredUntilMessageId`：覆盖截止消息 ID（保证幂等与可追溯）。
-3. **安全失败策略：** 若摘要压缩调用失败或输出未通过 Schema 校验，不覆盖旧 `ContextSummary`，回退为「保留上一版摘要 + 严格按 Token 预算截断最早原始消息」，并记录脱敏告警日志；**绝不丢弃 L1、L2（过敏原/忌口）与 L3（`WorkingContext`）**。
+3. **LLM 优先与安全降级策略：** 生产环境默认通过 `FallbackContextSummarizer` 优先调用 `PiContextSummarizer`（受 `AGENTMEAL_SUMMARIZER_TIMEOUT_MS` 独立硬超时保护，默认 25s，输出经 `ContextCompactionResultSchema` 严格校验，不额外扣减用户聊天配额）；若当前无可用 API Key、模型超时或返回非法结构，自动降级为 `DeterministicFallbackSummarizer`（或在极端异常时保留上一版有效 `ContextSummary`），并在 `context_compaction.succeeded` 审计载荷中记录 `source`（`llm` / `deterministic_fallback`）与 `durationMs`；**绝不丢弃 L1、L2（过敏原/忌口）与 L3（`WorkingContext`）**。
 
 ## 5. Agent 执行循环与护栏（基于 Pi SDK）
 
@@ -116,7 +116,7 @@ Agent Loop 默认由封装在 `packages/adapters/pi` 中的 **`@earendil-works/p
 1. **最大工具轮次限制：** 单次用户消息触发的推理循环最多执行 **6 次 Tool 轮次**（支持单轮并行多个只读 Tool）。达到上限仍未结束时，在 `beforeToolCall` 拦截后续调用并注入收敛指令，要求模型基于已获取数据直接回复。
 2. **输入输出严格校验：** 模型生成的 Tool 参数在 `beforeToolCall` / 工具入口经 `packages/protocol` Zod Schema 校验；若参数非法，向模型返回结构化校验错误供其自修复（单 Tool 最多重试 1 次），再次失败则终止该 Tool 并安全提示用户。
 3. **禁止编造库存原则：** 若本轮用户询问可做什么菜且模型尚未通过 `inventory_search` / `inventory_list_expiring` 核实库存，核心层在 System Prompt 中强制约束先查后推；推荐输出结构中必须区分「现有库存食材」「常备调料」与「缺少/可替代食材」。
-4. **过敏原确定性二次防线：** 当 `UserProfile.allergens` 非空时，核心层在 `beforeToolCall` 对即将生成的 `PendingAction`（如 `meal_log_propose_record` 与 `inventory_propose_consume`）及最终回答文本执行确定性关键词/食材别名校验；若命中已知过敏原，直接拦截该提案或附加醒目安全警告并写入 `AuditEvent`，绝不静默通过。
+4. **过敏原确定性二次防线：** 当 `UserProfile.allergens` 非空时，核心层在 `beforeToolCall` 对即将生成的 `PendingAction`（如 `meal_log_propose_record` 与 `inventory_propose_consume`）执行零豁免确定性关键词/食材别名硬拦截；对最终自然语言回复执行分句级规避语境消歧（`checkAllergensInReplyText`），避免对「已为您避开花生油」类安全说明误报警告，同时对所有正向或不确定提及坚持 Fail-safe 追加安全警告并写入 `AuditEvent`。
 
 ## 6. PendingAction 生命周期
 

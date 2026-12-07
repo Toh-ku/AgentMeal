@@ -13,6 +13,7 @@
 | **M4** | MiniPC 多用户内核与认证配额（v2） | 移除单机免登录与 `--lan` 模式；实现 `control.db`、首位管理员初始化、邀请码注册、`scrypt` 认证与滑窗限流、`TenantRuntimePool` 物理分目录隔离、共享 Key + 每日配额（可选 BYOK 覆盖）与后端多租户 E2E | 全部既有核心闭环 E2E 迁移适配通过，且多用户物理隔离、邀请码准入、配额拦截、BYOK 覆盖与管理员接口 E2E 全绿 |
 | **M5** | 终端免部署 PWA 与管理员轻运维（v2） | 实现前端登录/邀请码注册页、个人配额展示、管理员轻运维后台（邀请码/用户/磁盘/配额/共享 Key）、PWA `manifest.json`、浏览器多用户 E2E 与 MiniPC + Cloudflare Tunnel 部署指南 | 终端用户浏览器多用户闭环 Playwright E2E 通过，并在 MiniPC + Cloudflare Tunnel 架构指南下可完整自托管运行 |
 | **M6** | P0 生产加固（v0.2.1） | 落地 ADR 0008–0010：租户池引用计数租约、同会话并发锁（`409`）、停机排空与定时回收、HTTP 包体上限/安全头/同源校验、模型硬超时、SSE 串行保活、共享配额预留-失败回滚与 IANA 时区切日 | 全量既有单元/E2E/Playwright 回归通过，且新增 5 项生产加固 E2E 场景全绿 |
+| **M7** | P1 质量与运维治理（v0.2.2） | 落地 ADR 0011–0013：`PiContextSummarizer` 真 LLM 滚动摘要与确定性降级、过敏原回复文本层否定语境消歧、原子化加密密钥存储、零停机 WAL 一致性热备脚本（`pnpm backup`）与可选小票自动留存清理 | 全量既有单元/E2E/Playwright 回归通过，且新增 3 项 P1 质量与运维 E2E 及热备/加密单测全绿 |
 
 每个里程碑在基线冻结后拆解为独立可执行的实施计划，放在 [`../plans/README.md`](../plans/README.md)。
 
@@ -63,3 +64,6 @@
 | `E2E-HTTP-BODY-LIMIT-AND-ORIGIN` | 超限 JSON（>1MB）与超限上传（>11MB）返回 `413 PAYLOAD_TOO_LARGE`；跨站 `Origin` 与 `Sec-Fetch-Site: cross-site` 写请求返回 `403 FORBIDDEN`；全站携带安全响应头 | M6 | `tests/e2e/production-hardening.test.ts` |
 | `E2E-QUOTA-ROLLBACK-AND-TIMEZONE` | 非法图片不扣视觉配额、上游报错/超时自动回滚预留配额、产出部分内容后中断不回滚；按 `Asia/Shanghai` 零点准确重置每日配额 | M6 | `tests/e2e/production-hardening.test.ts` |
 | `E2E-MODEL-TIMEOUT-AND-SSE-KEEPALIVE` | 慢响应期间 SSE 定期下发 `: ping` 保活帧且正常完成；挂死上游触达服务端 `chatTimeoutMs` 后返回 `MODEL_TIMEOUT` 并回滚共享配额 | M6 | `tests/e2e/production-hardening.test.ts` |
+| `E2E-LLM-CONTEXT-SUMMARIZER` | 长对话达到压缩阈值 → 优先调用 `PiContextSummarizer` 持久化结构化 `ContextSummary`（审计 `source: "llm"` 且不额外扣减用户聊天配额）；摘要超时或失败时无缝降级为 `deterministic_fallback` 且不中断主对话 | M7 | `tests/e2e/p1-quality-and-ops.test.ts` |
+| `E2E-ALLERGEN-TEXT-DISAMBIGUATION` | 过敏原含「花生」→ 助手回复「已为您避开花生油」不再触发误报警告；助手正向推荐「加花生米」仍严格追加 `[安全警告]` 并记录 `allergen.text_warning`（含命中子句索引） | M7 | `tests/e2e/p1-quality-and-ops.test.ts` |
+| `E2E-RECEIPT-RETENTION-SWEEP` | 启用 `receiptRetentionDays: 30` 后执行维护巡检 → 超过 30 天的 `confirmed` 原图自动物理清理（`actor: "system"`），30 天内及所有 `pending_review` / `failed` 原图受保护不被删 | M7 | `tests/e2e/p1-quality-and-ops.test.ts` |
