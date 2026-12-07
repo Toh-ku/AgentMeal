@@ -38,10 +38,27 @@ import {
 } from "./zod-json-schema.js";
 
 const MAX_TOOL_RESULT_CHARS = 8000;
+export const DEFAULT_CHAT_TIMEOUT_MS = 90_000;
+
+function resolveTimeoutMs(
+  override: number | undefined,
+  envVar: string | undefined,
+  fallback: number,
+): number {
+  if (override !== undefined && Number.isFinite(override) && override > 0) {
+    return Math.floor(override);
+  }
+  const parsed = envVar ? Number(envVar) : Number.NaN;
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.floor(parsed);
+  }
+  return fallback;
+}
 
 export interface PiAgentRuntimeOptions {
   secretStore: SecretStore;
   streamFn?: StreamFn;
+  chatTimeoutMs?: number;
   audit?: AuditRepository;
   clock?: Clock;
   ids?: IdGenerator;
@@ -93,8 +110,28 @@ export class PiAgentRuntime implements AgentRuntime {
 
   async runTurn(input: AgentTurnInput): Promise<AgentTurnOutput> {
     const resolved = resolvePiModelConfig(this.options.secretStore, "chat");
-    const streamFn =
+    const baseStreamFn =
       this.options.streamFn ?? createLivePiStreamFn(this.options.secretStore);
+    const chatTimeoutMs = resolveTimeoutMs(
+      this.options.chatTimeoutMs,
+      process.env.AGENTMEAL_CHAT_TIMEOUT_MS,
+      DEFAULT_CHAT_TIMEOUT_MS,
+    );
+
+    const timeoutController = new AbortController();
+    let timedOut = false;
+
+    const streamFn: StreamFn = (model, context, streamOptions) => {
+      const signals: AbortSignal[] = [timeoutController.signal];
+      if (input.signal) signals.push(input.signal);
+      if (streamOptions?.signal) signals.push(streamOptions.signal);
+      const combinedSignal =
+        signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+      return baseStreamFn(model, context, {
+        ...streamOptions,
+        signal: combinedSignal,
+      });
+    };
 
     const createdPendingActions: PendingAction[] = [];
     const toolMessages: AgentTurnOutput["toolMessages"] = [];
@@ -339,13 +376,51 @@ export class PiAgentRuntime implements AgentRuntime {
       }
     });
 
+    const onClientAbort = () => agent.abort();
     if (input.signal) {
-      input.signal.addEventListener("abort", () => agent.abort(), {
-        once: true,
-      });
+      if (input.signal.aborted) {
+        agent.abort();
+      } else {
+        input.signal.addEventListener("abort", onClientAbort, { once: true });
+      }
     }
 
-    await agent.prompt(redactString(input.userMessage.content));
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        timeoutController.abort();
+        agent.abort();
+        reject(
+          new AppError({
+            code: "MODEL_TIMEOUT",
+            message: "模型响应超时，请稍后重试。",
+            statusCode: 504,
+            retryable: true,
+          }),
+        );
+      }, chatTimeoutMs);
+      timeoutTimer.unref?.();
+    });
+
+    try {
+      await Promise.race([
+        agent.prompt(redactString(input.userMessage.content)),
+        timeoutPromise,
+      ]);
+    } finally {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      input.signal?.removeEventListener("abort", onClientAbort);
+    }
+
+    if (timedOut) {
+      throw new AppError({
+        code: "MODEL_TIMEOUT",
+        message: "模型响应超时，请稍后重试。",
+        statusCode: 504,
+        retryable: true,
+      });
+    }
 
     if (runtimeError) {
       throw new AppError({

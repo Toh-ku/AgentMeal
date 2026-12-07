@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AgentSseEvent } from "@agent-meal/protocol";
+import { AppError } from "@agent-meal/core";
 import {
   InMemoryAuditRepository,
   InMemoryDatabase,
@@ -236,5 +238,44 @@ describe("PiAgentRuntime (real pi-agent-core loop)", () => {
       purchasedAt: null,
       items: [{ name: "鸡蛋" }, { name: "西红柿" }],
     });
+  });
+
+  it("enforces server-side chatTimeoutMs and throws 504 MODEL_TIMEOUT when upstream stream hangs", async () => {
+    const hangingStreamFn = () => createAssistantMessageEventStream();
+
+    const runtime = new PiAgentRuntime({
+      secretStore: new InMemorySecretStore(),
+      streamFn: hangingStreamFn,
+      chatTimeoutMs: 40,
+    });
+
+    let caught: unknown;
+    try {
+      await runtime.runTurn({
+        conversationId: "conv_timeout",
+        systemPrompt: "测试超时",
+        historyMessages: [],
+        userMessage: {
+          id: "msg_timeout",
+          conversationId: "conv_timeout",
+          role: "user",
+          content: "今晚吃什么？",
+          toolName: null,
+          toolCallId: null,
+          metadata: null,
+          createdAt: "2026-12-07T00:00:00.000Z",
+        },
+        tools: [],
+        maxToolRounds: 2,
+        allergens: [],
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(AppError);
+    expect((caught as AppError).code).toBe("MODEL_TIMEOUT");
+    expect((caught as AppError).statusCode).toBe(504);
+    expect((caught as AppError).retryable).toBe(true);
   });
 });

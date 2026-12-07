@@ -74,6 +74,7 @@ export class IntakeService {
     bytes: Uint8Array;
     declaredMimeType?: string;
     sourceType: ReceiptSourceType;
+    signal?: AbortSignal;
   }): Promise<IntakeDraft> {
     const now = this.clock.now();
     const nowIso = now.toISOString();
@@ -114,6 +115,7 @@ export class IntakeService {
         bytes: params.bytes,
         mimeType: saved.mimeType,
         sourceType: params.sourceType,
+        signal: params.signal,
       });
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);

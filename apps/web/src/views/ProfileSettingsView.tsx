@@ -762,7 +762,8 @@ export function ProfileSettingsView({
                         正在使用系统共享配额（免填 API Key 即可直接使用）
                       </span>
                       <span className="text-[11px] text-ink-3 tabular-nums">
-                        按 UTC 日期重置：{providerView.quota.resetDate}
+                        每日 00:00（{providerView.quota.timezone}）重置 ·{" "}
+                        {providerView.quota.resetDate}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-3">

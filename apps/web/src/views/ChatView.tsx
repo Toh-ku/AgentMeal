@@ -453,7 +453,11 @@ export function ChatView({
           }
           break;
         case "error":
-          setErrorBanner(ev.message);
+          setErrorBanner(
+            ev.code === "MODEL_TIMEOUT"
+              ? "模型响应超时，请稍后重试（本次未扣减共享配额）。"
+              : ev.message,
+          );
           break;
       }
     };
@@ -472,7 +476,13 @@ export function ChatView({
       }
     } catch (err) {
       if (err instanceof ApiClientError) {
-        setErrorBanner(err.message);
+        if (err.code === "CONVERSATION_BUSY") {
+          setErrorBanner("当前会话仍在生成回复，请稍候完成后再发送。");
+        } else if (err.code === "MODEL_TIMEOUT") {
+          setErrorBanner("模型响应超时，请稍后重试。");
+        } else {
+          setErrorBanner(err.message);
+        }
       } else if (err instanceof Error) {
         setErrorBanner(err.message);
       } else {

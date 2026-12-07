@@ -42,6 +42,12 @@ describe("apps/server static webDistDir hosting", () => {
       const rootRes = await ctx.app.request("/");
       expect(rootRes.status).toBe(200);
       expect(rootRes.headers.get("content-type")).toContain("text/html");
+      expect(rootRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(rootRes.headers.get("x-frame-options")).toBe("DENY");
+      expect(rootRes.headers.get("referrer-policy")).toBe("same-origin");
+      expect(rootRes.headers.get("content-security-policy")).toContain(
+        "frame-ancestors 'none'",
+      );
       expect(await rootRes.text()).toContain("AgentMeal SPA");
 
       const assetRes = await ctx.app.request("/assets/app.js");

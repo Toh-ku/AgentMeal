@@ -135,6 +135,8 @@ export interface TenantRuntimePoolOptions {
   visionProvider?: VisionIntakeProvider;
   agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
+  chatTimeoutMs?: number;
+  visionTimeoutMs?: number;
   contextSummarizer?: ContextSummarizer;
   compactionConfig?: Partial<CompactionConfig>;
   clock: Clock;
@@ -362,7 +364,9 @@ export class TenantRuntimePool {
     const { clock, ids } = this.options;
     const visionProvider =
       this.options.visionProvider ??
-      new PiVisionIntakeProvider(effectiveSecretStore);
+      new PiVisionIntakeProvider(effectiveSecretStore, {
+        visionTimeoutMs: this.options.visionTimeoutMs,
+      });
 
     const inventoryService = new InventoryService(
       inventoryRepo,
@@ -430,6 +434,7 @@ export class TenantRuntimePool {
       new PiAgentRuntime({
         secretStore: effectiveSecretStore,
         streamFn: this.options.piStreamFn,
+        chatTimeoutMs: this.options.chatTimeoutMs,
         audit: auditRepo,
         clock,
         ids,

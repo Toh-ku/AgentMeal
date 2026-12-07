@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { ZodError } from "zod";
 import {
@@ -24,6 +25,7 @@ import {
   type CompactionConfig,
   type ContextSummarizer,
   type IdGenerator,
+  type QuotaReservation,
   type VisionIntakeProvider,
 } from "@agent-meal/core";
 import {
@@ -31,6 +33,7 @@ import {
   FileSecretStore,
   ScryptPasswordHasher,
   SqliteControlRepository,
+  detectImageMimeFromMagicBytes,
   type PiAgentRuntimeOptions,
 } from "@agent-meal/adapters";
 import {
@@ -48,6 +51,22 @@ import {
 export type { LogSink } from "./rotating-log-sink.js";
 
 export const SESSION_COOKIE_NAME = "agentmeal_session";
+export const DEFAULT_JSON_BODY_LIMIT_BYTES = 1 * 1024 * 1024; // 1MB
+export const DEFAULT_UPLOAD_BODY_LIMIT_BYTES = 11 * 1024 * 1024; // 11MB
+export const DEFAULT_SSE_KEEPALIVE_MS = 20_000;
+const MAX_RECEIPT_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB
+
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+].join("; ");
 
 export interface CreateServerAppOptions {
   dataDir: string;
@@ -56,6 +75,11 @@ export interface CreateServerAppOptions {
   quotaTimeZone?: string;
   maxActiveTenants?: number;
   tenantIdleTimeoutMs?: number;
+  chatTimeoutMs?: number;
+  visionTimeoutMs?: number;
+  sseKeepaliveMs?: number;
+  jsonBodyLimitBytes?: number;
+  uploadBodyLimitBytes?: number;
   authRateLimit?: Partial<RateLimitConfig>;
   bootstrapAdmin?: { username: string; password: string };
   visionProvider?: VisionIntakeProvider;
@@ -169,6 +193,8 @@ export function createServerApp(
     visionProvider: options.visionProvider,
     agentRuntime: options.agentRuntime,
     piStreamFn: options.piStreamFn,
+    chatTimeoutMs: options.chatTimeoutMs,
+    visionTimeoutMs: options.visionTimeoutMs,
     contextSummarizer: options.contextSummarizer,
     compactionConfig: options.compactionConfig,
     clock,
@@ -214,11 +240,126 @@ export function createServerApp(
   }
 
   const authRateLimiter = new SlidingWindowRateLimiter(options.authRateLimit);
+  const jsonBodyLimitBytes =
+    options.jsonBodyLimitBytes ?? DEFAULT_JSON_BODY_LIMIT_BYTES;
+  const uploadBodyLimitBytes =
+    options.uploadBodyLimitBytes ?? DEFAULT_UPLOAD_BODY_LIMIT_BYTES;
+  const sseKeepaliveMs = Math.max(
+    50,
+    options.sseKeepaliveMs ?? DEFAULT_SSE_KEEPALIVE_MS,
+  );
   let draining = false;
   let closed = false;
   const activeSseControllers = new Set<AbortController>();
 
   const app = new Hono<{ Variables: { user: UserAccount } }>();
+
+  const applySecurityHeaders = (res: Response | undefined) => {
+    if (!res) return;
+    res.headers.set("X-Content-Type-Options", "nosniff");
+    res.headers.set("X-Frame-Options", "DENY");
+    res.headers.set("Referrer-Policy", "same-origin");
+    res.headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+  };
+
+  // Global security response headers
+  app.use("*", async (c, next) => {
+    await next();
+    applySecurityHeaders(c.res);
+  });
+
+  // HTTP request body hard limits (1MB JSON default, 11MB receipt upload)
+  const jsonLimiter = bodyLimit({
+    maxSize: jsonBodyLimitBytes,
+    onError: (c) =>
+      c.json(
+        new AppError({
+          code: "PAYLOAD_TOO_LARGE",
+          message: "请求体超过大小限制。",
+          statusCode: 413,
+        }).toApiError(),
+        413,
+      ),
+  });
+  const uploadLimiter = bodyLimit({
+    maxSize: uploadBodyLimitBytes,
+    onError: (c) =>
+      c.json(
+        new AppError({
+          code: "PAYLOAD_TOO_LARGE",
+          message: "上传请求体超过 11MB 大小限制。",
+          statusCode: 413,
+        }).toApiError(),
+        413,
+      ),
+  });
+  app.use("/api/*", async (c, next) => {
+    if (c.req.path === "/api/v1/intake-drafts/from-image") {
+      return uploadLimiter(c, next);
+    }
+    return jsonLimiter(c, next);
+  });
+
+  // Same-origin CSRF check for state-changing requests
+  const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+  app.use("/api/v1/*", async (c, next) => {
+    if (WRITE_METHODS.has(c.req.method.toUpperCase())) {
+      const originHeader = c.req.header("origin")?.trim();
+      if (originHeader) {
+        let requestOrigin: string;
+        try {
+          requestOrigin = new URL(originHeader).origin;
+        } catch {
+          throw new AppError({
+            code: "FORBIDDEN",
+            message: "非法的请求来源（Origin）。",
+            statusCode: 403,
+          });
+        }
+
+        const reqUrl = new URL(c.req.url);
+        const forwardedProto = trustProxy
+          ? c.req
+              .header("x-forwarded-proto")
+              ?.split(",")[0]
+              ?.trim()
+              .toLowerCase()
+          : undefined;
+        const proto =
+          forwardedProto === "http" || forwardedProto === "https"
+            ? forwardedProto
+            : reqUrl.protocol.replace(":", "");
+        const forwardedHost = trustProxy
+          ? c.req.header("x-forwarded-host")?.split(",")[0]?.trim()
+          : undefined;
+        const host = forwardedHost || c.req.header("host")?.trim() || reqUrl.host;
+
+        let expectedOrigin: string;
+        try {
+          expectedOrigin = new URL(`${proto}://${host}`).origin;
+        } catch {
+          expectedOrigin = reqUrl.origin;
+        }
+
+        if (requestOrigin !== expectedOrigin) {
+          throw new AppError({
+            code: "FORBIDDEN",
+            message: "禁止跨站写请求（Origin 同源校验失败）。",
+            statusCode: 403,
+          });
+        }
+      } else if (
+        c.req.header("sec-fetch-site")?.trim().toLowerCase() === "cross-site"
+      ) {
+        throw new AppError({
+          code: "FORBIDDEN",
+          message: "禁止跨站写请求。",
+          statusCode: 403,
+        });
+      }
+    }
+    await next();
+  });
 
   // Reject new API work during graceful shutdown drain (keep health probe alive)
   app.use("/api/v1/*", async (c, next) => {
@@ -454,16 +595,75 @@ export function createServerApp(
     });
 
     const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.byteLength === 0) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "上传的图片文件为空。",
+        statusCode: 400,
+      });
+    }
+    if (bytes.byteLength > MAX_RECEIPT_IMAGE_BYTES) {
+      throw new AppError({
+        code: "PAYLOAD_TOO_LARGE",
+        message: "上传图片超过 10MB 限制。",
+        statusCode: 413,
+      });
+    }
+    if (!detectImageMimeFromMagicBytes(bytes)) {
+      throw new AppError({
+        code: "UNSUPPORTED_MEDIA_TYPE",
+        message: "仅支持 JPEG、PNG 或 WebP 格式的图片文件。",
+        statusCode: 415,
+      });
+    }
+
     const draft = await tenantPool.withTenant(user.id, async (tenant) => {
-      if (!tenant.hasPersonalApiKey()) {
-        quotaService.consumeSharedQuota(user, "vision");
+      if (!options.visionProvider && !tenant.hasEffectiveApiKey()) {
+        throw new AppError({
+          code: "VALIDATION_ERROR",
+          message: "未配置模型 API Key，请先在设置页配置或联系管理员配置共享密钥。",
+          statusCode: 400,
+        });
       }
 
-      return tenant.intakeService.createDraftFromImage({
-        bytes,
-        declaredMimeType: file.type || undefined,
-        sourceType: meta.sourceType,
-      });
+      let reservation: QuotaReservation | null = null;
+      if (!tenant.hasPersonalApiKey()) {
+        reservation = quotaService.reserveSharedQuota(user, "vision");
+      }
+
+      try {
+        const created = await tenant.intakeService.createDraftFromImage({
+          bytes,
+          declaredMimeType: file.type || undefined,
+          sourceType: meta.sourceType,
+          signal: c.req.raw.signal,
+        });
+        if (created.status === "failed" && reservation) {
+          quotaService.refundSharedQuota(reservation);
+          logSink.write({
+            level: "info",
+            timestamp: clock.now().toISOString(),
+            path: c.req.path,
+            code: "QUOTA_REFUNDED",
+            message: "小票识别未产出有效草稿，已回滚本次共享视觉配额。",
+            details: { userId: user.id, kind: "vision" },
+          });
+        }
+        return created;
+      } catch (err) {
+        if (reservation) {
+          quotaService.refundSharedQuota(reservation);
+          logSink.write({
+            level: "info",
+            timestamp: clock.now().toISOString(),
+            path: c.req.path,
+            code: "QUOTA_REFUNDED",
+            message: "小票识别上游失败或超时，已回滚本次共享视觉配额。",
+            details: { userId: user.id, kind: "vision" },
+          });
+        }
+        throw err;
+      }
     });
 
     return c.json({ draft }, 201);
@@ -637,6 +837,7 @@ export function createServerApp(
 
     const lease = tenantPool.acquire(user.id);
     const { tenant } = lease;
+    let reservation: QuotaReservation | null = null;
     try {
       tenant.conversationService.getConversationDetail(conversationId);
       if (tenant.agentService.isConversationBusy(conversationId)) {
@@ -648,8 +849,20 @@ export function createServerApp(
         });
       }
 
+      if (
+        !options.agentRuntime &&
+        !options.piStreamFn &&
+        !tenant.hasEffectiveApiKey()
+      ) {
+        throw new AppError({
+          code: "VALIDATION_ERROR",
+          message: "未配置模型 API Key，请先在设置页配置或联系管理员配置共享密钥。",
+          statusCode: 400,
+        });
+      }
+
       if (!tenant.hasPersonalApiKey()) {
-        quotaService.consumeSharedQuota(user, "chat");
+        reservation = quotaService.reserveSharedQuota(user, "chat");
       }
     } catch (err) {
       lease.release();
@@ -666,9 +879,23 @@ export function createServerApp(
     }
 
     return streamSSE(c, async (stream) => {
-      const eventQueue: Promise<void>[] = [];
-      const enqueue = (eventType: string, data: unknown) => {
-        eventQueue.push(
+      let streamClosed = false;
+      let hasProducedOutput = false;
+      let writeChain: Promise<void> = Promise.resolve();
+
+      const enqueueWrite = (fn: () => Promise<unknown>) => {
+        writeChain = writeChain
+          .then(async () => {
+            if (streamClosed || stream.aborted) return;
+            await fn();
+          })
+          .catch(() => {
+            streamClosed = true;
+          });
+      };
+
+      const enqueueEvent = (eventType: string, data: unknown) => {
+        enqueueWrite(() =>
           stream.writeSSE({
             event: eventType,
             data: JSON.stringify(data),
@@ -676,13 +903,38 @@ export function createServerApp(
         );
       };
 
+      const keepaliveTimer = setInterval(() => {
+        enqueueWrite(() => stream.write(": ping\n\n"));
+      }, sseKeepaliveMs);
+      keepaliveTimer.unref?.();
+
       try {
         await tenant.agentService.sendMessage(conversationId, content, {
-          onEvent: (ev) => enqueue(ev.type, ev),
+          onEvent: (ev) => {
+            if (
+              (ev.type === "text_delta" && ev.delta.length > 0) ||
+              ev.type === "tool_end" ||
+              ev.type === "done"
+            ) {
+              hasProducedOutput = true;
+            }
+            enqueueEvent(ev.type, ev);
+          },
           signal: sseController.signal,
         });
-        await Promise.all(eventQueue);
+        await writeChain;
       } catch (err) {
+        if (reservation && !hasProducedOutput) {
+          quotaService.refundSharedQuota(reservation);
+          logSink.write({
+            level: "info",
+            timestamp: clock.now().toISOString(),
+            path: c.req.path,
+            code: "QUOTA_REFUNDED",
+            message: "对话上游失败且未产出有效回复，已回滚本次共享对话配额。",
+            details: { userId: user.id, kind: "chat" },
+          });
+        }
         const appErr =
           err instanceof AppError
             ? err
@@ -700,16 +952,16 @@ export function createServerApp(
           code: appErr.code,
           message: appErr.message,
         });
-        await stream.writeSSE({
-          event: "error",
-          data: JSON.stringify({
-            type: "error",
-            code: appErr.code,
-            message: appErr.message,
-            retryable: appErr.retryable,
-          }),
+        enqueueEvent("error", {
+          type: "error",
+          code: appErr.code,
+          message: appErr.message,
+          retryable: appErr.retryable,
         });
+        await writeChain;
       } finally {
+        clearInterval(keepaliveTimer);
+        streamClosed = true;
         c.req.raw.signal.removeEventListener("abort", onClientAbort);
         activeSseControllers.delete(sseController);
         lease.release();
