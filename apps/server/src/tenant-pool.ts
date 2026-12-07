@@ -6,6 +6,7 @@ import {
   ContextCompactor,
   ConversationService,
   DeterministicFallbackSummarizer,
+  FallbackContextSummarizer,
   IntakeService,
   InventoryService,
   MealLogService,
@@ -27,6 +28,7 @@ import {
   FileSecretStore,
   LocalImageStore,
   PiAgentRuntime,
+  PiContextSummarizer,
   PiVisionIntakeProvider,
   SqliteAuditRepository,
   SqliteConversationRepository,
@@ -135,8 +137,10 @@ export interface TenantRuntimePoolOptions {
   visionProvider?: VisionIntakeProvider;
   agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
+  summarizerStreamFn?: PiAgentRuntimeOptions["streamFn"];
   chatTimeoutMs?: number;
   visionTimeoutMs?: number;
+  summarizerTimeoutMs?: number;
   contextSummarizer?: ContextSummarizer;
   compactionConfig?: Partial<CompactionConfig>;
   clock: Clock;
@@ -421,10 +425,22 @@ export class TenantRuntimePool {
       clock,
       ids,
     );
+    const fallbackSummarizer = new DeterministicFallbackSummarizer();
+    const effectiveSummarizer: ContextSummarizer =
+      this.options.contextSummarizer ??
+      (this.options.summarizerStreamFn || !this.options.piStreamFn
+        ? new FallbackContextSummarizer(
+            new PiContextSummarizer(effectiveSecretStore, {
+              streamFn: this.options.summarizerStreamFn,
+              timeoutMs: this.options.summarizerTimeoutMs,
+            }),
+            fallbackSummarizer,
+          )
+        : fallbackSummarizer);
     const compactor = new ContextCompactor(
       conversationRepo,
       auditRepo,
-      this.options.contextSummarizer ?? new DeterministicFallbackSummarizer(),
+      effectiveSummarizer,
       clock,
       ids,
       this.options.compactionConfig,

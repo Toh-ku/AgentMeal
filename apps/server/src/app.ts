@@ -77,6 +77,7 @@ export interface CreateServerAppOptions {
   tenantIdleTimeoutMs?: number;
   chatTimeoutMs?: number;
   visionTimeoutMs?: number;
+  summarizerTimeoutMs?: number;
   sseKeepaliveMs?: number;
   jsonBodyLimitBytes?: number;
   uploadBodyLimitBytes?: number;
@@ -85,6 +86,7 @@ export interface CreateServerAppOptions {
   visionProvider?: VisionIntakeProvider;
   agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
+  summarizerStreamFn?: PiAgentRuntimeOptions["streamFn"];
   contextSummarizer?: ContextSummarizer;
   compactionConfig?: Partial<CompactionConfig>;
   clock?: Clock;
@@ -193,8 +195,10 @@ export function createServerApp(
     visionProvider: options.visionProvider,
     agentRuntime: options.agentRuntime,
     piStreamFn: options.piStreamFn,
+    summarizerStreamFn: options.summarizerStreamFn,
     chatTimeoutMs: options.chatTimeoutMs,
     visionTimeoutMs: options.visionTimeoutMs,
+    summarizerTimeoutMs: options.summarizerTimeoutMs,
     contextSummarizer: options.contextSummarizer,
     compactionConfig: options.compactionConfig,
     clock,

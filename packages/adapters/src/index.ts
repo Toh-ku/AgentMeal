@@ -12,3 +12,4 @@ export * from "./pi/model-factory.js";
 export * from "./pi/fake-stream.js";
 export * from "./pi/pi-agent-runtime.js";
 export * from "./pi/pi-vision-provider.js";
+export * from "./pi/pi-context-summarizer.js";

@@ -3,6 +3,7 @@ import type { WorkingContext } from "@agent-meal/protocol";
 import {
   ContextCompactor,
   DeterministicFallbackSummarizer,
+  FallbackContextSummarizer,
 } from "../src/context/context-compactor.js";
 import {
   FakeClock,
@@ -119,5 +120,58 @@ describe("ContextCompactor", () => {
     expect(
       audit.listRecent(5).some((e) => e.eventType === "context_compaction.failed"),
     ).toBe(true);
+  });
+
+  it("records source=llm when primary succeeds and degrades to deterministic_fallback on primary failure", async () => {
+    const { convs, audit, clock, ids, wc } = seedMessages(16);
+
+    const primaryOk = new FallbackContextSummarizer(
+      {
+        async summarize() {
+          return {
+            confirmedDecisions: ["确认清炒时蔬"],
+            rejectedOptions: ["麻婆豆腐"],
+            mentionedFacts: ["限15分钟"],
+            openQuestions: [],
+          };
+        },
+      },
+      new DeterministicFallbackSummarizer(),
+    );
+    const compactorOk = new ContextCompactor(convs, audit, primaryOk, clock, ids);
+    const resOk = await compactorOk.maybeCompact({
+      conversationId: "conv_1",
+      workingContext: wc,
+    });
+    expect(resOk.compacted).toBe(true);
+    expect(resOk.summary?.confirmedDecisions).toEqual(["确认清炒时蔬"]);
+    expect(audit.listRecent(1)[0]?.payload).toMatchObject({ source: "llm" });
+
+    // Primary throws -> fallback wrapper degrades cleanly instead of failing compaction
+    const seed2 = seedMessages(16);
+    const primaryFail = new FallbackContextSummarizer(
+      {
+        async summarize() {
+          throw new Error("upstream 503");
+        },
+      },
+      new DeterministicFallbackSummarizer(),
+    );
+    const compactorDegraded = new ContextCompactor(
+      seed2.convs,
+      seed2.audit,
+      primaryFail,
+      seed2.clock,
+      seed2.ids,
+    );
+    const resDegraded = await compactorDegraded.maybeCompact({
+      conversationId: "conv_1",
+      workingContext: seed2.wc,
+    });
+    expect(resDegraded.compacted).toBe(true);
+    expect(resDegraded.summary?.rejectedOptions).toContain("麻婆豆腐");
+    expect(seed2.audit.listRecent(1)[0]?.payload).toMatchObject({
+      source: "deterministic_fallback",
+    });
   });
 });

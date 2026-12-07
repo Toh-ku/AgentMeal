@@ -14,6 +14,14 @@ import type {
 import { redact, redactString } from "../security/redact.js";
 import { estimateMessagesTokens } from "./token-estimator.js";
 
+export type SummarizerSource = "llm" | "deterministic_fallback";
+
+export interface SummarizerOutcome {
+  source: SummarizerSource;
+  durationMs: number;
+  fallbackReason?: string;
+}
+
 export interface CompactionConfig {
   triggerMessageCount: number;
   triggerTokenThreshold: number;
@@ -77,12 +85,14 @@ export class ContextCompactor {
     const coveredUntil = messagesToCompact[messagesToCompact.length - 1]!;
     const nowIso = this.clock.now().toISOString();
 
+    const startedMs = Date.now();
     try {
       const rawResult = await this.summarizer.summarize({
         previousSummary,
         messagesToCompact,
         workingContext: params.workingContext,
       });
+      const elapsedMs = Math.max(0, Date.now() - startedMs);
 
       const parsed = ContextCompactionResultSchema.safeParse(rawResult);
       if (!parsed.success) {
@@ -112,6 +122,16 @@ export class ContextCompactor {
         createdAt: nowIso,
       };
 
+      const outcome =
+        this.summarizer instanceof FallbackContextSummarizer
+          ? this.summarizer.lastOutcome
+          : null;
+      const source: SummarizerSource =
+        outcome?.source ??
+        (this.summarizer instanceof DeterministicFallbackSummarizer
+          ? "deterministic_fallback"
+          : "llm");
+
       const saved = this.conversations.saveContextSummary(nextSummary);
       this.audit.append({
         id: this.ids.nextId("aud"),
@@ -123,6 +143,11 @@ export class ContextCompactor {
           conversationId: params.conversationId,
           compactedCount: messagesToCompact.length,
           coveredUntilMessageId: coveredUntil.id,
+          source,
+          durationMs: outcome?.durationMs ?? elapsedMs,
+          ...(outcome?.fallbackReason
+            ? { fallbackReason: outcome.fallbackReason }
+            : {}),
         }),
         createdAt: nowIso,
       });
@@ -174,5 +199,66 @@ export class DeterministicFallbackSummarizer implements ContextSummarizer {
       mentionedFacts: [...facts].slice(-12),
       openQuestions: [...open].slice(-5),
     };
+  }
+}
+
+export class FallbackContextSummarizer implements ContextSummarizer {
+  private _lastOutcome: SummarizerOutcome | null = null;
+
+  constructor(
+    private readonly primary: ContextSummarizer,
+    private readonly fallback: ContextSummarizer = new DeterministicFallbackSummarizer(),
+    private readonly onOutcome?: (outcome: SummarizerOutcome) => void,
+  ) {}
+
+  get lastOutcome(): SummarizerOutcome | null {
+    return this._lastOutcome;
+  }
+
+  async summarize(input: {
+    previousSummary: ContextSummary | null;
+    messagesToCompact: Message[];
+    workingContext: WorkingContext;
+  }) {
+    const startedMs = Date.now();
+    try {
+      const raw = await this.primary.summarize(input);
+      const parsed = ContextCompactionResultSchema.safeParse(raw);
+      if (parsed.success) {
+        const outcome: SummarizerOutcome = {
+          source: "llm",
+          durationMs: Math.max(0, Date.now() - startedMs),
+        };
+        this._lastOutcome = outcome;
+        this.onOutcome?.(outcome);
+        return parsed.data;
+      }
+
+      const reason = parsed.error.issues
+        .slice(0, 2)
+        .map((i) => `${i.path.join(".")}: ${i.message}`)
+        .join("; ");
+      const degraded = await this.fallback.summarize(input);
+      const outcome: SummarizerOutcome = {
+        source: "deterministic_fallback",
+        durationMs: Math.max(0, Date.now() - startedMs),
+        fallbackReason: redactString(`schema_validation_failed: ${reason}`),
+      };
+      this._lastOutcome = outcome;
+      this.onOutcome?.(outcome);
+      return degraded;
+    } catch (err) {
+      const degraded = await this.fallback.summarize(input);
+      const outcome: SummarizerOutcome = {
+        source: "deterministic_fallback",
+        durationMs: Math.max(0, Date.now() - startedMs),
+        fallbackReason: redactString(
+          err instanceof Error ? err.message : String(err),
+        ).slice(0, 240),
+      };
+      this._lastOutcome = outcome;
+      this.onOutcome?.(outcome);
+      return degraded;
+    }
   }
 }
