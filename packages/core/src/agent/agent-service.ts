@@ -5,6 +5,7 @@ import {
   type PendingAction,
   type WorkingContext,
 } from "@agent-meal/protocol";
+import { AppError } from "../errors.js";
 import { ContextAssembler } from "../context/context-assembler.js";
 import type { ContextCompactor } from "../context/context-compactor.js";
 import type { ConversationService } from "../conversation/conversation-service.js";
@@ -36,6 +37,7 @@ export interface SendMessageResult {
 
 export class AgentService {
   private readonly assembler = new ContextAssembler();
+  private readonly activeConversations = new Set<string>();
 
   constructor(
     private readonly runtime: AgentRuntime,
@@ -51,6 +53,10 @@ export class AgentService {
     private readonly ids: IdGenerator,
   ) {}
 
+  isConversationBusy(conversationId: string): boolean {
+    return this.activeConversations.has(conversationId);
+  }
+
   async sendMessage(
     conversationId: string,
     rawContent: string,
@@ -61,147 +67,165 @@ export class AgentService {
     },
   ): Promise<SendMessageResult> {
     const { content } = SendMessageInputSchema.parse({ content: rawContent });
-    const detail = this.conversationService.getConversationDetail(conversationId);
-    const profile = this.profileService.get();
-    const expiringItems = this.inventoryService.listExpiring({
-      withinDays: 3,
-      includeExpired: true,
-      limit: 10,
-    });
-    const recentMeals = this.mealLogService.listRecent({
-      days: 5,
-      limit: 10,
-    });
 
-    const userNowIso = this.clock.now().toISOString();
-    const userMessage = this.conversationsRepo.appendMessage({
-      id: this.ids.nextId("msg"),
-      conversationId,
-      role: "user",
-      content: redactString(content),
-      toolName: null,
-      toolCallId: null,
-      metadata: null,
-      createdAt: userNowIso,
-    });
+    if (this.activeConversations.has(conversationId)) {
+      throw new AppError({
+        code: "CONVERSATION_BUSY",
+        message: "当前会话正在生成回复，请等待本轮完成后再发送。",
+        statusCode: 409,
+        retryable: true,
+      });
+    }
 
-    const assembled = this.assembler.assemble({
-      profile,
-      expiringItems,
-      recentMeals,
-      workingContext: detail.workingContext,
-      latestSummary: detail.latestSummary,
-      messages: detail.messages,
-    });
+    this.activeConversations.add(conversationId);
+    try {
+      const detail =
+        this.conversationService.getConversationDetail(conversationId);
+      const profile = this.profileService.get();
+      const expiringItems = this.inventoryService.listExpiring({
+        withinDays: 3,
+        includeExpired: true,
+        limit: 10,
+      });
+      const recentMeals = this.mealLogService.listRecent({
+        days: 5,
+        limit: 10,
+      });
 
-    const tools = createAgentTools({
-      inventoryService: this.inventoryService,
-      mealLogService: this.mealLogService,
-      profileService: this.profileService,
-      conversationService: this.conversationService,
-      pendingActionService: this.pendingActionService,
-    });
-
-    const turnResult = await this.runtime.runTurn({
-      conversationId,
-      systemPrompt: assembled.systemPrompt,
-      historyMessages: assembled.historyMessages,
-      userMessage,
-      tools,
-      maxToolRounds: options?.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS,
-      allergens: profile.allergens,
-      onEvent: options?.onEvent,
-      signal: options?.signal,
-    });
-
-    for (const tm of turnResult.toolMessages) {
-      this.conversationsRepo.appendMessage({
+      const userNowIso = this.clock.now().toISOString();
+      const userMessage = this.conversationsRepo.appendMessage({
         id: this.ids.nextId("msg"),
         conversationId,
-        role: "tool",
-        content: redactString(
-          typeof tm.result === "string" ? tm.result : JSON.stringify(tm.result),
-        ),
-        toolName: tm.toolName,
-        toolCallId: tm.toolCallId,
-        metadata: { isError: tm.isError },
-        createdAt: this.clock.now().toISOString(),
+        role: "user",
+        content: redactString(content),
+        toolName: null,
+        toolCallId: null,
+        metadata: null,
+        createdAt: userNowIso,
       });
-    }
 
-    let finalAssistantText = redactString(turnResult.assistantText);
-    const textCheck = checkAllergens(profile.allergens, finalAssistantText);
-    if (textCheck.blocked) {
-      const matchedSummary = textCheck.matches
-        .map((m) => `${m.allergen}(${m.matchedTerm})`)
-        .join("、");
-      this.audit.append({
-        id: this.ids.nextId("aud"),
-        eventType: "allergen.text_warning",
-        actor: "system",
-        entityType: "Conversation",
-        entityId: conversationId,
-        payload: redact({ matches: textCheck.matches }),
-        createdAt: this.clock.now().toISOString(),
+      const assembled = this.assembler.assemble({
+        profile,
+        expiringItems,
+        recentMeals,
+        workingContext: detail.workingContext,
+        latestSummary: detail.latestSummary,
+        messages: detail.messages,
       });
-      const warning = `\n\n[安全警告] 检测到回复中提及您的已知过敏原（${matchedSummary}），已拦截相关执行提案，请勿食用或替换该食材。`;
-      finalAssistantText = `${finalAssistantText}${warning}`;
-      options?.onEvent?.({ type: "text_delta", delta: warning });
+
+      const tools = createAgentTools({
+        inventoryService: this.inventoryService,
+        mealLogService: this.mealLogService,
+        profileService: this.profileService,
+        conversationService: this.conversationService,
+        pendingActionService: this.pendingActionService,
+      });
+
+      const turnResult = await this.runtime.runTurn({
+        conversationId,
+        systemPrompt: assembled.systemPrompt,
+        historyMessages: assembled.historyMessages,
+        userMessage,
+        tools,
+        maxToolRounds: options?.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS,
+        allergens: profile.allergens,
+        onEvent: options?.onEvent,
+        signal: options?.signal,
+      });
+
+      for (const tm of turnResult.toolMessages) {
+        this.conversationsRepo.appendMessage({
+          id: this.ids.nextId("msg"),
+          conversationId,
+          role: "tool",
+          content: redactString(
+            typeof tm.result === "string"
+              ? tm.result
+              : JSON.stringify(tm.result),
+          ),
+          toolName: tm.toolName,
+          toolCallId: tm.toolCallId,
+          metadata: { isError: tm.isError },
+          createdAt: this.clock.now().toISOString(),
+        });
+      }
+
+      let finalAssistantText = redactString(turnResult.assistantText);
+      const textCheck = checkAllergens(profile.allergens, finalAssistantText);
+      if (textCheck.blocked) {
+        const matchedSummary = textCheck.matches
+          .map((m) => `${m.allergen}(${m.matchedTerm})`)
+          .join("、");
+        this.audit.append({
+          id: this.ids.nextId("aud"),
+          eventType: "allergen.text_warning",
+          actor: "system",
+          entityType: "Conversation",
+          entityId: conversationId,
+          payload: redact({ matches: textCheck.matches }),
+          createdAt: this.clock.now().toISOString(),
+        });
+        const warning = `\n\n[安全警告] 检测到回复中提及您的已知过敏原（${matchedSummary}），已拦截相关执行提案，请勿食用或替换该食材。`;
+        finalAssistantText = `${finalAssistantText}${warning}`;
+        options?.onEvent?.({ type: "text_delta", delta: warning });
+      }
+
+      const assistantNowIso = this.clock.now().toISOString();
+      const assistantMessage = this.conversationsRepo.appendMessage({
+        id: this.ids.nextId("msg"),
+        conversationId,
+        role: "assistant",
+        content: finalAssistantText,
+        toolName: null,
+        toolCallId: null,
+        metadata:
+          turnResult.allergenBlockedReasons.length > 0
+            ? { allergenBlockedReasons: turnResult.allergenBlockedReasons }
+            : null,
+        createdAt: assistantNowIso,
+      });
+
+      const latestWorkingContext =
+        turnResult.latestWorkingContext ??
+        this.conversationService.getWorkingContext(conversationId);
+
+      const nextTitle = deriveConversationTitle({
+        currentTitle: detail.conversation.title,
+        userMessage: userMessage.content,
+        workingContext: latestWorkingContext,
+      });
+
+      this.conversationsRepo.updateConversation({
+        ...detail.conversation,
+        title: nextTitle,
+        archivedAt: null,
+        updatedAt: assistantNowIso,
+      });
+
+      const compaction = await this.compactor.maybeCompact({
+        conversationId,
+        workingContext: latestWorkingContext,
+      });
+
+      options?.onEvent?.({
+        type: "done",
+        conversationId,
+        assistantMessageId: assistantMessage.id,
+        content: assistantMessage.content,
+        pendingActions: turnResult.createdPendingActions,
+        workingContext: latestWorkingContext,
+        conversationTitle: nextTitle,
+      });
+
+      return {
+        userMessage,
+        assistantMessage,
+        pendingActions: turnResult.createdPendingActions,
+        workingContext: latestWorkingContext,
+        compacted: compaction.compacted,
+      };
+    } finally {
+      this.activeConversations.delete(conversationId);
     }
-
-    const assistantNowIso = this.clock.now().toISOString();
-    const assistantMessage = this.conversationsRepo.appendMessage({
-      id: this.ids.nextId("msg"),
-      conversationId,
-      role: "assistant",
-      content: finalAssistantText,
-      toolName: null,
-      toolCallId: null,
-      metadata:
-        turnResult.allergenBlockedReasons.length > 0
-          ? { allergenBlockedReasons: turnResult.allergenBlockedReasons }
-          : null,
-      createdAt: assistantNowIso,
-    });
-
-    const latestWorkingContext =
-      turnResult.latestWorkingContext ??
-      this.conversationService.getWorkingContext(conversationId);
-
-    const nextTitle = deriveConversationTitle({
-      currentTitle: detail.conversation.title,
-      userMessage: userMessage.content,
-      workingContext: latestWorkingContext,
-    });
-
-    this.conversationsRepo.updateConversation({
-      ...detail.conversation,
-      title: nextTitle,
-      archivedAt: null,
-      updatedAt: assistantNowIso,
-    });
-
-    const compaction = await this.compactor.maybeCompact({
-      conversationId,
-      workingContext: latestWorkingContext,
-    });
-
-    options?.onEvent?.({
-      type: "done",
-      conversationId,
-      assistantMessageId: assistantMessage.id,
-      content: assistantMessage.content,
-      pendingActions: turnResult.createdPendingActions,
-      workingContext: latestWorkingContext,
-      conversationTitle: nextTitle,
-    });
-
-    return {
-      userMessage,
-      assistantMessage,
-      pendingActions: turnResult.createdPendingActions,
-      workingContext: latestWorkingContext,
-      compacted: compaction.compacted,
-    };
   }
 }

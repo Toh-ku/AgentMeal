@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import { redact } from "@agent-meal/core";
 import { createServerApp } from "./app.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +27,7 @@ const server = createServerApp({
   dataDir,
   webDistDir: configuredWebDistDir,
   trustProxy: process.env.AGENTMEAL_TRUST_PROXY === "1",
+  quotaTimeZone: process.env.AGENTMEAL_TIMEZONE,
   bootstrapAdmin:
     adminUsername && adminPassword
       ? { username: adminUsername, password: adminPassword }
@@ -53,10 +55,62 @@ const httpServer = serve(
   },
 );
 
-const gracefulShutdown = () => {
-  httpServer.close();
-  server.close();
-  process.exit(0);
+const MAINTENANCE_INTERVAL_MS = 5 * 60 * 1000;
+const maintenanceTimer = setInterval(() => {
+  try {
+    server.runMaintenanceSweep();
+  } catch (err) {
+    server.logSink.write({
+      level: "error",
+      timestamp: new Date().toISOString(),
+      code: "MAINTENANCE_SWEEP_ERROR",
+      error: redact(err),
+    });
+  }
+}, MAINTENANCE_INTERVAL_MS);
+maintenanceTimer.unref();
+
+let shuttingDown = false;
+const gracefulShutdown = async (signal: string, exitCode = 0) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  clearInterval(maintenanceTimer);
+
+  server.logSink.write({
+    level: "info",
+    timestamp: new Date().toISOString(),
+    code: "SERVER_SHUTDOWN_START",
+    message: `收到退出信号 ${signal}，开始优雅排空在途请求`,
+  });
+
+  const closeHttp = new Promise<void>((resolve) => {
+    httpServer.close(() => resolve());
+  });
+
+  await Promise.all([closeHttp, server.beginShutdown(10_000)]);
+  process.exit(exitCode);
 };
-process.on("SIGINT", gracefulShutdown);
-process.on("SIGTERM", gracefulShutdown);
+
+process.on("SIGINT", () => {
+  void gracefulShutdown("SIGINT", 0);
+});
+process.on("SIGTERM", () => {
+  void gracefulShutdown("SIGTERM", 0);
+});
+process.on("unhandledRejection", (reason) => {
+  server.logSink.write({
+    level: "error",
+    timestamp: new Date().toISOString(),
+    code: "UNHANDLED_REJECTION",
+    error: redact(reason),
+  });
+});
+process.on("uncaughtException", (err) => {
+  server.logSink.write({
+    level: "error",
+    timestamp: new Date().toISOString(),
+    code: "UNCAUGHT_EXCEPTION",
+    error: redact(err),
+  });
+  void gracefulShutdown("uncaughtException", 1);
+});

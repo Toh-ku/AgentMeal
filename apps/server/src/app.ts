@@ -53,6 +53,7 @@ export interface CreateServerAppOptions {
   dataDir: string;
   webDistDir?: string;
   trustProxy?: boolean;
+  quotaTimeZone?: string;
   maxActiveTenants?: number;
   tenantIdleTimeoutMs?: number;
   authRateLimit?: Partial<RateLimitConfig>;
@@ -76,6 +77,9 @@ export interface ServerAppContext {
   quotaService: QuotaService;
   adminService: AdminService;
   tenantPool: TenantRuntimePool;
+  logSink: LogSink;
+  runMaintenanceSweep: () => { evictedTenants: number; purgedSessions: number };
+  beginShutdown: (graceMs?: number) => Promise<void>;
   close: () => void;
 }
 
@@ -178,7 +182,18 @@ export function createServerApp(
     clock,
     ids,
   );
-  const quotaService = new QuotaService(controlRepo, controlDb, clock);
+  const quotaService = new QuotaService(controlRepo, controlDb, clock, {
+    timeZone: options.quotaTimeZone ?? process.env.AGENTMEAL_TIMEZONE,
+    onTimezoneFallback: (invalidRaw) => {
+      logSink.write({
+        level: "warn",
+        timestamp: clock.now().toISOString(),
+        code: "INVALID_TIMEZONE_FALLBACK",
+        message: `AGENTMEAL_TIMEZONE 配置无效，已安全回退为 UTC`,
+        details: { raw: invalidRaw },
+      });
+    },
+  });
   const storageInspector = new FilesystemTenantStorageInspector(options.dataDir);
   const adminService = new AdminService(
     controlRepo,
@@ -188,6 +203,7 @@ export function createServerApp(
     clock,
     ids,
     (disabledUserId) => tenantPool.evict(disabledUserId),
+    quotaService.timeZone,
   );
 
   if (options.bootstrapAdmin) {
@@ -198,8 +214,24 @@ export function createServerApp(
   }
 
   const authRateLimiter = new SlidingWindowRateLimiter(options.authRateLimit);
+  let draining = false;
+  let closed = false;
+  const activeSseControllers = new Set<AbortController>();
 
   const app = new Hono<{ Variables: { user: UserAccount } }>();
+
+  // Reject new API work during graceful shutdown drain (keep health probe alive)
+  app.use("/api/v1/*", async (c, next) => {
+    if (draining && c.req.path !== "/api/v1/health") {
+      throw new AppError({
+        code: "SERVICE_UNAVAILABLE",
+        message: "服务正在停机维护，请稍后重试。",
+        statusCode: 503,
+        retryable: true,
+      });
+    }
+    await next();
+  });
 
   app.onError((err, c) => {
     if (err instanceof AppError) {
@@ -407,7 +439,6 @@ export function createServerApp(
   // Tenant-scoped business routes
   app.post("/api/v1/intake-drafts/from-image", async (c) => {
     const user = c.get("user");
-    const tenant = tenantPool.get(user.id);
     const formData = await c.req.formData();
     const file = formData.get("file");
     if (!(file instanceof File)) {
@@ -422,174 +453,216 @@ export function createServerApp(
       sourceType: formData.get("sourceType") ?? undefined,
     });
 
-    if (!tenant.hasPersonalApiKey()) {
-      quotaService.consumeSharedQuota(user, "vision");
-    }
-
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const draft = await tenant.intakeService.createDraftFromImage({
-      bytes,
-      declaredMimeType: file.type || undefined,
-      sourceType: meta.sourceType,
+    const draft = await tenantPool.withTenant(user.id, async (tenant) => {
+      if (!tenant.hasPersonalApiKey()) {
+        quotaService.consumeSharedQuota(user, "vision");
+      }
+
+      return tenant.intakeService.createDraftFromImage({
+        bytes,
+        declaredMimeType: file.type || undefined,
+        sourceType: meta.sourceType,
+      });
     });
 
     return c.json({ draft }, 201);
   });
 
-  app.get("/api/v1/intake-drafts/:id", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
-    const draft = tenant.intakeService.getDraft(c.req.param("id"));
+  app.get("/api/v1/intake-drafts/:id", async (c) => {
+    const draft = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.intakeService.getDraft(c.req.param("id")),
+    );
     return c.json({ draft });
   });
 
   app.post("/api/v1/intake-drafts/:id/confirm", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const result = tenant.intakeService.confirmDraft(c.req.param("id"), body);
+    const result = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.intakeService.confirmDraft(c.req.param("id"), body),
+    );
     return c.json(result);
   });
 
-  app.get("/api/v1/inventory", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
+  app.get("/api/v1/inventory", async (c) => {
     const query = c.req.query();
-    const items = tenant.inventoryService.list({
-      query: query.query || undefined,
-      category: query.category || undefined,
-      location: (query.location as "fridge" | "freezer" | "pantry") || undefined,
-      status:
-        (query.status as "active" | "low" | "consumed" | "discarded") ||
-        undefined,
-      expiringWithinDays:
-        query.expiringWithinDays !== undefined
-          ? Number(query.expiringWithinDays)
-          : undefined,
-    });
+    const items = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.inventoryService.list({
+        query: query.query || undefined,
+        category: query.category || undefined,
+        location:
+          (query.location as "fridge" | "freezer" | "pantry") || undefined,
+        status:
+          (query.status as "active" | "low" | "consumed" | "discarded") ||
+          undefined,
+        expiringWithinDays:
+          query.expiringWithinDays !== undefined
+            ? Number(query.expiringWithinDays)
+            : undefined,
+      }),
+    );
     return c.json({ items });
   });
 
   app.post("/api/v1/inventory", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const item = tenant.inventoryService.create(body);
+    const item = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.inventoryService.create(body),
+    );
     return c.json({ item }, 201);
   });
 
   app.patch("/api/v1/inventory/:id", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const item = tenant.inventoryService.update(c.req.param("id"), body);
+    const item = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.inventoryService.update(c.req.param("id"), body),
+    );
     return c.json({ item });
   });
 
-  app.delete("/api/v1/inventory/:id", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
-    tenant.inventoryService.delete(c.req.param("id"));
+  app.delete("/api/v1/inventory/:id", async (c) => {
+    await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.inventoryService.delete(c.req.param("id")),
+    );
     return c.json({ deleted: true });
   });
 
-  app.get("/api/v1/profile", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
-    const profile = tenant.profileService.get();
+  app.get("/api/v1/profile", async (c) => {
+    const profile = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.profileService.get(),
+    );
     return c.json({ profile });
   });
 
   app.put("/api/v1/profile", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const profile = tenant.profileService.update(body);
+    const profile = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.profileService.update(body),
+    );
     return c.json({ profile });
   });
 
-  app.get("/api/v1/meal-logs", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
+  app.get("/api/v1/meal-logs", async (c) => {
     const query = c.req.query();
-    const logs = tenant.mealLogService.listRecent({
-      days: query.days !== undefined ? Number(query.days) : undefined,
-      limit: query.limit !== undefined ? Number(query.limit) : undefined,
-    });
+    const logs = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.mealLogService.listRecent({
+        days: query.days !== undefined ? Number(query.days) : undefined,
+        limit: query.limit !== undefined ? Number(query.limit) : undefined,
+      }),
+    );
     return c.json({ logs });
   });
 
   app.post("/api/v1/meal-logs", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const log = tenant.mealLogService.create(body, "user");
+    const log = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.mealLogService.create(body, "user"),
+    );
     return c.json({ log }, 201);
   });
 
-  app.delete("/api/v1/meal-logs/:id", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
-    tenant.mealLogService.delete(c.req.param("id"));
+  app.delete("/api/v1/meal-logs/:id", async (c) => {
+    await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.mealLogService.delete(c.req.param("id")),
+    );
     return c.json({ deleted: true });
   });
 
-  app.get("/api/v1/conversations", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
+  app.get("/api/v1/conversations", async (c) => {
     const query = c.req.query();
-    const conversations = tenant.conversationService.listConversations({
-      includeArchived: query.includeArchived === "true" ? true : undefined,
-      archivedOnly: query.archivedOnly === "true" ? true : undefined,
-      limit: query.limit !== undefined ? Number(query.limit) : undefined,
-    });
+    const conversations = await tenantPool.withTenant(
+      c.get("user").id,
+      (tenant) =>
+        tenant.conversationService.listConversations({
+          includeArchived: query.includeArchived === "true" ? true : undefined,
+          archivedOnly: query.archivedOnly === "true" ? true : undefined,
+          limit: query.limit !== undefined ? Number(query.limit) : undefined,
+        }),
+    );
     return c.json({ conversations });
   });
 
   app.post("/api/v1/conversations", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     let body: Record<string, unknown> = {};
     try {
       body = (await c.req.json()) as Record<string, unknown>;
     } catch {
       body = {};
     }
-    const created = tenant.conversationService.createConversation(body);
+    const created = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.conversationService.createConversation(body),
+    );
     return c.json(created, 201);
   });
 
-  app.get("/api/v1/conversations/:id", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
-    const detail = tenant.conversationService.getConversationDetail(
-      c.req.param("id"),
+  app.get("/api/v1/conversations/:id", async (c) => {
+    const detail = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.conversationService.getConversationDetail(c.req.param("id")),
     );
     return c.json(detail);
   });
 
   app.patch("/api/v1/conversations/:id", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const conversation = tenant.conversationService.updateConversation(
-      c.req.param("id"),
-      body,
+    const conversation = await tenantPool.withTenant(
+      c.get("user").id,
+      (tenant) =>
+        tenant.conversationService.updateConversation(c.req.param("id"), body),
     );
     return c.json({ conversation });
   });
 
-  app.delete("/api/v1/conversations/:id", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
-    tenant.conversationService.deleteConversation(c.req.param("id"));
+  app.delete("/api/v1/conversations/:id", async (c) => {
+    await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.conversationService.deleteConversation(c.req.param("id")),
+    );
     return c.json({ deleted: true });
   });
 
   app.patch("/api/v1/conversations/:id/working-context", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const workingContext = tenant.conversationService.patchWorkingContext(
-      c.req.param("id"),
-      body,
+    const workingContext = await tenantPool.withTenant(
+      c.get("user").id,
+      (tenant) =>
+        tenant.conversationService.patchWorkingContext(c.req.param("id"), body),
     );
     return c.json({ workingContext });
   });
 
   app.post("/api/v1/conversations/:id/messages", async (c) => {
     const user = c.get("user");
-    const tenant = tenantPool.get(user.id);
     const conversationId = c.req.param("id");
     const rawBody = await c.req.json();
     const { content } = SendMessageInputSchema.parse(rawBody);
-    tenant.conversationService.getConversationDetail(conversationId);
 
-    if (!tenant.hasPersonalApiKey()) {
-      quotaService.consumeSharedQuota(user, "chat");
+    const lease = tenantPool.acquire(user.id);
+    const { tenant } = lease;
+    try {
+      tenant.conversationService.getConversationDetail(conversationId);
+      if (tenant.agentService.isConversationBusy(conversationId)) {
+        throw new AppError({
+          code: "CONVERSATION_BUSY",
+          message: "当前会话正在生成回复，请等待本轮完成后再发送。",
+          statusCode: 409,
+          retryable: true,
+        });
+      }
+
+      if (!tenant.hasPersonalApiKey()) {
+        quotaService.consumeSharedQuota(user, "chat");
+      }
+    } catch (err) {
+      lease.release();
+      throw err;
+    }
+
+    const sseController = new AbortController();
+    activeSseControllers.add(sseController);
+    const onClientAbort = () => sseController.abort();
+    if (c.req.raw.signal.aborted) {
+      sseController.abort();
+    } else {
+      c.req.raw.signal.addEventListener("abort", onClientAbort, { once: true });
     }
 
     return streamSSE(c, async (stream) => {
@@ -606,7 +679,7 @@ export function createServerApp(
       try {
         await tenant.agentService.sendMessage(conversationId, content, {
           onEvent: (ev) => enqueue(ev.type, ev),
-          signal: c.req.raw.signal,
+          signal: sseController.signal,
         });
         await Promise.all(eventQueue);
       } catch (err) {
@@ -636,67 +709,107 @@ export function createServerApp(
             retryable: appErr.retryable,
           }),
         });
+      } finally {
+        c.req.raw.signal.removeEventListener("abort", onClientAbort);
+        activeSseControllers.delete(sseController);
+        lease.release();
       }
     });
   });
 
   app.post("/api/v1/pending-actions/:id/decision", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     const body = await c.req.json();
-    const output = tenant.pendingActionService.decide(c.req.param("id"), body);
+    const output = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.pendingActionService.decide(c.req.param("id"), body),
+    );
     return c.json(output);
   });
 
-  app.get("/api/v1/settings/provider", (c) => {
+  app.get("/api/v1/settings/provider", async (c) => {
     const user = c.get("user");
-    const tenant = tenantPool.get(user.id);
-    const personalView = tenant.personalProviderSettingsService.getView();
-    const hasSharedKey =
-      sharedProviderSettingsService.getView().apiKeyConfigured;
-    const quota = quotaService.getQuotaStatus({
-      user,
-      hasPersonalKey: tenant.hasPersonalApiKey(),
-      hasSharedKey,
+    const settings = await tenantPool.withTenant(user.id, (tenant) => {
+      const personalView = tenant.personalProviderSettingsService.getView();
+      const hasSharedKey =
+        sharedProviderSettingsService.getView().apiKeyConfigured;
+      const quota = quotaService.getQuotaStatus({
+        user,
+        hasPersonalKey: tenant.hasPersonalApiKey(),
+        hasSharedKey,
+      });
+      return { ...personalView, quota };
     });
-    return c.json({ settings: { ...personalView, quota } });
+    return c.json({ settings });
   });
 
   app.put("/api/v1/settings/provider", async (c) => {
     const user = c.get("user");
-    const tenant = tenantPool.get(user.id);
     const body = await c.req.json();
-    const personalView = tenant.personalProviderSettingsService.update(body);
-    const hasSharedKey =
-      sharedProviderSettingsService.getView().apiKeyConfigured;
-    const quota = quotaService.getQuotaStatus({
-      user,
-      hasPersonalKey: tenant.hasPersonalApiKey(),
-      hasSharedKey,
+    const settings = await tenantPool.withTenant(user.id, (tenant) => {
+      const personalView = tenant.personalProviderSettingsService.update(body);
+      const hasSharedKey =
+        sharedProviderSettingsService.getView().apiKeyConfigured;
+      const quota = quotaService.getQuotaStatus({
+        user,
+        hasPersonalKey: tenant.hasPersonalApiKey(),
+        hasSharedKey,
+      });
+      return { ...personalView, quota };
     });
-    return c.json({ settings: { ...personalView, quota } });
+    return c.json({ settings });
   });
 
-  app.get("/api/v1/privacy/receipts", (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
-    const stats = tenant.intakeService.getReceiptStorageStats();
+  app.get("/api/v1/privacy/receipts", async (c) => {
+    const stats = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.intakeService.getReceiptStorageStats(),
+    );
     return c.json({ stats });
   });
 
   app.post("/api/v1/privacy/receipts/purge", async (c) => {
-    const tenant = tenantPool.get(c.get("user").id);
     let body: Record<string, unknown> = {};
     try {
       body = (await c.req.json()) as Record<string, unknown>;
     } catch {
       body = {};
     }
-    const result = await tenant.intakeService.purgeReceiptImages(body);
+    const result = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.intakeService.purgeReceiptImages(body),
+    );
     return c.json(result);
   });
 
   if (options.webDistDir) {
     mountStaticWebDist(app, options.webDistDir);
   }
+
+  const closeResources = () => {
+    if (closed) return;
+    closed = true;
+    tenantPool.closeAll();
+    controlDb.close();
+  };
+
+  let shutdownPromise: Promise<void> | null = null;
+  const beginShutdown = (graceMs = 10_000): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      draining = true;
+      for (const controller of activeSseControllers) {
+        controller.abort();
+      }
+      await tenantPool.waitForIdle(graceMs);
+      closeResources();
+    })();
+    return shutdownPromise;
+  };
+
+  const runMaintenanceSweep = () => {
+    const nowMs = clock.now().getTime();
+    const evictedTenants = tenantPool.evictIdle(nowMs);
+    const cutoffIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+    const purgedSessions = controlRepo.deleteExpiredSessions(cutoffIso);
+    return { evictedTenants, purgedSessions };
+  };
 
   return {
     app,
@@ -707,10 +820,10 @@ export function createServerApp(
     quotaService,
     adminService,
     tenantPool,
-    close: () => {
-      tenantPool.closeAll();
-      controlDb.close();
-    },
+    logSink,
+    runMaintenanceSweep,
+    beginShutdown,
+    close: closeResources,
   };
 }
 

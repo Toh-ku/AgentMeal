@@ -110,8 +110,21 @@ export interface TenantRuntime {
   readonly pendingActionService: PendingActionService;
   readonly agentService: AgentService;
   hasPersonalApiKey: () => boolean;
+  hasEffectiveApiKey: () => boolean;
   lastAccessedAt: number;
   close: () => void;
+}
+
+export interface TenantLease {
+  readonly tenant: TenantRuntime;
+  release: () => void;
+}
+
+interface PoolEntry {
+  runtime: TenantRuntime;
+  inFlight: number;
+  pendingClose: boolean;
+  closed: boolean;
 }
 
 export interface TenantRuntimePoolOptions {
@@ -129,7 +142,9 @@ export interface TenantRuntimePoolOptions {
 }
 
 export class TenantRuntimePool {
-  private readonly cache = new Map<string, TenantRuntime>();
+  private readonly cache = new Map<string, PoolEntry>();
+  private readonly detached = new Set<PoolEntry>();
+  private readonly idleWaiters: Array<() => void> = [];
   private readonly maxActiveTenants: number;
   private readonly idleTimeoutMs: number;
 
@@ -148,7 +163,22 @@ export class TenantRuntimePool {
     return this.cache.size;
   }
 
-  get(userId: string): TenantRuntime {
+  get detachedCount(): number {
+    return this.detached.size;
+  }
+
+  getInFlightCount(): number {
+    let total = 0;
+    for (const entry of this.cache.values()) {
+      total += entry.inFlight;
+    }
+    for (const entry of this.detached) {
+      total += entry.inFlight;
+    }
+    return total;
+  }
+
+  private getOrCreateEntry(userId: string): PoolEntry {
     assertSafeUserId(userId);
     const nowMs = this.options.clock.now().getTime();
     this.evictIdle(nowMs);
@@ -157,44 +187,155 @@ export class TenantRuntimePool {
     if (existing) {
       // Refresh LRU position
       this.cache.delete(userId);
-      existing.lastAccessedAt = nowMs;
+      existing.runtime.lastAccessedAt = nowMs;
       this.cache.set(userId, existing);
       return existing;
     }
 
     if (this.cache.size >= this.maxActiveTenants) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey) {
-        this.evict(oldestKey);
-      }
+      this.evictOldestIdle();
     }
 
-    const runtime = this.createRuntime(userId, nowMs);
-    this.cache.set(userId, runtime);
-    return runtime;
+    const entry: PoolEntry = {
+      runtime: this.createRuntime(userId, nowMs),
+      inFlight: 0,
+      pendingClose: false,
+      closed: false,
+    };
+    this.cache.set(userId, entry);
+    return entry;
   }
 
-  evict(userId: string): void {
+  get(userId: string): TenantRuntime {
+    return this.getOrCreateEntry(userId).runtime;
+  }
+
+  acquire(userId: string): TenantLease {
+    const entry = this.getOrCreateEntry(userId);
+    entry.inFlight += 1;
+    let released = false;
+
+    return {
+      tenant: entry.runtime,
+      release: () => {
+        if (released) return;
+        released = true;
+        entry.inFlight = Math.max(0, entry.inFlight - 1);
+        entry.runtime.lastAccessedAt = this.options.clock.now().getTime();
+
+        if (entry.inFlight === 0) {
+          if (entry.pendingClose) {
+            this.detached.delete(entry);
+            this.closeEntryOnce(entry);
+          } else if (this.cache.size > this.maxActiveTenants) {
+            this.evictOldestIdle();
+          }
+        }
+
+        this.notifyIdleIfZero();
+      },
+    };
+  }
+
+  async withTenant<T>(
+    userId: string,
+    fn: (tenant: TenantRuntime) => Promise<T> | T,
+  ): Promise<T> {
+    const lease = this.acquire(userId);
+    try {
+      return await fn(lease.tenant);
+    } finally {
+      lease.release();
+    }
+  }
+
+  evict(userId: string): boolean {
     const existing = this.cache.get(userId);
-    if (!existing) return;
+    if (!existing) return false;
     this.cache.delete(userId);
-    existing.close();
+    if (existing.inFlight > 0) {
+      existing.pendingClose = true;
+      this.detached.add(existing);
+      return true;
+    }
+    this.closeEntryOnce(existing);
+    return true;
   }
 
-  evictIdle(nowMs: number = this.options.clock.now().getTime()): void {
-    for (const [uid, runtime] of this.cache) {
-      if (nowMs - runtime.lastAccessedAt > this.idleTimeoutMs) {
+  evictIdle(nowMs: number = this.options.clock.now().getTime()): number {
+    let evicted = 0;
+    for (const [uid, entry] of this.cache) {
+      if (
+        entry.inFlight === 0 &&
+        nowMs - entry.runtime.lastAccessedAt > this.idleTimeoutMs
+      ) {
         this.cache.delete(uid);
-        runtime.close();
+        this.closeEntryOnce(entry);
+        evicted += 1;
       }
     }
+    return evicted;
+  }
+
+  waitForIdle(timeoutMs: number): Promise<boolean> {
+    if (this.getInFlightCount() === 0) {
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      const onIdle = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        const idx = this.idleWaiters.indexOf(onIdle);
+        if (idx >= 0) {
+          this.idleWaiters.splice(idx, 1);
+        }
+        resolve(this.getInFlightCount() === 0);
+      }, Math.max(0, timeoutMs));
+      timer.unref?.();
+      this.idleWaiters.push(onIdle);
+    });
   }
 
   closeAll(): void {
-    for (const runtime of this.cache.values()) {
-      runtime.close();
+    for (const entry of this.cache.values()) {
+      this.closeEntryOnce(entry);
     }
     this.cache.clear();
+    for (const entry of this.detached) {
+      this.closeEntryOnce(entry);
+    }
+    this.detached.clear();
+    while (this.idleWaiters.length > 0) {
+      const waiter = this.idleWaiters.shift();
+      waiter?.();
+    }
+  }
+
+  private evictOldestIdle(): boolean {
+    for (const [uid, entry] of this.cache) {
+      if (entry.inFlight === 0) {
+        this.cache.delete(uid);
+        this.closeEntryOnce(entry);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private closeEntryOnce(entry: PoolEntry): void {
+    if (entry.closed) return;
+    entry.closed = true;
+    entry.runtime.close();
+  }
+
+  private notifyIdleIfZero(): void {
+    if (this.getInFlightCount() !== 0) return;
+    while (this.idleWaiters.length > 0) {
+      const waiter = this.idleWaiters.shift();
+      waiter?.();
+    }
   }
 
   private createRuntime(userId: string, nowMs: number): TenantRuntime {
@@ -322,6 +463,13 @@ export class TenantRuntimePool {
       pendingActionService,
       agentService,
       hasPersonalApiKey: () => effectiveSecretStore.hasPersonalApiKey(),
+      hasEffectiveApiKey: () => {
+        const eff = effectiveSecretStore.getProviderSettings();
+        return Boolean(
+          (eff?.apiKey && eff.apiKey.trim().length > 0) ||
+            (eff?.visionApiKey && eff.visionApiKey.trim().length > 0),
+        );
+      },
       lastAccessedAt: nowMs,
       close: () => sqlite.close(),
     };
