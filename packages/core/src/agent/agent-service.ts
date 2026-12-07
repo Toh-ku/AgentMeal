@@ -21,7 +21,7 @@ import type {
   IdGenerator,
 } from "../ports/index.js";
 import type { ProfileService } from "../profile/profile-service.js";
-import { checkAllergens } from "../security/allergen-guard.js";
+import { checkAllergensInReplyText } from "../security/allergen-guard.js";
 import { redact, redactString } from "../security/redact.js";
 import { createAgentTools } from "./tool-handlers.js";
 
@@ -151,7 +151,10 @@ export class AgentService {
       }
 
       let finalAssistantText = redactString(turnResult.assistantText);
-      const textCheck = checkAllergens(profile.allergens, finalAssistantText);
+      const textCheck = checkAllergensInReplyText(
+        profile.allergens,
+        finalAssistantText,
+      );
       if (textCheck.blocked) {
         const matchedSummary = textCheck.matches
           .map((m) => `${m.allergen}(${m.matchedTerm})`)
@@ -162,7 +165,10 @@ export class AgentService {
           actor: "system",
           entityType: "Conversation",
           entityId: conversationId,
-          payload: redact({ matches: textCheck.matches }),
+          payload: redact({
+            matches: textCheck.matches,
+            matchedClauseIndexes: textCheck.matchedClauseIndexes,
+          }),
           createdAt: this.clock.now().toISOString(),
         });
         const warning = `\n\n[安全警告] 检测到回复中提及您的已知过敏原（${matchedSummary}），已拦截相关执行提案，请勿食用或替换该食材。`;
