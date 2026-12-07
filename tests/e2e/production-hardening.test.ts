@@ -163,7 +163,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
       expiresAt: "2026-12-02T00:00:00.000Z",
       revokedAt: null,
     });
-    const sweep = ctx.runMaintenanceSweep();
+    const sweep = await ctx.runMaintenanceSweep();
     expect(sweep.purgedSessions).toBeGreaterThanOrEqual(1);
 
     // Graceful shutdown sets draining 503 while keeping /api/v1/health 200

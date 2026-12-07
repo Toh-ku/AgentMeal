@@ -401,8 +401,11 @@ export class IntakeService {
 
   async purgeReceiptImages(
     rawInput: Partial<PurgeReceiptsInput> = {},
+    options?: { actor?: "user" | "system"; includeCancelled?: boolean },
   ): Promise<PurgeReceiptsOutput> {
     const input = PurgeReceiptsInputSchema.parse(rawInput);
+    const actor = options?.actor ?? "user";
+    const includeCancelled = options?.includeCancelled ?? input.includeFailed;
     const now = this.clock.now();
     const nowMs = now.getTime();
     const nowIso = now.toISOString();
@@ -418,10 +421,10 @@ export class IntakeService {
       if (!latestDraft || latestDraft.status === "pending_review") {
         continue;
       }
-      if (
-        (latestDraft.status === "failed" || latestDraft.status === "cancelled") &&
-        !input.includeFailed
-      ) {
+      if (latestDraft.status === "failed" && !input.includeFailed) {
+        continue;
+      }
+      if (latestDraft.status === "cancelled" && !includeCancelled) {
         continue;
       }
 
@@ -452,7 +455,7 @@ export class IntakeService {
       this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "receipt_images.purged",
-        actor: "user",
+        actor,
         entityType: "ReceiptImage",
         entityId: null,
         payload: redact({
@@ -460,6 +463,7 @@ export class IntakeService {
           freedBytes,
           olderThanDays: input.olderThanDays ?? null,
           includeFailed: input.includeFailed,
+          includeCancelled,
         }),
         createdAt: nowIso,
       });

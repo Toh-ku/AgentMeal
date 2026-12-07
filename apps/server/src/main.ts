@@ -57,16 +57,14 @@ const httpServer = serve(
 
 const MAINTENANCE_INTERVAL_MS = 5 * 60 * 1000;
 const maintenanceTimer = setInterval(() => {
-  try {
-    server.runMaintenanceSweep();
-  } catch (err) {
+  void server.runMaintenanceSweep().catch((err) => {
     server.logSink.write({
       level: "error",
       timestamp: new Date().toISOString(),
       code: "MAINTENANCE_SWEEP_ERROR",
       error: redact(err),
     });
-  }
+  });
 }, MAINTENANCE_INTERVAL_MS);
 maintenanceTimer.unref();
 

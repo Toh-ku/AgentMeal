@@ -46,6 +46,7 @@ import { RotatingFileLogSink, type LogSink } from "./rotating-log-sink.js";
 import {
   FilesystemTenantStorageInspector,
   TenantRuntimePool,
+  resolveTenantDir,
 } from "./tenant-pool.js";
 
 export type { LogSink } from "./rotating-log-sink.js";
@@ -81,6 +82,7 @@ export interface CreateServerAppOptions {
   sseKeepaliveMs?: number;
   jsonBodyLimitBytes?: number;
   uploadBodyLimitBytes?: number;
+  receiptRetentionDays?: number | null;
   authRateLimit?: Partial<RateLimitConfig>;
   bootstrapAdmin?: { username: string; password: string };
   visionProvider?: VisionIntakeProvider;
@@ -104,7 +106,11 @@ export interface ServerAppContext {
   adminService: AdminService;
   tenantPool: TenantRuntimePool;
   logSink: LogSink;
-  runMaintenanceSweep: () => { evictedTenants: number; purgedSessions: number };
+  runMaintenanceSweep: () => Promise<{
+    evictedTenants: number;
+    purgedSessions: number;
+    purgedReceipts: number;
+  }>;
   beginShutdown: (graceMs?: number) => Promise<void>;
   close: () => void;
 }
@@ -1059,12 +1065,54 @@ export function createServerApp(
     return shutdownPromise;
   };
 
-  const runMaintenanceSweep = () => {
+  const envRetentionRaw = process.env.AGENTMEAL_RECEIPT_RETENTION_DAYS?.trim();
+  const envRetentionDays =
+    envRetentionRaw && Number.isFinite(Number(envRetentionRaw))
+      ? Math.floor(Number(envRetentionRaw))
+      : null;
+  const receiptRetentionDays =
+    options.receiptRetentionDays !== undefined
+      ? options.receiptRetentionDays
+      : envRetentionDays;
+
+  const runMaintenanceSweep = async () => {
     const nowMs = clock.now().getTime();
     const evictedTenants = tenantPool.evictIdle(nowMs);
     const cutoffIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
     const purgedSessions = controlRepo.deleteExpiredSessions(cutoffIso);
-    return { evictedTenants, purgedSessions };
+    let purgedReceipts = 0;
+
+    if (receiptRetentionDays && receiptRetentionDays > 0) {
+      const users = controlRepo.listUsers();
+      for (const user of users) {
+        const tenantDir = resolveTenantDir(options.dataDir, user.id);
+        const tenantDbPath = path.resolve(tenantDir, "agentmeal.db");
+        if (!fs.existsSync(tenantDbPath)) {
+          continue;
+        }
+        const res = await tenantPool.withTenant(user.id, (tenant) =>
+          tenant.intakeService.purgeReceiptImages(
+            {
+              olderThanDays: receiptRetentionDays,
+              includeFailed: false,
+            },
+            { actor: "system", includeCancelled: true },
+          ),
+        );
+        purgedReceipts += res.purgedCount;
+      }
+      if (purgedReceipts > 0) {
+        logSink.write({
+          level: "info",
+          timestamp: clock.now().toISOString(),
+          code: "RECEIPT_RETENTION_PURGED",
+          message: `后台保留策略已自动清理超期小票原图`,
+          details: { purgedReceipts, retentionDays: receiptRetentionDays },
+        });
+      }
+    }
+
+    return { evictedTenants, purgedSessions, purgedReceipts };
   };
 
   return {
