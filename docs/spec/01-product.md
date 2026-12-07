@@ -1,6 +1,6 @@
 # 01. 产品规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0014](../adr/0014-account-self-service-client-compression-and-proactive-extensions.md)。
 
 ## 1. 要解决的问题
 

@@ -13,3 +13,10 @@
 | [0005](0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md) | 直接采用 Pi SDK（`pi-agent-core` + `pi-ai`）驱动 Agent Loop 与多厂商模型适配 | Accepted |
 | [0006](0006-single-process-tenant-per-directory-multi-user.md) | 统一为 MiniPC 单进程多用户物理分目录隔离架构（移除单机与 `--lan` 模式） | Accepted |
 | [0007](0007-chatgpt-inspired-mobile-first-web-ui-system.md) | 采用参考 ChatGPT 的极简全端 Web 设计系统与移动优先交互规范 | Accepted |
+| [0008](0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md) | 租户池引用计数保护、同会话串行锁与优雅停机机制 | Accepted |
+| [0009](0009-http-hardening-model-timeouts-and-sse-keepalive.md) | HTTP 入口防护、上游模型超时与 SSE 串行保活策略 | Accepted |
+| [0010](0010-quota-reservation-rollback-and-timezone-reset.md) | 共享配额预留-提交-失败回滚与本地时区切日策略 | Accepted |
+| [0011](0011-llm-context-summarizer-with-deterministic-fallback.md) | 启用 LLM 滚动摘要压缩器并保留确定性降级路径 | Accepted |
+| [0012](0012-allergen-text-guard-negation-disambiguation.md) | 过敏原文本层否定语境消歧与流式安全提示规范 | Accepted |
+| [0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md) | 原子化密钥存储、WAL 一致性热备与数据生命周期治理 | Accepted |
+| [0014](0014-account-self-service-client-compression-and-proactive-extensions.md) | 账号自助运维、客户端小票预压缩与主动提醒演进边界 | Accepted |
