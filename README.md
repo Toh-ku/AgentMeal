@@ -41,6 +41,9 @@ pnpm start
 | `AGENTMEAL_TRUST_PROXY` | 接入 Tunnel 必填 | 设为 `1`，用于识别 Cloudflare 传入的 `X-Forwarded-Proto: https`（自动下发 `Secure` Cookie）与 `CF-Connecting-IP`（登录/注册防爆破限流） |
 | `AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD` | 可选 | 首次启动自动创建首位管理员（密码 >= 8 位）；也可留空，首次打开网页通过表单初始化 |
 | `AGENTMEAL_MODEL_API_KEY` | 可选 | 管理员共享 DeepSeek Key 初始回退值；也可在登录后的「管理后台」直接配置保存 |
+| `AGENTMEAL_TIMEZONE` | 可选 | 每日共享配额切日时区（IANA 标识），默认 `Asia/Shanghai`（非法值安全回退 `UTC`） |
+| `AGENTMEAL_CHAT_TIMEOUT_MS` | 可选 | 对话单回合上游模型服务端硬超时（毫秒），默认 `90000`（90 秒） |
+| `AGENTMEAL_VISION_TIMEOUT_MS` | 可选 | 小票/截图视觉识别上游服务端硬超时（毫秒），默认 `60000`（60 秒） |
 
 Linux `systemd` 常驻示例（`/etc/systemd/system/agentmeal.service`）：
 
@@ -117,12 +120,12 @@ WantedBy=multi-user.target
 | [docs/spec/01-product.md](docs/spec/01-product.md) | 产品定位、目标用户、v1/v2 目标与非目标 |
 | [docs/spec/02-architecture.md](docs/spec/02-architecture.md) | 单进程物理分目录多用户架构、协议端点与存储方案 |
 | [docs/spec/03-security.md](docs/spec/03-security.md) | 信任边界、凭据/限流、隐私脱敏与失败降级 |
-| [docs/spec/04-delivery.md](docs/spec/04-delivery.md) | M0–M5 里程碑、测试策略与完整 E2E 验收场景表 |
+| [docs/spec/04-delivery.md](docs/spec/04-delivery.md) | M0–M6 里程碑、测试策略与完整 E2E 验收场景表 |
 | [docs/spec/05-agent-context.md](docs/spec/05-agent-context.md) | 四层上下文管理、Tool 契约、压缩策略与 `PendingAction` 状态机 |
 | [docs/spec/glossary.md](docs/spec/glossary.md) | 全局统一术语表 |
 | [docs/spec/open-questions.md](docs/spec/open-questions.md) | 已验证并关闭的技术决策记录（`Q01–Q04`） |
-| [docs/adr/README.md](docs/adr/README.md) | 架构决策记录（ADR 0001–0006） |
-| [docs/plans/README.md](docs/plans/README.md) | M1–M5 实施计划总表（Plan 001–007） |
+| [docs/adr/README.md](docs/adr/README.md) | 架构决策记录（ADR 0001–0014） |
+| [docs/plans/README.md](docs/plans/README.md) | M1–M6 实施计划总表（Plan 001–008） |
 | [docs/references.md](docs/references.md) | 参考与复用开源项目登记（含 Pi SDK） |
 | [AGENTS.md](AGENTS.md) | 面向人类与 Coding Agent 的协作规范与红线 |
 

@@ -183,11 +183,11 @@ pnpm exec playwright test
 
 ## 完成标准（Done criteria）
 
-- [ ] `node scripts/check-deps.mjs` 与 `node scripts/typecheck-all.mjs` 全部通过
-- [ ] 全量 Vitest（含新增单元测试与 `production-hardening.test.ts`）通过
-- [ ] `apps/web` Vite 生产构建 0 warning，且 Playwright 双浏览器 E2E 全绿
-- [ ] `docs/spec/02-architecture.md`、`03-security.md`、`04-delivery.md`、`README.md` 已同步更新且全仓 Markdown 0 断链
-- [ ] 已在 [docs/plans/README.md](README.md) 将 Plan 008 状态更新为 `DONE`
+- [x] `node scripts/check-deps.mjs` 与 `node scripts/typecheck-all.mjs` 全部通过
+- [x] 全量 Vitest（含新增单元测试与 `production-hardening.test.ts`）通过
+- [x] `apps/web` Vite 生产构建 0 warning，且 Playwright 双浏览器 E2E 全绿
+- [x] `docs/spec/02-architecture.md`、`03-security.md`、`04-delivery.md`、`README.md` 已同步更新且全仓 Markdown 0 断链
+- [x] 已在 [docs/plans/README.md](README.md) 将 Plan 008 状态更新为 `DONE`
 
 ## STOP 条件
 

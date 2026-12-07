@@ -100,6 +100,8 @@ describe("E2E-CONVERSATION-MGMT", () => {
       },
     );
     expect(secondMsgRes.status).toBe(200);
+    const secondEvents = parseSseEvents(await secondMsgRes.text());
+    expect(secondEvents.some((e) => e.type === "done")).toBe(true);
     const detailAfterSecond = (await (
       await ctx.request(`/api/v1/conversations/${conversation.id}`)
     ).json()) as { conversation: Conversation };
@@ -146,6 +148,8 @@ describe("E2E-CONVERSATION-MGMT", () => {
       },
     );
     expect(restoreViaMsgRes.status).toBe(200);
+    const restoreEvents = parseSseEvents(await restoreViaMsgRes.text());
+    expect(restoreEvents.some((e) => e.type === "done")).toBe(true);
     const activeAfterRestore = (await (
       await ctx.request("/api/v1/conversations")
     ).json()) as { conversations: Conversation[] };

@@ -21,6 +21,9 @@ export interface ScriptedAssistantTurn {
   textChunks?: string[];
   toolCalls?: ScriptedToolCall[];
   errorMessage?: string;
+  delayMs?: number;
+  hang?: boolean;
+  failAfterText?: string;
 }
 
 export type FakeTurnPlanner = (
@@ -62,9 +65,13 @@ export function createFakePiStreamFn(
 
     const stream = createAssistantMessageEventStream();
 
-    queueMicrotask(() => {
+    if (turn.hang) {
+      return stream;
+    }
+
+    const emitTurn = () => {
       const now = Date.now();
-      if (turn.errorMessage) {
+      if (turn.errorMessage && !turn.failAfterText) {
         const errMsg: AssistantMessage = {
           role: "assistant",
           content: [],
@@ -92,6 +99,32 @@ export function createFakePiStreamFn(
         timestamp: now,
       };
       stream.push({ type: "start", partial });
+
+      if (turn.failAfterText) {
+        const textIndex = content.length;
+        content.push({ type: "text", text: turn.failAfterText });
+        stream.push({
+          type: "text_start",
+          contentIndex: textIndex,
+          partial,
+        });
+        stream.push({
+          type: "text_delta",
+          contentIndex: textIndex,
+          delta: turn.failAfterText,
+          partial,
+        });
+        stream.push({
+          type: "error",
+          reason: "error",
+          error: {
+            ...partial,
+            stopReason: "error",
+            errorMessage: turn.errorMessage ?? "mid-stream error",
+          },
+        });
+        return;
+      }
 
       const chunks =
         turn.textChunks ?? (turn.text !== undefined ? [turn.text] : []);
@@ -156,7 +189,14 @@ export function createFakePiStreamFn(
         reason: stopReason,
         message: finalMsg,
       });
-    });
+    };
+
+    if (turn.delayMs && turn.delayMs > 0) {
+      const timer = setTimeout(emitTurn, turn.delayMs);
+      timer.unref?.();
+    } else {
+      queueMicrotask(emitTurn);
+    }
 
     return stream;
   };

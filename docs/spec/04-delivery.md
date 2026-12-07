@@ -12,6 +12,7 @@
 | **M3** | 发布就绪（v1 完成） | 补齐一键本地构建与启动脚本、原图清理与备份指南、可观测性脱敏日志、完整 `README.md` 与离线回归夹具 | 在干净环境按 `README.md` 5 分钟内完整跑通端到端主流程（已完成） |
 | **M4** | MiniPC 多用户内核与认证配额（v2） | 移除单机免登录与 `--lan` 模式；实现 `control.db`、首位管理员初始化、邀请码注册、`scrypt` 认证与滑窗限流、`TenantRuntimePool` 物理分目录隔离、共享 Key + 每日配额（可选 BYOK 覆盖）与后端多租户 E2E | 全部既有核心闭环 E2E 迁移适配通过，且多用户物理隔离、邀请码准入、配额拦截、BYOK 覆盖与管理员接口 E2E 全绿 |
 | **M5** | 终端免部署 PWA 与管理员轻运维（v2） | 实现前端登录/邀请码注册页、个人配额展示、管理员轻运维后台（邀请码/用户/磁盘/配额/共享 Key）、PWA `manifest.json`、浏览器多用户 E2E 与 MiniPC + Cloudflare Tunnel 部署指南 | 终端用户浏览器多用户闭环 Playwright E2E 通过，并在 MiniPC + Cloudflare Tunnel 架构指南下可完整自托管运行 |
+| **M6** | P0 生产加固（v0.2.1） | 落地 ADR 0008–0010：租户池引用计数租约、同会话并发锁（`409`）、停机排空与定时回收、HTTP 包体上限/安全头/同源校验、模型硬超时、SSE 串行保活、共享配额预留-失败回滚与 IANA 时区切日 | 全量既有单元/E2E/Playwright 回归通过，且新增 5 项生产加固 E2E 场景全绿 |
 
 每个里程碑在基线冻结后拆解为独立可执行的实施计划，放在 [`../plans/README.md`](../plans/README.md)。
 
@@ -57,3 +58,8 @@
 | `E2E-ADMIN-OPS` | 管理员调用 `/api/v1/admin/*`（普通用户调用返回 `403`）→ 查看用户列表与磁盘占用、调整用户配额、禁用账号后该用户会话立即失效 | M4 | `tests/e2e/admin-ops.test.ts` |
 | `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看剩余配额 → 管理员后台查看用量与禁用测试用户 | M5 | `tests/e2e/web-multi-user.spec.ts` |
 | `E2E-CONVERSATION-MGMT` | 创建默认标题对话并发送消息 → 标题按对话内容自动回写且 SSE `done` 返回新标题；支持手动重命名（后续消息不覆盖）、归档/取消归档列表过滤与级联删除对话 | M5 | `tests/e2e/conversation-management.test.ts` |
+| `E2E-TENANT-REFCOUNT-EVICT` | 慢对话进行中触发租户驱逐与 LRU 压力 → 在途请求 SQLite 不中断且结束后延迟关闭；停机排空期间新 API 返回 `503` 而健康检查保持 `200`，维护巡检清理过期会话 | M6 | `tests/e2e/production-hardening.test.ts` |
+| `E2E-CONVERSATION-BUSY-LOCK` | 同一会话并发发送两条消息 → 第二条立即返回 `409 CONVERSATION_BUSY`，不额外扣减配额且不污染对话历史 | M6 | `tests/e2e/production-hardening.test.ts` |
+| `E2E-HTTP-BODY-LIMIT-AND-ORIGIN` | 超限 JSON（>1MB）与超限上传（>11MB）返回 `413 PAYLOAD_TOO_LARGE`；跨站 `Origin` 与 `Sec-Fetch-Site: cross-site` 写请求返回 `403 FORBIDDEN`；全站携带安全响应头 | M6 | `tests/e2e/production-hardening.test.ts` |
+| `E2E-QUOTA-ROLLBACK-AND-TIMEZONE` | 非法图片不扣视觉配额、上游报错/超时自动回滚预留配额、产出部分内容后中断不回滚；按 `Asia/Shanghai` 零点准确重置每日配额 | M6 | `tests/e2e/production-hardening.test.ts` |
+| `E2E-MODEL-TIMEOUT-AND-SSE-KEEPALIVE` | 慢响应期间 SSE 定期下发 `: ping` 保活帧且正常完成；挂死上游触达服务端 `chatTimeoutMs` 后返回 `MODEL_TIMEOUT` 并回滚共享配额 | M6 | `tests/e2e/production-hardening.test.ts` |

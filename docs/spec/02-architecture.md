@@ -74,7 +74,8 @@ flowchart LR
   POOL -->|"userId=usr_b"| UB[("users/usr_b/\nagentmeal.db + receipts/ + secrets.json")]
 ```
 
-- **模型凭据与配额解析顺序：** 租户发起对话或小票识别前，优先读取 `<DATA_DIR>/users/<userId>/secrets.json`（若用户配置了个人 BYOK Key，直接走个人 Key 且不扣共享配额）；否则读取 `<DATA_DIR>/secrets.json` 管理员共享 Key，并先经 `control.db` 检查及原子扣减该用户的当日 `chat` 或 `vision` 配额。
+- **模型凭据与配额解析顺序：** 租户发起对话或小票识别前，优先读取 `<DATA_DIR>/users/<userId>/secrets.json`（若用户配置了个人 BYOK Key，直接走个人 Key 且不扣共享配额）；否则在完成本地前置校验（会话锁、图片大小/魔数与有效 Key）后，先经 `control.db` 按配置时区（默认 `Asia/Shanghai`）原子预留当日 `chat` 或 `vision` 配额；若上游模型失败/超时且未产出有效结果则自动补偿回滚。
+- **租户池引用计数与优雅停机：** `TenantRuntimePool` 为每笔在途请求签发租约（`inFlight` 引用计数），被 LRU 挤出、空闲回收或管理员禁用时延迟关闭活跃 SQLite 连接，待在途请求归零后释放；`apps/server` 收到 `SIGINT` / `SIGTERM` 后拒绝新业务请求（`503 SERVICE_UNAVAILABLE`）、中止活跃 SSE 并排空在途租约后再安全关库，同时由后台定时器每 5 分钟清理空闲租户与过期会话。
 - **首位管理员初始化：** 通过环境变量（`AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD`）或初始化命令创建首位管理员账号，管理员登录即可使用全部饮食功能并进入管理后台签发邀请码。
 
 ## 2. 进程与运行单元
@@ -124,7 +125,7 @@ packages/
 | `GET / PUT /api/v1/profile` | 读取与更新用户画像（过敏原、忌口、厨具、常备调料等） | 过敏原变更写入审计事件 |
 | `GET / POST / DELETE /api/v1/meal-logs` | 查询、手动补录或撤销近期餐食记录 | 供近期去重与历史复盘 |
 | `GET / POST /api/v1/conversations`、`PATCH / DELETE /api/v1/conversations/:id` | 创建、列出（支持过滤归档）、重命名、归档/取消归档与删除对话会话 | 自动初始化空 `WorkingContext`；首轮发送消息后按对话内容自动回写默认标题；删除时级联清理消息、工作记忆、摘要与待确认动作 |
-| `POST /api/v1/conversations/:id/messages` | 发送用户消息并建立 SSE 流返回推理、Tool 事件与回答 | 同步返回新生成的 `PendingAction` 列表 |
+| `POST /api/v1/conversations/:id/messages` | 发送用户消息并建立 SSE 流返回推理、Tool 事件与回答 | 同会话并发发送快速返回 `409 CONVERSATION_BUSY`；严格串行写队列 + 每 20s `: ping` 保活；同步返回新生成的 `PendingAction` 列表 |
 | `PATCH /api/v1/conversations/:id/working-context` | 用户在 UI 上手动清除或编辑当前当餐约束标签 | 立即生效于下一轮上下文拼装 |
 | `POST /api/v1/pending-actions/:id/decision` | 用户批准（`approve`）或拒绝（`reject`）待确认动作 | 批准时支持附带微调参数；单事务执行并幂等 |
 | `GET / PUT /api/v1/settings/provider` | 配置个人可选 BYOK 模型 Provider（`chatModel` / `visionModel` 独立配置，默认 DeepSeek） | 永不回传明文 API Key；同时返回当前处于「个人 Key」还是「系统共享配额（今日剩余 X/Y）」 |

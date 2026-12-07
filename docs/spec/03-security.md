@@ -8,7 +8,7 @@ AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收
 
 | 边界（从 → 到） | 必须强制执行的规则 |
 | --- | --- |
-| 浏览器客户端 / Cloudflare Tunnel → `apps/server` | `apps/server` 始终仅监听 `127.0.0.1:3000`，由 `cloudflared` 隧道接入公网并终止 TLS；除 `/api/v1/health` 与 `/api/v1/auth/*` 外，所有业务端点强制校验有效会话 Cookie（启用 `AGENTMEAL_TRUST_PROXY=1` 时识别 `X-Forwarded-Proto` 自动加 `Secure` Cookie，并按 `CF-Connecting-IP` 对登录/注册实施滑动窗口防暴力破解限流 `429`）；所有请求体经 Zod 校验；图片校验魔数与 10MB 上限。 |
+| 浏览器客户端 / Cloudflare Tunnel → `apps/server` | `apps/server` 始终仅监听 `127.0.0.1:3000`，由 `cloudflared` 隧道接入公网并终止 TLS；全站下发 `CSP`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin` 安全头；HTTP 层强制请求体硬上限（默认 JSON `1MB`、小票上传 `11MB`，超限返回 `413`）；对写操作方法校验同源 `Origin`（及 `Sec-Fetch-Site: cross-site` 拦截返回 `403`）；除 `/api/v1/health` 与 `/api/v1/auth/*` 外，所有业务端点强制校验有效会话 Cookie（启用 `AGENTMEAL_TRUST_PROXY=1` 时识别 `X-Forwarded-Proto` 自动加 `Secure` Cookie，并按 `CF-Connecting-IP` 对登录/注册实施滑动窗口防暴力破解限流 `429`）；所有请求体经 Zod 校验；图片校验魔数与 10MB 上限。 |
 | 租户隔离（用户 A → 用户 B） | 每个已认证请求仅能通过会话中的 `userId`（严格匹配 `^usr_[a-f0-9]{16}$`）路由到其专属目录 `<DATA_DIR>/users/<userId>/`，从物理存储层杜绝跨用户读取库存、小票原图、过敏原或对话；管理员接口 `/api/v1/admin/*` 强校验 `role === "admin"` 且普通用户无法查看或回读管理员共享 API Key。 |
 | `apps/web` → 敏感配置 | 最小权限暴露：前端永远无法回读明文外部模型 API Key 或用户密码哈希，严禁写入 `localStorage`/`sessionStorage`；普通用户看不到管理员共享 Key（连掩码也不暴露），仅见剩余共享配额或个人 BYOK 状态。 |
 | 外部 VLM / LLM 返回 → `packages/core` | 外部模型返回（包括小票 JSON、Tool Call 参数、摘要 JSON 与自然语言回复）**一律视为不可信输入**，必须经 Zod Schema 严格校验；VLM 小票识别结果只落为 `IntakeDraft`，模型发起的持久写操作只落为 `PendingAction`；解析失败或触发过敏原红线时走安全降级，绝不自动放行。 |
@@ -32,7 +32,7 @@ AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收
 | 推荐菜品或待确认动作命中 `UserProfile.allergens` | 核心层确定性校验拦截对应 `PendingAction`（拒绝创建或标记拦截），并在回复中显著提示命中过敏原，同时写入 `AuditEvent`。 |
 | 上下文摘要压缩失败或返回非法结构 | 保留上一版有效 `ContextSummary`，退化为按 Token 预算保留最近窗口原始消息，绝不覆盖旧摘要或丢弃 L1/L2/L3 约束。 |
 | `apps/server` 在流式对话或确认动作途中异常退出 | SQLite 事务保证原子性，未提交事务自动回滚；草稿与 `PendingAction` 状态在重启后仍保持一致；重启后前端重发确认请求受幂等键保护不重复扣减库存。 |
-| 外部模型网络断开、配额耗尽或超出用户每日共享配额 | 仅对话推理与图片识别降级不可用并清晰提示（超共享配额时引导次日重置或填写个人 BYOK Key）；本地库存管理、手动入库、画像编辑与餐史查阅保持 100% 可用。 |
+| 外部模型网络断开、超时、配额耗尽或超出用户每日共享配额 | 对话与视觉调用均受服务端硬超时保护（默认 `90s` / `60s`，超时返回 `MODEL_TIMEOUT` / `VLM_TIMEOUT`）；未产出有效结果的上游失败自动回滚本次预留的共享配额；超配额时清晰引导按配置时区次日重置或填写个人 BYOK Key；本地库存、手动入库、画像与餐史保持 100% 可用。 |
 | 管理员禁用某用户账号或会话过期 | 立即吊销该用户所有活跃会话并释放其租户句柄，后续请求统一返回 `401 UNAUTHORIZED` 或 `403 FORBIDDEN`，其独立目录数据保留待管理员按需导出或清理。 |
 
 ## 4. 审计与日志
