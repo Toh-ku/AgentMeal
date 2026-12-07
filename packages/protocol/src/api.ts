@@ -194,6 +194,7 @@ export const QuotaStatusViewSchema = z.object({
   dailyVisionLimit: z.number().int().min(0),
   dailyVisionUsed: z.number().int().min(0),
   resetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  timezone: z.string().min(1),
 });
 export type QuotaStatusView = z.infer<typeof QuotaStatusViewSchema>;
 

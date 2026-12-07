@@ -224,6 +224,15 @@ export class SqliteControlRepository implements ControlRepository {
       .run(revokedAt, userId);
   }
 
+  deleteExpiredSessions(cutoffIso: string): number {
+    const res = this.controlDb.db
+      .prepare(
+        "DELETE FROM sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)",
+      )
+      .run(cutoffIso, cutoffIso);
+    return Number(res.changes);
+  }
+
   createInvite(invite: InviteCode): InviteCode {
     this.controlDb.db
       .prepare(
@@ -331,6 +340,31 @@ export class SqliteControlRepository implements ControlRepository {
            vision_count = vision_count + excluded.vision_count`,
       )
       .run(userId, usageDate, chatDelta, visionDelta);
+    return this.getDailyQuotaUsage(userId, usageDate);
+  }
+
+  decrementDailyQuotaUsage(
+    userId: string,
+    usageDate: string,
+    kind: "chat" | "vision",
+  ): DailyQuotaUsage {
+    if (kind === "chat") {
+      this.controlDb.db
+        .prepare(
+          `UPDATE quota_usage_daily
+           SET chat_count = MAX(0, chat_count - 1)
+           WHERE user_id = ? AND usage_date = ?`,
+        )
+        .run(userId, usageDate);
+    } else {
+      this.controlDb.db
+        .prepare(
+          `UPDATE quota_usage_daily
+           SET vision_count = MAX(0, vision_count - 1)
+           WHERE user_id = ? AND usage_date = ?`,
+        )
+        .run(userId, usageDate);
+    }
     return this.getDailyQuotaUsage(userId, usageDate);
   }
 

@@ -105,6 +105,7 @@ export interface VisionIntakeProvider {
     bytes: Uint8Array;
     mimeType: "image/jpeg" | "image/png" | "image/webp";
     sourceType: ReceiptSourceType;
+    signal?: AbortSignal;
   }): Promise<unknown>;
 }
 
@@ -234,6 +235,7 @@ export interface ControlRepository {
   findSessionByTokenHash(tokenHash: string): StoredSessionRecord | null;
   revokeSessionByTokenHash(tokenHash: string, revokedAt: string): void;
   revokeAllSessionsForUser(userId: string, revokedAt: string): void;
+  deleteExpiredSessions(cutoffIso: string): number;
 
   createInvite(invite: InviteCode): InviteCode;
   findInviteByCode(code: string): InviteCode | null;
@@ -245,6 +247,11 @@ export interface ControlRepository {
   getDailyQuotaUsage(userId: string, usageDate: string): DailyQuotaUsage;
   listDailyQuotaUsageByDate(usageDate: string): DailyQuotaUsage[];
   incrementDailyQuotaUsage(
+    userId: string,
+    usageDate: string,
+    kind: "chat" | "vision",
+  ): DailyQuotaUsage;
+  decrementDailyQuotaUsage(
     userId: string,
     usageDate: string,
     kind: "chat" | "vision",

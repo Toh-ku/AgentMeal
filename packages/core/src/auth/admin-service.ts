@@ -21,11 +21,16 @@ import type {
 } from "../ports/index.js";
 import { redact } from "../security/redact.js";
 import type { ProviderSettingsService } from "../settings/provider-settings-service.js";
-import { toUtcDateKey } from "./quota-service.js";
+import {
+  resolveSafeTimezone,
+  toDateKeyInTimezone,
+} from "./quota-service.js";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export class AdminService {
+  private readonly timeZone: string;
+
   constructor(
     private readonly control: ControlRepository,
     private readonly tx: TransactionManager,
@@ -34,7 +39,10 @@ export class AdminService {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly onUserDisabled?: (userId: string) => void,
-  ) {}
+    timeZone?: string,
+  ) {
+    this.timeZone = resolveSafeTimezone(timeZone).timeZone;
+  }
 
   private assertAdmin(actor: UserAccount): void {
     if (actor.role !== "admin") {
@@ -50,7 +58,7 @@ export class AdminService {
     this.assertAdmin(actor);
     const now = this.clock.now();
     const nowMs = now.getTime();
-    const today = toUtcDateKey(now);
+    const today = toDateKeyInTimezone(now, this.timeZone);
 
     const users = this.control.listUsers();
     const invites = this.control.listInvites();
@@ -162,7 +170,7 @@ export class AdminService {
 
   listUsers(actor: UserAccount): AdminUserSummary[] {
     this.assertAdmin(actor);
-    const today = toUtcDateKey(this.clock.now());
+    const today = toDateKeyInTimezone(this.clock.now(), this.timeZone);
     const usageMap = new Map(
       this.control
         .listDailyQuotaUsageByDate(today)
@@ -247,7 +255,7 @@ export class AdminService {
       this.onUserDisabled?.(targetUserId);
     }
 
-    const today = toUtcDateKey(this.clock.now());
+    const today = toDateKeyInTimezone(this.clock.now(), this.timeZone);
     const usage = this.control.getDailyQuotaUsage(updated.id, today);
     const storage = this.storageInspector.inspectUser(updated.id);
 

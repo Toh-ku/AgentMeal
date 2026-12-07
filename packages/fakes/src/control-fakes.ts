@@ -130,6 +130,20 @@ export class InMemoryControlRepository implements ControlRepository {
     }
   }
 
+  deleteExpiredSessions(cutoffIso: string): number {
+    let deleted = 0;
+    for (const [k, s] of this.db.sessions) {
+      if (
+        s.expiresAt < cutoffIso ||
+        (s.revokedAt !== null && s.revokedAt < cutoffIso)
+      ) {
+        this.db.sessions.delete(k);
+        deleted += 1;
+      }
+    }
+    return deleted;
+  }
+
   createInvite(invite: InviteCode): InviteCode {
     const copy = structuredClone(invite);
     this.db.invites.set(copy.id, copy);
@@ -198,6 +212,26 @@ export class InMemoryControlRepository implements ControlRepository {
       ...current,
       chatCount: current.chatCount + (kind === "chat" ? 1 : 0),
       visionCount: current.visionCount + (kind === "vision" ? 1 : 0),
+    };
+    this.db.quotaUsage.set(key, next);
+    return structuredClone(next);
+  }
+
+  decrementDailyQuotaUsage(
+    userId: string,
+    usageDate: string,
+    kind: "chat" | "vision",
+  ): DailyQuotaUsage {
+    const key = `${userId}:${usageDate}`;
+    const current = this.getDailyQuotaUsage(userId, usageDate);
+    const next: DailyQuotaUsage = {
+      ...current,
+      chatCount:
+        kind === "chat" ? Math.max(0, current.chatCount - 1) : current.chatCount,
+      visionCount:
+        kind === "vision"
+          ? Math.max(0, current.visionCount - 1)
+          : current.visionCount,
     };
     this.db.quotaUsage.set(key, next);
     return structuredClone(next);

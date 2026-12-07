@@ -218,8 +218,10 @@ describe("@agent-meal/protocol schemas", () => {
       dailyVisionLimit: 10,
       dailyVisionUsed: 1,
       resetDate: "2026-12-06",
+      timezone: "Asia/Shanghai",
     });
     expect(quota.source).toBe("shared_quota");
+    expect(quota.timezone).toBe("Asia/Shanghai");
 
     const adminPatch = AdminUpdateUserInputSchema.parse({
       status: "disabled",
@@ -262,5 +264,16 @@ describe("@agent-meal/protocol schemas", () => {
       },
     });
     expect(rateErr.error.code).toBe("QUOTA_EXCEEDED");
+
+    for (const code of [
+      "CONVERSATION_BUSY",
+      "MODEL_TIMEOUT",
+      "SERVICE_UNAVAILABLE",
+    ] as const) {
+      const err = ApiErrorSchema.parse({
+        error: { code, message: "test", retryable: true },
+      });
+      expect(err.error.code).toBe(code);
+    }
   });
 });

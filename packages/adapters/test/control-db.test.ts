@@ -91,6 +91,26 @@ describe("ControlDatabase, SqliteControlRepository, and ScryptPasswordHasher", (
       expect(q2.chatCount).toBe(1);
       expect(q2.visionCount).toBe(1);
 
+      const q3 = repo.decrementDailyQuotaUsage(user.id, "2026-12-06", "chat");
+      expect(q3.chatCount).toBe(0);
+      expect(q3.visionCount).toBe(1);
+      const q4 = repo.decrementDailyQuotaUsage(user.id, "2026-12-06", "chat");
+      expect(q4.chatCount).toBe(0);
+
+      // Expired / old revoked session cleanup
+      repo.createSession({
+        id: "sess_expired",
+        userId: user.id,
+        tokenHash: "b".repeat(64),
+        createdAt: "2026-12-01T00:00:00.000Z",
+        expiresAt: "2026-12-02T00:00:00.000Z",
+        revokedAt: null,
+      });
+      const purged = repo.deleteExpiredSessions("2026-12-05T00:00:00.000Z");
+      expect(purged).toBe(1);
+      expect(repo.findSessionByTokenHash("b".repeat(64))).toBeNull();
+      expect(repo.findSessionByTokenHash(session.tokenHash)).not.toBeNull();
+
       repo.appendAdminAudit({
         id: "aaud_1",
         eventType: "admin.test",

@@ -153,9 +153,64 @@ describe("AuthService, QuotaService, and AdminService", () => {
     expect(statusToday.dailyChatUsed).toBe(2);
     expect(statusToday.dailyVisionUsed).toBe(1);
     expect(statusToday.source).toBe("shared_quota");
+    expect(statusToday.timezone).toBe("Asia/Shanghai");
 
-    // Next UTC day resets quota cleanly
+    // Next Asia/Shanghai day resets quota cleanly (2026-12-07T01:00Z = 09:00 CST)
     clock.set("2026-12-07T01:00:00.000Z");
     expect(() => quota.consumeSharedQuota(updatedBob, "chat")).not.toThrow();
+  });
+
+  it("supports reserve/refund with zero floor, Asia/Shanghai midnight rollover, and invalid timezone UTC fallback", () => {
+    const controlDb = new InMemoryControlDatabase();
+    const controlRepo = new InMemoryControlRepository(controlDb);
+    // 2026-12-06T15:30:00.000Z is 2026-12-06 23:30 in Asia/Shanghai
+    const clock = new FakeClock("2026-12-06T15:30:00.000Z");
+    const ids = new SequentialIdGenerator();
+    const auth = new AuthService(
+      controlRepo,
+      controlDb,
+      new FakePasswordHasher(),
+      clock,
+      ids,
+    );
+    const quota = new QuotaService(controlRepo, controlDb, clock, {
+      timeZone: "Asia/Shanghai",
+    });
+
+    const { user: adminUser } = auth.bootstrapAdmin({
+      username: "admin_tz",
+      password: "AdminPassword123!",
+    });
+
+    const limitedAdmin = { ...adminUser, dailyChatQuota: 1, dailyVisionQuota: 1 };
+    const reservation = quota.reserveSharedQuota(limitedAdmin, "chat");
+    expect(reservation.usageDate).toBe("2026-12-06");
+    expect(() => quota.reserveSharedQuota(limitedAdmin, "chat")).toThrow(
+      /配额已用完/,
+    );
+
+    // Refund brings count back to 0 and clamps at 0 on duplicate refund
+    const afterRefund = quota.refundSharedQuota(reservation);
+    expect(afterRefund.chatCount).toBe(0);
+    const afterDoubleRefund = quota.refundSharedQuota(reservation);
+    expect(afterDoubleRefund.chatCount).toBe(0);
+
+    // Reserve again succeeds on same day
+    quota.reserveSharedQuota(limitedAdmin, "chat");
+
+    // 2026-12-06T16:05:00.000Z is 2026-12-07 00:05 in Asia/Shanghai (still Dec 6 in UTC!)
+    clock.set("2026-12-06T16:05:00.000Z");
+    const nextDayReservation = quota.reserveSharedQuota(limitedAdmin, "chat");
+    expect(nextDayReservation.usageDate).toBe("2026-12-07");
+
+    // Invalid timezone safely falls back to UTC and invokes callback
+    const fallbacks: string[] = [];
+    const invalidTzQuota = new QuotaService(controlRepo, controlDb, clock, {
+      timeZone: "Mars/Olympus_Mons",
+      onTimezoneFallback: (raw) => fallbacks.push(raw),
+    });
+    expect(invalidTzQuota.timeZone).toBe("UTC");
+    expect(fallbacks).toEqual(["Mars/Olympus_Mons"]);
+    expect(invalidTzQuota.getUsageDate()).toBe("2026-12-06");
   });
 });
