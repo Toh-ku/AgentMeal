@@ -525,7 +525,12 @@ export function createServerApp(
 
   app.get("/api/v1/conversations", (c) => {
     const tenant = tenantPool.get(c.get("user").id);
-    const conversations = tenant.conversationService.listConversations();
+    const query = c.req.query();
+    const conversations = tenant.conversationService.listConversations({
+      includeArchived: query.includeArchived === "true" ? true : undefined,
+      archivedOnly: query.archivedOnly === "true" ? true : undefined,
+      limit: query.limit !== undefined ? Number(query.limit) : undefined,
+    });
     return c.json({ conversations });
   });
 
@@ -547,6 +552,22 @@ export function createServerApp(
       c.req.param("id"),
     );
     return c.json(detail);
+  });
+
+  app.patch("/api/v1/conversations/:id", async (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
+    const body = await c.req.json();
+    const conversation = tenant.conversationService.updateConversation(
+      c.req.param("id"),
+      body,
+    );
+    return c.json({ conversation });
+  });
+
+  app.delete("/api/v1/conversations/:id", (c) => {
+    const tenant = tenantPool.get(c.get("user").id);
+    tenant.conversationService.deleteConversation(c.req.param("id"));
+    return c.json({ deleted: true });
   });
 
   app.patch("/api/v1/conversations/:id/working-context", async (c) => {

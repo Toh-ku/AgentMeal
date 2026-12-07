@@ -220,6 +220,7 @@ for (const [label, factory] of [
       fx.conversations.createConversation({
         id: "conv_1",
         title: "今晚吃什么",
+        archivedAt: null,
         createdAt: "2026-12-06T09:00:00.000Z",
         updatedAt: "2026-12-06T09:00:00.000Z",
       });
@@ -273,6 +274,30 @@ for (const [label, factory] of [
         decidedAt: null,
       });
       expect(fx.pendingActions.listByConversation("conv_1", "pending")).toHaveLength(1);
+
+      // Archive filtering and cascade delete contract
+      fx.conversations.updateConversation({
+        id: "conv_1",
+        title: "清淡快手晚餐",
+        archivedAt: "2026-12-06T10:00:00.000Z",
+        createdAt: "2026-12-06T09:00:00.000Z",
+        updatedAt: "2026-12-06T10:00:00.000Z",
+      });
+      expect(fx.conversations.listConversations()).toHaveLength(0);
+      expect(
+        fx.conversations.listConversations({ includeArchived: true }),
+      ).toHaveLength(1);
+      expect(
+        fx.conversations.listConversations({ archivedOnly: true })[0]?.title,
+      ).toBe("清淡快手晚餐");
+
+      expect(fx.conversations.deleteConversation("conv_1")).toBe(true);
+      expect(fx.conversations.deleteConversation("conv_1")).toBe(false);
+      expect(fx.conversations.findConversationById("conv_1")).toBeNull();
+      expect(fx.conversations.listMessages("conv_1")).toHaveLength(0);
+      expect(fx.conversations.getWorkingContext("conv_1")).toBeNull();
+      expect(fx.conversations.getLatestContextSummary("conv_1")).toBeNull();
+      expect(fx.pendingActions.listByConversation("conv_1")).toHaveLength(0);
     });
   });
 }

@@ -1,12 +1,16 @@
 import {
   CreateConversationInputSchema,
+  ListConversationsQuerySchema,
   PatchWorkingContextInputSchema,
+  UpdateConversationInputSchema,
   type ContextSummary,
   type Conversation,
   type CreateConversationInput,
+  type ListConversationsQuery,
   type Message,
   type PatchWorkingContextInput,
   type PendingAction,
+  type UpdateConversationInput,
   type WorkingContext,
 } from "@agent-meal/protocol";
 import { AppError } from "../errors.js";
@@ -17,6 +21,8 @@ import type {
   PendingActionRepository,
   TransactionManager,
 } from "../ports/index.js";
+import { redactString } from "../security/redact.js";
+import { DEFAULT_CONVERSATION_TITLE } from "./title-generator.js";
 
 function dedupeStrings(items: string[]): string[] {
   return [...new Set(items.map((s) => s.trim()).filter((s) => s.length > 0))];
@@ -59,7 +65,8 @@ export class ConversationService {
     return this.tx.runInTransaction(() => {
       const conversation = this.conversations.createConversation({
         id,
-        title: input.title ?? "今天吃什么",
+        title: input.title ? redactString(input.title) : DEFAULT_CONVERSATION_TITLE,
+        archivedAt: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
@@ -70,8 +77,55 @@ export class ConversationService {
     });
   }
 
-  listConversations(limit = 50): Conversation[] {
-    return this.conversations.listConversations(limit);
+  listConversations(options: number | ListConversationsQuery = 50): Conversation[] {
+    if (typeof options === "number") {
+      return this.conversations.listConversations({ limit: options });
+    }
+    const query = ListConversationsQuerySchema.parse(options);
+    return this.conversations.listConversations(query);
+  }
+
+  updateConversation(
+    id: string,
+    rawInput: UpdateConversationInput,
+  ): Conversation {
+    const input = UpdateConversationInputSchema.parse(rawInput);
+    const existing = this.conversations.findConversationById(id);
+    if (!existing) {
+      throw new AppError({
+        code: "NOT_FOUND",
+        message: `未找到对话会话: ${id}`,
+        statusCode: 404,
+      });
+    }
+
+    const nowIso = this.clock.now().toISOString();
+    const nextArchivedAt =
+      input.archived === undefined
+        ? existing.archivedAt
+        : input.archived
+          ? existing.archivedAt ?? nowIso
+          : null;
+
+    const updated: Conversation = {
+      ...existing,
+      title: input.title !== undefined ? redactString(input.title) : existing.title,
+      archivedAt: nextArchivedAt,
+      updatedAt: nowIso,
+    };
+
+    return this.conversations.updateConversation(updated);
+  }
+
+  deleteConversation(id: string): void {
+    const deleted = this.conversations.deleteConversation(id);
+    if (!deleted) {
+      throw new AppError({
+        code: "NOT_FOUND",
+        message: `未找到对话会话: ${id}`,
+        statusCode: 404,
+      });
+    }
   }
 
   getConversationDetail(id: string): {

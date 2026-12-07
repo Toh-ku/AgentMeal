@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowUp,
   ArrowUpRight,
   Bot,
@@ -10,10 +12,13 @@ import {
   ChevronDown,
   Clock,
   Loader2,
+  Pencil,
   Plus,
   Square,
   SquarePen,
+  Trash2,
   Wrench,
+  X,
 } from "lucide-react";
 import type {
   AgentSseEvent,
@@ -66,6 +71,13 @@ export function ChatView({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [patchingContext, setPatchingContext] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const [sessionFilter, setSessionFilter] = useState<"active" | "archived">(
+    "active",
+  );
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [mutatingConvId, setMutatingConvId] = useState<string | null>(null);
 
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -97,14 +109,15 @@ export function ChatView({
   const initConversations = useCallback(async () => {
     setLoadingList(true);
     try {
-      const list = await api.listConversations();
-      if (list.length > 0 && list[0]) {
+      const list = await api.listConversations({ includeArchived: true });
+      const activeList = list.filter((c) => !c.archivedAt);
+      if (activeList.length > 0 && activeList[0]) {
         setConversations(list);
-        setActiveId(list[0].id);
-        await loadDetail(list[0].id);
+        setActiveId(activeList[0].id);
+        await loadDetail(activeList[0].id);
       } else {
-        const created = await api.createConversation("今天吃什么");
-        setConversations([created.conversation]);
+        const created = await api.createConversation();
+        setConversations([created.conversation, ...list]);
         setActiveId(created.conversation.id);
         setMessages([]);
         setWorkingContext(created.workingContext);
@@ -131,7 +144,11 @@ export function ChatView({
   }, [messages.length, streamingText, toolTraces.length, pendingActions.length]);
 
   useEffect(() => {
-    if (!sessionMenuOpen) return;
+    if (!sessionMenuOpen) {
+      setRenamingId(null);
+      setConfirmDeleteId(null);
+      return;
+    }
     function handlePointerDown(e: MouseEvent) {
       if (
         sessionMenuRef.current &&
@@ -142,6 +159,14 @@ export function ChatView({
     }
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        if (renamingId) {
+          setRenamingId(null);
+          return;
+        }
+        if (confirmDeleteId) {
+          setConfirmDeleteId(null);
+          return;
+        }
         setSessionMenuOpen(false);
       }
     }
@@ -151,14 +176,15 @@ export function ChatView({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [sessionMenuOpen]);
+  }, [sessionMenuOpen, renamingId, confirmDeleteId]);
 
   async function handleNewConversation() {
     if (streaming) return;
     setSessionMenuOpen(false);
+    setSessionFilter("active");
     setErrorBanner(null);
     try {
-      const created = await api.createConversation("今天吃什么");
+      const created = await api.createConversation();
       setConversations((prev) => [created.conversation, ...prev]);
       setActiveId(created.conversation.id);
       setMessages([]);
@@ -180,6 +206,122 @@ export function ChatView({
     setToolTraces([]);
     setStreamingText("");
     await loadDetail(id);
+  }
+
+  function startRenaming(conv: Conversation) {
+    setConfirmDeleteId(null);
+    setRenamingId(conv.id);
+    setRenameDraft(conv.title);
+  }
+
+  async function handleCommitRename(id: string) {
+    const trimmed = renameDraft.trim();
+    if (!trimmed) {
+      setRenamingId(null);
+      return;
+    }
+    setMutatingConvId(id);
+    setErrorBanner(null);
+    try {
+      const updated = await api.updateConversation(id, { title: trimmed });
+      setConversations((prev) =>
+        prev.map((c) => (c.id === id ? updated : c)),
+      );
+      setRenamingId(null);
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : "重命名对话失败。",
+      );
+    } finally {
+      setMutatingConvId(null);
+    }
+  }
+
+  async function handleToggleArchive(conv: Conversation) {
+    if (streaming) return;
+    const nextArchived = !conv.archivedAt;
+    setMutatingConvId(conv.id);
+    setConfirmDeleteId(null);
+    setRenamingId(null);
+    setErrorBanner(null);
+    try {
+      const updated = await api.updateConversation(conv.id, {
+        archived: nextArchived,
+      });
+      const nextList = conversations.map((c) =>
+        c.id === conv.id ? updated : c,
+      );
+      setConversations(nextList);
+
+      if (nextArchived && conv.id === activeId) {
+        const fallback = nextList.find(
+          (c) => !c.archivedAt && c.id !== conv.id,
+        );
+        if (fallback) {
+          setActiveId(fallback.id);
+          await loadDetail(fallback.id);
+        } else {
+          const created = await api.createConversation();
+          setConversations([created.conversation, ...nextList]);
+          setActiveId(created.conversation.id);
+          setMessages([]);
+          setWorkingContext(created.workingContext);
+          setPendingActions([]);
+          setToolTraces([]);
+          setStreamingText("");
+        }
+      }
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error
+          ? err.message
+          : nextArchived
+            ? "归档对话失败。"
+            : "取消归档失败。",
+      );
+    } finally {
+      setMutatingConvId(null);
+    }
+  }
+
+  async function handleDeleteConversation(id: string) {
+    if (streaming) return;
+    setMutatingConvId(id);
+    setErrorBanner(null);
+    try {
+      await api.deleteConversation(id);
+      const remaining = conversations.filter((c) => c.id !== id);
+      setConfirmDeleteId(null);
+      setRenamingId(null);
+
+      if (id === activeId) {
+        const nextActive = remaining.find((c) => !c.archivedAt);
+        if (nextActive) {
+          setConversations(remaining);
+          setActiveId(nextActive.id);
+          setToolTraces([]);
+          setStreamingText("");
+          await loadDetail(nextActive.id);
+        } else {
+          const created = await api.createConversation();
+          setConversations([created.conversation, ...remaining]);
+          setActiveId(created.conversation.id);
+          setMessages([]);
+          setWorkingContext(created.workingContext);
+          setPendingActions([]);
+          setToolTraces([]);
+          setStreamingText("");
+        }
+      } else {
+        setConversations(remaining);
+      }
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : "删除对话失败。",
+      );
+    } finally {
+      setMutatingConvId(null);
+    }
   }
 
   async function handlePatchWorkingContext(patch: PatchWorkingContextInput) {
@@ -218,7 +360,7 @@ export function ChatView({
     let targetId = activeId;
     if (!targetId) {
       try {
-        const created = await api.createConversation("今天吃什么");
+        const created = await api.createConversation();
         setConversations((prev) => [created.conversation, ...prev]);
         targetId = created.conversation.id;
         setActiveId(targetId);
@@ -290,6 +432,16 @@ export function ChatView({
         case "done":
           receivedDone = true;
           setWorkingContext(ev.workingContext);
+          if (ev.conversationTitle) {
+            const nextTitle = ev.conversationTitle;
+            setConversations((prev) =>
+              prev.map((c) =>
+                c.id === ev.conversationId
+                  ? { ...c, title: nextTitle, archivedAt: null }
+                  : c,
+              ),
+            );
+          }
           if (ev.pendingActions.length > 0) {
             setPendingActions((prev) => {
               const map = new Map(prev.map((p) => [p.id, p]));
@@ -315,7 +467,7 @@ export function ChatView({
       );
       if (receivedDone || !controller.signal.aborted) {
         await loadDetail(targetId);
-        const list = await api.listConversations();
+        const list = await api.listConversations({ includeArchived: true });
         setConversations(list);
       }
     } catch (err) {
@@ -339,6 +491,12 @@ export function ChatView({
   }
 
   const activeConversation = conversations.find((c) => c.id === activeId);
+  const activeConversations = conversations.filter((c) => !c.archivedAt);
+  const archivedConversations = conversations.filter((c) =>
+    Boolean(c.archivedAt),
+  );
+  const displayedConversations =
+    sessionFilter === "active" ? activeConversations : archivedConversations;
   const quickPrepActive = workingContext?.maxPrepMinutes === 20;
 
   const visibleMessages = messages.filter(
@@ -373,34 +531,217 @@ export function ChatView({
 
           {sessionMenuOpen ? (
             <div
-              role="listbox"
-              aria-label="历史对话列表"
-              className="absolute top-full left-0 z-40 mt-1.5 w-64 overflow-hidden rounded-2xl border border-line bg-canvas p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.09)]"
+              role="dialog"
+              aria-label="管理历史对话"
+              className="absolute top-full left-0 z-40 mt-1.5 w-72 overflow-hidden rounded-2xl border border-line bg-canvas p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.09)] sm:w-80"
             >
-              <div className="max-h-64 space-y-0.5 overflow-y-auto">
-                {conversations.map((conv) => {
-                  const selected = conv.id === activeId;
-                  return (
-                    <button
-                      key={conv.id}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => void handleSelectConversation(conv.id)}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13.5px] transition-colors ${
-                        selected
-                          ? "bg-muted font-medium text-ink"
-                          : "text-ink-2 hover:bg-subtle hover:text-ink"
-                      }`}
-                    >
-                      <span className="truncate">{conv.title}</span>
-                      {selected ? (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-ink" />
-                      ) : null}
-                    </button>
-                  );
-                })}
+              {/* Active / Archived filter tabs */}
+              <div className="mb-1.5 grid grid-cols-2 gap-1 rounded-xl bg-subtle p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSessionFilter("active");
+                    setRenamingId(null);
+                    setConfirmDeleteId(null);
+                  }}
+                  className={`cursor-pointer rounded-lg px-2 py-1 text-[12px] font-medium transition-colors ${
+                    sessionFilter === "active"
+                      ? "bg-canvas text-ink shadow-xs"
+                      : "text-ink-3 hover:text-ink"
+                  }`}
+                >
+                  全部对话 ({activeConversations.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSessionFilter("archived");
+                    setRenamingId(null);
+                    setConfirmDeleteId(null);
+                  }}
+                  className={`cursor-pointer rounded-lg px-2 py-1 text-[12px] font-medium transition-colors ${
+                    sessionFilter === "archived"
+                      ? "bg-canvas text-ink shadow-xs"
+                      : "text-ink-3 hover:text-ink"
+                  }`}
+                >
+                  已归档 ({archivedConversations.length})
+                </button>
               </div>
+
+              <div
+                role="listbox"
+                aria-label="历史对话列表"
+                className="max-h-72 space-y-0.5 overflow-y-auto"
+              >
+                {displayedConversations.length === 0 ? (
+                  <div className="px-3 py-6 text-center text-[12.5px] text-ink-3">
+                    {sessionFilter === "archived"
+                      ? "暂无已归档对话"
+                      : "暂无对话记录"}
+                  </div>
+                ) : (
+                  displayedConversations.map((conv) => {
+                    const selected = conv.id === activeId;
+                    const isRenaming = renamingId === conv.id;
+                    const isConfirmingDelete = confirmDeleteId === conv.id;
+                    const isBusy = mutatingConvId === conv.id;
+
+                    if (isRenaming) {
+                      return (
+                        <form
+                          key={conv.id}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleCommitRename(conv.id);
+                          }}
+                          className="flex items-center gap-1 rounded-xl bg-muted px-2 py-1.5"
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            maxLength={160}
+                            aria-label="输入新对话标题"
+                            className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2 py-1 text-[13px] text-ink outline-none focus:border-ink"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isBusy}
+                            aria-label="保存标题"
+                            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink hover:bg-canvas disabled:opacity-40"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            aria-label="取消重命名"
+                            onClick={() => setRenamingId(null)}
+                            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 hover:bg-canvas hover:text-ink"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </form>
+                      );
+                    }
+
+                    if (isConfirmingDelete) {
+                      return (
+                        <div
+                          key={conv.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-danger/25 bg-danger/5 px-2.5 py-1.5 text-[12.5px]"
+                        >
+                          <span className="truncate font-medium text-danger">
+                            确认删除？
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleDeleteConversation(conv.id)
+                              }
+                              className="cursor-pointer rounded-lg bg-danger px-2 py-1 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-40"
+                            >
+                              删除
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="cursor-pointer rounded-lg px-2 py-1 text-[12px] text-ink-2 hover:bg-canvas"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={conv.id}
+                        role="option"
+                        aria-selected={selected}
+                        className={`group flex w-full items-center justify-between gap-1 rounded-xl px-2 py-1.5 text-[13.5px] transition-colors ${
+                          selected
+                            ? "bg-muted font-medium text-ink"
+                            : "text-ink-2 hover:bg-subtle hover:text-ink"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectConversation(conv.id)}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-1 py-0.5 text-left"
+                        >
+                          <span className="truncate">{conv.title}</span>
+                          {selected ? (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-ink" />
+                          ) : null}
+                        </button>
+
+                        <div
+                          className={`flex shrink-0 items-center gap-0.5 transition-opacity ${
+                            selected
+                              ? "opacity-100"
+                              : "opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            aria-label="重命名对话"
+                            title="重命名"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startRenaming(conv);
+                            }}
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-40"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            aria-label={
+                              conv.archivedAt ? "取消归档" : "归档对话"
+                            }
+                            title={conv.archivedAt ? "取消归档" : "归档"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleArchive(conv);
+                            }}
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-40"
+                          >
+                            {conv.archivedAt ? (
+                              <ArchiveRestore className="h-3.5 w-3.5" />
+                            ) : (
+                              <Archive className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            aria-label="删除对话"
+                            title="删除"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRenamingId(null);
+                              setConfirmDeleteId(conv.id);
+                            }}
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
               <div className="mt-1 border-t border-line pt-1">
                 <button
                   type="button"
@@ -432,6 +773,38 @@ export function ChatView({
         busy={patchingContext || streaming}
         onPatch={(patch) => void handlePatchWorkingContext(patch)}
       />
+
+      {/* Archived conversation banner */}
+      {activeConversation?.archivedAt ? (
+        <div className="border-b border-line bg-subtle px-4 py-2 text-[12.5px] text-ink-2 md:px-6">
+          <div className="mx-auto flex max-w-[48rem] flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5">
+              <Archive className="h-3.5 w-3.5 text-ink-3" />
+              该对话已归档（继续发送消息会自动恢复）
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={streaming || mutatingConvId === activeConversation.id}
+                onClick={() => void handleToggleArchive(activeConversation)}
+                className="cursor-pointer font-medium text-ink underline-offset-2 hover:underline disabled:opacity-40"
+              >
+                取消归档
+              </button>
+              <button
+                type="button"
+                disabled={streaming || mutatingConvId === activeConversation.id}
+                onClick={() =>
+                  void handleDeleteConversation(activeConversation.id)
+                }
+                className="cursor-pointer font-medium text-danger underline-offset-2 hover:underline disabled:opacity-40"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Message stream (ChatGPT 48rem centered editorial flow) */}
       <div className="flex-1 overflow-y-auto px-4 py-3 md:px-6 md:py-5">

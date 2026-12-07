@@ -21,6 +21,7 @@ import {
   type IntakeDraft,
   type InventoryItem,
   type InviteCode,
+  type ListConversationsQuery,
   type ListInventoryQuery,
   type MealLog,
   type Message,
@@ -31,6 +32,7 @@ import {
   type PurgeReceiptsOutput,
   type ReceiptSourceType,
   type ReceiptStorageStats,
+  type UpdateConversationInput,
   type UpdateInventoryItemInput,
   type UpdateProviderSettingsInput,
   type UpdateUserProfileInput,
@@ -382,9 +384,16 @@ export const api = {
     );
   },
 
-  async listConversations(): Promise<Conversation[]> {
+  async listConversations(
+    query: ListConversationsQuery = {},
+  ): Promise<Conversation[]> {
+    const params = new URLSearchParams();
+    if (query.includeArchived) params.set("includeArchived", "true");
+    if (query.archivedOnly) params.set("archivedOnly", "true");
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    const qs = params.toString();
     const res = await requestJson<{ conversations: Conversation[] }>(
-      "/api/v1/conversations",
+      `/api/v1/conversations${qs ? `?${qs}` : ""}`,
     );
     return res.conversations;
   },
@@ -401,6 +410,28 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(title ? { title } : {}),
     });
+  },
+
+  async updateConversation(
+    id: string,
+    input: UpdateConversationInput,
+  ): Promise<Conversation> {
+    const res = await requestJson<{ conversation: Conversation }>(
+      `/api/v1/conversations/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    return res.conversation;
+  },
+
+  async deleteConversation(id: string): Promise<void> {
+    await requestJson<{ deleted: boolean }>(
+      `/api/v1/conversations/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
   },
 
   getConversationDetail(id: string): Promise<ConversationDetail> {

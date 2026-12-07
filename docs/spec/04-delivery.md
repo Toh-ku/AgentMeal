@@ -56,3 +56,4 @@
 | `E2E-INVITE-AUTH-QUOTA` | 管理员生成限次邀请码 → 用户凭码注册并登录（无效/超次/过期邀请码被拒、暴力登录触发 `429`）→ 共享 Key 超出每日配额被拦截但本地库存仍可用 → 用户配置个人 BYOK Key 后恢复调用且不扣共享配额 | M4 | `tests/e2e/invite-auth-quota.test.ts` |
 | `E2E-ADMIN-OPS` | 管理员调用 `/api/v1/admin/*`（普通用户调用返回 `403`）→ 查看用户列表与磁盘占用、调整用户配额、禁用账号后该用户会话立即失效 | M4 | `tests/e2e/admin-ops.test.ts` |
 | `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看剩余配额 → 管理员后台查看用量与禁用测试用户 | M5 | `tests/e2e/web-multi-user.spec.ts` |
+| `E2E-CONVERSATION-MGMT` | 创建默认标题对话并发送消息 → 标题按对话内容自动回写且 SSE `done` 返回新标题；支持手动重命名（后续消息不覆盖）、归档/取消归档列表过滤与级联删除对话 | M5 | `tests/e2e/conversation-management.test.ts` |

@@ -123,7 +123,7 @@ packages/
 | `GET / POST / PATCH / DELETE /api/v1/inventory` | 食材库存列表、筛选、手动新增、编辑与核销 | 支持按存储位置、状态与临期天数过滤 |
 | `GET / PUT /api/v1/profile` | 读取与更新用户画像（过敏原、忌口、厨具、常备调料等） | 过敏原变更写入审计事件 |
 | `GET / POST / DELETE /api/v1/meal-logs` | 查询、手动补录或撤销近期餐食记录 | 供近期去重与历史复盘 |
-| `POST /api/v1/conversations` | 创建或列出对话会话 | 自动初始化空 `WorkingContext` |
+| `GET / POST /api/v1/conversations`、`PATCH / DELETE /api/v1/conversations/:id` | 创建、列出（支持过滤归档）、重命名、归档/取消归档与删除对话会话 | 自动初始化空 `WorkingContext`；首轮发送消息后按对话内容自动回写默认标题；删除时级联清理消息、工作记忆、摘要与待确认动作 |
 | `POST /api/v1/conversations/:id/messages` | 发送用户消息并建立 SSE 流返回推理、Tool 事件与回答 | 同步返回新生成的 `PendingAction` 列表 |
 | `PATCH /api/v1/conversations/:id/working-context` | 用户在 UI 上手动清除或编辑当前当餐约束标签 | 立即生效于下一轮上下文拼装 |
 | `POST /api/v1/pending-actions/:id/decision` | 用户批准（`approve`）或拒绝（`reject`）待确认动作 | 批准时支持附带微调参数；单事务执行并幂等 |

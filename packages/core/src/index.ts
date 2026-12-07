@@ -8,6 +8,7 @@ export * from "./intake/intake-service.js";
 export * from "./settings/provider-settings-service.js";
 export * from "./meal-log/meal-log-service.js";
 export * from "./conversation/conversation-service.js";
+export * from "./conversation/title-generator.js";
 export * from "./pending-action/pending-action-service.js";
 export * from "./context/token-estimator.js";
 export * from "./context/context-assembler.js";

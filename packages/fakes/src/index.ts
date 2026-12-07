@@ -5,6 +5,7 @@ import type {
   Conversation,
   IntakeDraft,
   InventoryItem,
+  ListConversationsQuery,
   ListInventoryQuery,
   MealLog,
   Message,
@@ -318,8 +319,19 @@ export class InMemoryConversationRepository implements ConversationRepository {
     return found ? structuredClone(found) : null;
   }
 
-  listConversations(limit = 50): Conversation[] {
+  listConversations(
+    options: number | ListConversationsQuery = 50,
+  ): Conversation[] {
+    const query: ListConversationsQuery =
+      typeof options === "number" ? { limit: options } : options;
+    const limit = query.limit ?? 50;
+
     return [...this.db.conversations.values()]
+      .filter((c) => {
+        if (query.archivedOnly) return c.archivedAt !== null;
+        if (query.includeArchived) return true;
+        return c.archivedAt === null;
+      })
       .sort(
         (a, b) =>
           b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
@@ -332,6 +344,28 @@ export class InMemoryConversationRepository implements ConversationRepository {
     const copy = structuredClone(conversation);
     this.db.conversations.set(copy.id, copy);
     return structuredClone(copy);
+  }
+
+  deleteConversation(id: string): boolean {
+    const existed = this.db.conversations.delete(id);
+    if (!existed) return false;
+    this.db.workingContexts.delete(id);
+    for (let i = this.db.messages.length - 1; i >= 0; i -= 1) {
+      if (this.db.messages[i]?.conversationId === id) {
+        this.db.messages.splice(i, 1);
+      }
+    }
+    for (let i = this.db.contextSummaries.length - 1; i >= 0; i -= 1) {
+      if (this.db.contextSummaries[i]?.conversationId === id) {
+        this.db.contextSummaries.splice(i, 1);
+      }
+    }
+    for (const [actionId, action] of this.db.pendingActions.entries()) {
+      if (action.conversationId === id) {
+        this.db.pendingActions.delete(actionId);
+      }
+    }
+    return true;
   }
 
   appendMessage(message: Message): Message {

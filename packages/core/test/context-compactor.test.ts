@@ -23,6 +23,7 @@ describe("ContextCompactor", () => {
     convs.createConversation({
       id: "conv_1",
       title: "今晚吃什么",
+      archivedAt: null,
       createdAt: "2026-12-06T08:00:00.000Z",
       updatedAt: "2026-12-06T08:00:00.000Z",
     });

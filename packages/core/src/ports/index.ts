@@ -8,6 +8,7 @@ import type {
   IntakeDraft,
   InventoryItem,
   InviteCode,
+  ListConversationsQuery,
   ListInventoryQuery,
   MealLog,
   Message,
@@ -117,8 +118,9 @@ export interface MealLogRepository {
 export interface ConversationRepository {
   createConversation(conversation: Conversation): Conversation;
   findConversationById(id: string): Conversation | null;
-  listConversations(limit?: number): Conversation[];
+  listConversations(options?: number | ListConversationsQuery): Conversation[];
   updateConversation(conversation: Conversation): Conversation;
+  deleteConversation(id: string): boolean;
   appendMessage(message: Message): Message;
   listMessages(conversationId: string): Message[];
   getWorkingContext(conversationId: string): WorkingContext | null;

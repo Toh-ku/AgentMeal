@@ -1,6 +1,7 @@
 import type {
   ContextSummary,
   Conversation,
+  ListConversationsQuery,
   MealLog,
   MealLogUsedItem,
   Message,
@@ -95,6 +96,7 @@ export class SqliteMealLogRepository implements MealLogRepository {
 interface ConversationRow {
   id: string;
   title: string;
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -139,12 +141,13 @@ export class SqliteConversationRepository implements ConversationRepository {
   createConversation(conversation: Conversation): Conversation {
     this.sqlite.db
       .prepare(
-        `INSERT INTO conversations (id, title, created_at, updated_at)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT INTO conversations (id, title, archived_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
       )
       .run(
         conversation.id,
         conversation.title,
+        conversation.archivedAt,
         conversation.createdAt,
         conversation.updatedAt,
       );
@@ -159,20 +162,35 @@ export class SqliteConversationRepository implements ConversationRepository {
     return {
       id: row.id,
       title: row.title,
+      archivedAt: row.archived_at ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
   }
 
-  listConversations(limit = 50): Conversation[] {
+  listConversations(
+    options: number | ListConversationsQuery = 50,
+  ): Conversation[] {
+    const query: ListConversationsQuery =
+      typeof options === "number" ? { limit: options } : options;
+    const limit = query.limit ?? 50;
+
+    let where = "WHERE archived_at IS NULL";
+    if (query.archivedOnly) {
+      where = "WHERE archived_at IS NOT NULL";
+    } else if (query.includeArchived) {
+      where = "";
+    }
+
     const rows = this.sqlite.db
       .prepare(
-        "SELECT * FROM conversations ORDER BY updated_at DESC, id DESC LIMIT ?",
+        `SELECT * FROM conversations ${where} ORDER BY updated_at DESC, id DESC LIMIT ?`,
       )
       .all(limit) as unknown as ConversationRow[];
     return rows.map((row) => ({
       id: row.id,
       title: row.title,
+      archivedAt: row.archived_at ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));
@@ -181,10 +199,22 @@ export class SqliteConversationRepository implements ConversationRepository {
   updateConversation(conversation: Conversation): Conversation {
     this.sqlite.db
       .prepare(
-        "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+        "UPDATE conversations SET title = ?, archived_at = ?, updated_at = ? WHERE id = ?",
       )
-      .run(conversation.title, conversation.updatedAt, conversation.id);
+      .run(
+        conversation.title,
+        conversation.archivedAt,
+        conversation.updatedAt,
+        conversation.id,
+      );
     return structuredClone(conversation);
+  }
+
+  deleteConversation(id: string): boolean {
+    const res = this.sqlite.db
+      .prepare("DELETE FROM conversations WHERE id = ?")
+      .run(id);
+    return Number(res.changes) > 0;
   }
 
   appendMessage(message: Message): Message {

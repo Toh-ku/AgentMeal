@@ -159,4 +159,11 @@ CREATE TABLE IF NOT EXISTS audit_events (
 CREATE INDEX IF NOT EXISTS idx_audit_events_created_at ON audit_events(created_at DESC);
 `,
   },
+  {
+    version: "0002_conversation_archive",
+    sql: `
+ALTER TABLE conversations ADD COLUMN archived_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_conversations_archived_updated ON conversations(archived_at, updated_at DESC);
+`,
+  },
 ];

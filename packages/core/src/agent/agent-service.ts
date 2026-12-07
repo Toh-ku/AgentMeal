@@ -8,6 +8,7 @@ import {
 import { ContextAssembler } from "../context/context-assembler.js";
 import type { ContextCompactor } from "../context/context-compactor.js";
 import type { ConversationService } from "../conversation/conversation-service.js";
+import { deriveConversationTitle } from "../conversation/title-generator.js";
 import type { InventoryService } from "../inventory/inventory-service.js";
 import type { MealLogService } from "../meal-log/meal-log-service.js";
 import type { PendingActionService } from "../pending-action/pending-action-service.js";
@@ -163,14 +164,22 @@ export class AgentService {
       createdAt: assistantNowIso,
     });
 
-    this.conversationsRepo.updateConversation({
-      ...detail.conversation,
-      updatedAt: assistantNowIso,
-    });
-
     const latestWorkingContext =
       turnResult.latestWorkingContext ??
       this.conversationService.getWorkingContext(conversationId);
+
+    const nextTitle = deriveConversationTitle({
+      currentTitle: detail.conversation.title,
+      userMessage: userMessage.content,
+      workingContext: latestWorkingContext,
+    });
+
+    this.conversationsRepo.updateConversation({
+      ...detail.conversation,
+      title: nextTitle,
+      archivedAt: null,
+      updatedAt: assistantNowIso,
+    });
 
     const compaction = await this.compactor.maybeCompact({
       conversationId,
@@ -184,6 +193,7 @@ export class AgentService {
       content: assistantMessage.content,
       pendingActions: turnResult.createdPendingActions,
       workingContext: latestWorkingContext,
+      conversationTitle: nextTitle,
     });
 
     return {
