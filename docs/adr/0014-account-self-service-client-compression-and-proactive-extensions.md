@@ -1,6 +1,6 @@
 # ADR 0014: 账号自助运维、客户端小票预压缩与主动提醒演进边界
 
-- 状态：Accepted
+- 状态：Rejected
 - 日期：2026-12-07
 - 关联：[docs/spec/01-product.md](../spec/01-product.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)、[ADR 0007](0007-chatgpt-inspired-mobile-first-web-ui-system.md)
 

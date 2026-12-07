@@ -1,6 +1,6 @@
 # 03. 安全与信任边界
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0014](../adr/0014-account-self-service-client-compression-and-proactive-extensions.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)。
 
 AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收货地址、手机号、支付尾号等隐私信息）、外部大模型 API Key 以及直接关联饮食安全的过敏原信息，同时允许 Agent 通过 Tool 提出状态变更。因此必须在入口、模型输出、文件系统与外部副作用之间划定不可绕过的硬边界。
 

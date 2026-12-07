@@ -19,4 +19,4 @@
 | [0011](0011-llm-context-summarizer-with-deterministic-fallback.md) | 启用 LLM 滚动摘要压缩器并保留确定性降级路径 | Accepted |
 | [0012](0012-allergen-text-guard-negation-disambiguation.md) | 过敏原文本层否定语境消歧与流式安全提示规范 | Accepted |
 | [0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md) | 原子化密钥存储、WAL 一致性热备与数据生命周期治理 | Accepted |
-| [0014](0014-account-self-service-client-compression-and-proactive-extensions.md) | 账号自助运维、客户端小票预压缩与主动提醒演进边界 | Accepted |
+| [0014](0014-account-self-service-client-compression-and-proactive-extensions.md) | 账号自助运维、客户端小票预压缩与主动提醒演进边界 | Rejected |
