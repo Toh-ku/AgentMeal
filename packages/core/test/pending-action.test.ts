@@ -264,4 +264,133 @@ describe("PendingActionService", () => {
       (adjRes.appliedResult as { skippedItems: unknown[] }).skippedItems,
     ).toHaveLength(1);
   });
+
+  it("executes meal_adopt atomically (MealLog + inventory deduction + WorkingContext selected) and enforces allergen guard via itemId lookup", () => {
+    const fx = setup();
+    const tomato = fx.inventory.create({
+      name: "西红柿",
+      category: "vegetable",
+      quantity: 3,
+      unit: "个",
+      location: "fridge",
+    });
+    const eggs = fx.inventory.create({
+      name: "鸡蛋",
+      category: "egg_dairy",
+      quantity: 6,
+      unit: "个",
+      location: "fridge",
+    });
+    const peanuts = fx.inventory.create({
+      name: "花生米",
+      category: "snack",
+      quantity: 1,
+      unit: "袋",
+      location: "pantry",
+    });
+
+    fx.conversations.patchWorkingContext(fx.conversationId, {
+      upsertCandidates: [
+        {
+          id: "cand_1",
+          title: "番茄炒蛋",
+          usedItemIds: [tomato.id, eggs.id],
+          missingItems: [],
+          estMinutes: 15,
+          status: "proposed",
+        },
+      ],
+    });
+
+    const adoptPa = fx.pendingActions.propose({
+      conversationId: fx.conversationId,
+      actionType: "meal_adopt",
+      title: "采纳并更新库存：番茄炒蛋",
+      payload: {
+        mealDate: "2026-12-08T12:00:00.000Z",
+        mealSlot: "lunch",
+        title: "番茄炒蛋",
+        usedItems: [
+          { itemId: tomato.id, name: "西红柿", quantity: 2, unit: "个" },
+          { itemId: eggs.id, name: "鸡蛋", quantity: 3, unit: "个" },
+        ],
+        consumeItems: [
+          {
+            itemId: tomato.id,
+            itemName: "西红柿",
+            deltaQty: 2,
+            reason: "做番茄炒蛋",
+          },
+          {
+            itemId: eggs.id,
+            itemName: "鸡蛋",
+            deltaQty: 3,
+            reason: "做番茄炒蛋",
+          },
+        ],
+      },
+    });
+
+    // Before approval: zero meal logs and full inventory
+    expect(fx.mealLogs.listRecent({ days: 7 })).toHaveLength(0);
+    expect(fx.inventory.getById(tomato.id).quantity).toBe(3);
+
+    // Approve with overridePayload adjusting egg deduction from 3 -> 2
+    const approved = fx.pendingActions.decide(adoptPa.id, {
+      decision: "approve",
+      overridePayload: {
+        consumeItems: [
+          {
+            itemId: tomato.id,
+            itemName: "西红柿",
+            deltaQty: 2,
+            reason: "做番茄炒蛋",
+          },
+          {
+            itemId: eggs.id,
+            itemName: "鸡蛋",
+            deltaQty: 2,
+            reason: "做番茄炒蛋",
+          },
+        ],
+      },
+    });
+    expect(approved.pendingAction.status).toBe("approved");
+    expect(fx.mealLogs.listRecent({ days: 7 })).toHaveLength(1);
+    expect(fx.mealLogs.listRecent({ days: 7 })[0]?.title).toBe("番茄炒蛋");
+    expect(fx.inventory.getById(tomato.id).quantity).toBe(1);
+    expect(fx.inventory.getById(eggs.id).quantity).toBe(4);
+    expect(
+      fx.conversations
+        .getWorkingContext(fx.conversationId)
+        .candidates.find((c) => c.title === "番茄炒蛋")?.status,
+    ).toBe("selected");
+
+    // Idempotent repeat approve does not duplicate mealLog or double-deduct
+    const repeat = fx.pendingActions.decide(adoptPa.id, {
+      decision: "approve",
+    });
+    expect(repeat.alreadyDecided).toBe(true);
+    expect(fx.mealLogs.listRecent({ days: 7 })).toHaveLength(1);
+    expect(fx.inventory.getById(tomato.id).quantity).toBe(1);
+
+    // Allergen guard blocks meal_adopt even when only itemId (without peanut name) is passed
+    fx.profile.update({ allergens: ["花生"] });
+    expect(() =>
+      fx.pendingActions.propose({
+        conversationId: fx.conversationId,
+        actionType: "meal_adopt",
+        title: "采纳并更新库存：家常拌菜",
+        payload: {
+          mealDate: "2026-12-08T18:00:00.000Z",
+          mealSlot: "dinner",
+          title: "家常拌菜",
+          usedItems: [],
+          consumeItems: [
+            { itemId: peanuts.id, deltaQty: 1, reason: "配料" },
+          ],
+        },
+      }),
+    ).toThrow(AppError);
+  });
 });

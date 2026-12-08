@@ -7,6 +7,7 @@ import {
   InventorySearchInputSchema,
   MealLogProposeRecordInputSchema,
   MealLogRecentInputSchema,
+  MealProposeAdoptInputSchema,
   ProfileGetInputSchema,
   ProfileProposeUpdateInputSchema,
   WorkingContextPatchInputSchema,
@@ -113,6 +114,7 @@ export const AGENT_TOOL_ZOD_SCHEMAS: Record<AgentToolName, z.ZodTypeAny> = {
   inventory_propose_adjust: InventoryProposeAdjustInputSchema,
   inventory_propose_consume: InventoryProposeConsumeInputSchema,
   meal_log_propose_record: MealLogProposeRecordInputSchema,
+  meal_propose_adopt: MealProposeAdoptInputSchema,
   profile_propose_update: ProfileProposeUpdateInputSchema,
 };
 
@@ -131,5 +133,6 @@ export const AGENT_TOOL_JSON_SCHEMAS: Record<
     InventoryProposeConsumeInputSchema,
   ),
   meal_log_propose_record: zodToJsonSchema(MealLogProposeRecordInputSchema),
+  meal_propose_adopt: zodToJsonSchema(MealProposeAdoptInputSchema),
   profile_propose_update: zodToJsonSchema(ProfileProposeUpdateInputSchema),
 };

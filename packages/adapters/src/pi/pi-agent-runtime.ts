@@ -275,7 +275,8 @@ export class PiAgentRuntime implements AgentRuntime {
         if (
           input.allergens.length > 0 &&
           (toolName === "inventory_propose_consume" ||
-            toolName === "meal_log_propose_record")
+            toolName === "meal_log_propose_record" ||
+            toolName === "meal_propose_adopt")
         ) {
           const allergenCheck = checkAllergens(
             input.allergens,

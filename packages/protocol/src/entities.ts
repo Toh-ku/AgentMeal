@@ -201,6 +201,7 @@ export const PendingActionTypeSchema = z.enum([
   "inventory_adjust",
   "inventory_consume",
   "meal_log_record",
+  "meal_adopt",
   "profile_update",
 ]);
 export type PendingActionType = z.infer<typeof PendingActionTypeSchema>;

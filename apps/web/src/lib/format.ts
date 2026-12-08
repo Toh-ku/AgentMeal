@@ -37,6 +37,7 @@ export const TOOL_LABELS: Record<string, string> = {
   inventory_propose_adjust: "起草库存盘点",
   inventory_propose_consume: "起草库存扣减",
   meal_log_propose_record: "起草餐食记录",
+  meal_propose_adopt: "起草采纳与库存扣减",
   profile_propose_update: "起草画像变更",
 };
 
@@ -45,6 +46,7 @@ export const PENDING_ACTION_TYPE_LABELS: Record<PendingActionType, string> = {
   inventory_adjust: "库存盘点建议",
   inventory_consume: "库存扣减建议",
   meal_log_record: "餐食记录建议",
+  meal_adopt: "采纳菜品并更新库存",
   profile_update: "饮食画像变更建议",
 };
 

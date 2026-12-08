@@ -163,6 +163,26 @@ export type MealLogProposeRecordInput = z.infer<
   typeof MealLogProposeRecordInputSchema
 >;
 
+export const MealAdoptConsumeItemSchema = z.object({
+  itemId: z.string().min(1),
+  itemName: z.string().trim().min(1).max(120).optional(),
+  deltaQty: z.number().finite().positive().optional(),
+  markConsumed: z.boolean().optional(),
+  unitNote: z.string().trim().max(120).optional(),
+  reason: z.string().trim().min(1).max(200),
+});
+export type MealAdoptConsumeItem = z.infer<typeof MealAdoptConsumeItemSchema>;
+
+export const MealProposeAdoptInputSchema = z.object({
+  mealDate: z.string().min(1),
+  mealSlot: MealSlotSchema,
+  title: z.string().trim().min(1).max(160),
+  usedItems: z.array(MealLogUsedItemSchema).default([]),
+  consumeItems: z.array(MealAdoptConsumeItemSchema).default([]),
+  notes: z.string().max(500).optional(),
+});
+export type MealProposeAdoptInput = z.infer<typeof MealProposeAdoptInputSchema>;
+
 export const ProfileProposeUpdateInputSchema = z.object({
   patch: z.object({
     allergens: z.array(z.string().min(1).max(60)).optional(),
@@ -197,6 +217,7 @@ export const AGENT_TOOL_NAMES = [
   "inventory_propose_adjust",
   "inventory_propose_consume",
   "meal_log_propose_record",
+  "meal_propose_adopt",
   "profile_propose_update",
 ] as const;
 

@@ -6,6 +6,7 @@ import {
   InventorySearchInputSchema,
   MealLogProposeRecordInputSchema,
   MealLogRecentInputSchema,
+  MealProposeAdoptInputSchema,
   ProfileGetInputSchema,
   ProfileProposeUpdateInputSchema,
   WorkingContextPatchInputSchema,
@@ -195,6 +196,32 @@ export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
           conversationId: ctx.conversationId,
           actionType: "meal_log_record",
           title: `记录餐食：${input.title}`,
+          payload: input as unknown as Record<string, unknown>,
+        });
+        return {
+          content: {
+            pendingAction,
+            requiresUserConfirmation: true,
+          },
+          createdPendingAction: pendingAction,
+        };
+      },
+    },
+    {
+      name: "meal_propose_adopt",
+      description:
+        "当用户决定采纳某道现做菜品时优先调用：一次生成组合待确认卡片，在用户确认后于单次事务中原子写入餐食记录并扣减关联库存批次。不会直接写库，受过敏原硬拦截保护。",
+      permissionLevel: "mutate_proposal",
+      execute(rawArgs, ctx) {
+        const input = MealProposeAdoptInputSchema.parse(rawArgs ?? {});
+        const title =
+          input.consumeItems.length > 0
+            ? `采纳并更新库存：${input.title}`
+            : `采纳菜品：${input.title}`;
+        const pendingAction = deps.pendingActionService.propose({
+          conversationId: ctx.conversationId,
+          actionType: "meal_adopt",
+          title,
           payload: input as unknown as Record<string, unknown>,
         });
         return {

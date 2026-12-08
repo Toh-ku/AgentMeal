@@ -4,6 +4,7 @@ import {
   InventoryProposeAdjustInputSchema,
   InventoryProposeConsumeInputSchema,
   MealLogProposeRecordInputSchema,
+  MealProposeAdoptInputSchema,
   ProfileProposeUpdateInputSchema,
   type DecidePendingActionInput,
   type DecidePendingActionOutput,
@@ -53,7 +54,8 @@ export class PendingActionService {
 
     if (
       params.actionType === "inventory_consume" ||
-      params.actionType === "meal_log_record"
+      params.actionType === "meal_log_record" ||
+      params.actionType === "meal_adopt"
     ) {
       this.assertAllergenSafe(
         params.actionType,
@@ -195,7 +197,8 @@ export class PendingActionService {
 
       if (
         existing.actionType === "inventory_consume" ||
-        existing.actionType === "meal_log_record"
+        existing.actionType === "meal_log_record" ||
+        existing.actionType === "meal_adopt"
       ) {
         this.assertAllergenSafe(
           existing.actionType,
@@ -313,6 +316,58 @@ export class PendingActionService {
           "user",
         );
         appliedResult = { mealLog };
+      } else if (existing.actionType === "meal_adopt") {
+        const parsed = MealProposeAdoptInputSchema.parse(effectivePayload);
+        const mealLog = this.mealLogService.create(
+          {
+            mealDate: parsed.mealDate,
+            mealSlot: parsed.mealSlot,
+            title: parsed.title,
+            usedItems: parsed.usedItems,
+            notes: parsed.notes ?? null,
+          },
+          "user",
+        );
+
+        const consumedItems: Array<Record<string, unknown>> = [];
+        const skippedItems: Array<{ itemId: string; reason: string }> = [];
+
+        for (const entry of parsed.consumeItems) {
+          const existingItem = this.inventoryRepo.findById(entry.itemId);
+          if (!existingItem) {
+            skippedItems.push({
+              itemId: entry.itemId,
+              reason: "目标库存批次不存在或已被删除",
+            });
+            continue;
+          }
+          const outcome = this.inventoryService.consume({
+            id: entry.itemId,
+            deltaQty: entry.deltaQty,
+            markConsumed: entry.markConsumed,
+          });
+          consumedItems.push({
+            itemId: outcome.item.id,
+            name: outcome.item.name,
+            actualDelta: outcome.actualDelta,
+            remainingQty: outcome.item.quantity,
+            status: outcome.item.status,
+          });
+        }
+
+        const wc = this.conversationService.getWorkingContext(
+          existing.conversationId,
+        );
+        const matchedCandidate = wc.candidates.find(
+          (c) => c.title === parsed.title,
+        );
+        if (matchedCandidate && matchedCandidate.status !== "selected") {
+          this.conversationService.patchWorkingContext(existing.conversationId, {
+            upsertCandidates: [{ ...matchedCandidate, status: "selected" }],
+          });
+        }
+
+        appliedResult = { mealLog, consumedItems, skippedItems };
       } else {
         const parsed = ProfileProposeUpdateInputSchema.parse(effectivePayload);
         const profile = this.profileService.update(parsed.patch);
@@ -351,7 +406,7 @@ export class PendingActionService {
   }
 
   private assertAllergenSafe(
-    actionType: "inventory_consume" | "meal_log_record",
+    actionType: "inventory_consume" | "meal_log_record" | "meal_adopt",
     title: string,
     payload: Record<string, unknown>,
     conversationId: string,
@@ -360,8 +415,16 @@ export class PendingActionService {
     if (profile.allergens.length === 0) return;
 
     const resolvedNames: string[] = [];
+    const candidateItemArrays: unknown[] = [];
     if (actionType === "inventory_consume" && Array.isArray(payload.items)) {
-      for (const entry of payload.items) {
+      candidateItemArrays.push(payload.items);
+    }
+    if (actionType === "meal_adopt" && Array.isArray(payload.consumeItems)) {
+      candidateItemArrays.push(payload.consumeItems);
+    }
+    for (const list of candidateItemArrays) {
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
         if (
           entry &&
           typeof entry === "object" &&
