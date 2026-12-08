@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-**v0.2.0 发布就绪（M0–M5 全部完成）：** 采用单进程多用户物理分目录隔离架构（[ADR 0006](docs/adr/0006-single-process-tenant-per-directory-multi-user.md)），完整支持邀请码准入注册、管理员共享模型 Key + 每日配额（可选个人 BYOK 覆盖）、小票/订单截图 VLM 解析入库、基于 Pi SDK 的四层上下文管理与 `PendingAction` 写前确认门禁、管理员轻运维 Web 后台、PWA 手机主屏体验、原图一键隐私清理与 10MB×5 份脱敏轮转日志。
+**v0.3.0 发布就绪（M0–M8 全部完成）：** 采用单进程多用户物理分目录隔离架构（[ADR 0006](docs/adr/0006-single-process-tenant-per-directory-multi-user.md)），完整支持邀请码准入注册、管理员共享模型 Key + 每日配额（可选个人 BYOK 覆盖）、小票/订单截图 VLM 解析与对话式无小票加菜/盘点提案、基于 Pi SDK 的四层上下文管理（含 LLM 滚动摘要与过敏原否定消歧）与 `PendingAction` / `meal_adopt` 单事务写前确认门禁、库存一键快速核销、管理员轻运维 Web 后台、PWA 手机主屏体验、生产级并发/超时/配额回滚加固、WAL 零停机热备、原图隐私清理与 10MB×5 份脱敏轮转日志。
 
 ## 核心能力
 
@@ -120,7 +120,7 @@ WantedBy=multi-user.target
 
 | 文档 | 说明 |
 | --- | --- |
-| [docs/spec/00-baseline.md](docs/spec/00-baseline.md) | 基线版本（`0.2.0` 已冻结）与默认铁律 |
+| [docs/spec/00-baseline.md](docs/spec/00-baseline.md) | 基线版本（`0.3.0` 已冻结）与默认铁律 |
 | [docs/spec/01-product.md](docs/spec/01-product.md) | 产品定位、目标用户、v1/v2 目标与非目标 |
 | [docs/spec/02-architecture.md](docs/spec/02-architecture.md) | 单进程物理分目录多用户架构、协议端点与存储方案 |
 | [docs/spec/03-security.md](docs/spec/03-security.md) | 信任边界、凭据/限流、隐私脱敏与失败降级 |
