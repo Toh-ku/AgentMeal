@@ -18,8 +18,8 @@ import {
 } from "../src/index.js";
 
 describe("PiAgentRuntime (real pi-agent-core loop)", () => {
-  it("generates valid JSON Schemas for all 8 tools and resolves DeepSeek chat/vision models", () => {
-    expect(Object.keys(AGENT_TOOL_JSON_SCHEMAS)).toHaveLength(8);
+  it("generates valid JSON Schemas for all 10 tools and resolves DeepSeek chat/vision models", () => {
+    expect(Object.keys(AGENT_TOOL_JSON_SCHEMAS)).toHaveLength(10);
     expect(AGENT_TOOL_JSON_SCHEMAS.inventory_search.type).toBe("object");
 
     const secrets = new InMemorySecretStore();

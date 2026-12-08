@@ -157,4 +157,111 @@ describe("PendingActionService", () => {
       fx.pendingActions.decide(pa2.id, { decision: "approve" }),
     ).toThrowError(/过期/);
   });
+
+  it("applies inventory_add with shelf-life computation and overridePayload, and applies inventory_adjust safely skipping missing items", () => {
+    const fx = setup();
+
+    // 1. Propose adding 2 items via conversation
+    const addPa = fx.pendingActions.propose({
+      conversationId: fx.conversationId,
+      actionType: "inventory_add",
+      title: "入库食材：小青菜、嫩豆腐",
+      payload: {
+        items: [
+          {
+            name: "小青菜",
+            category: "vegetable",
+            quantity: 2,
+            unit: "把",
+            location: "fridge",
+            estimatedShelfLifeDays: 4,
+          },
+          {
+            name: "嫩豆腐",
+            category: "egg_dairy",
+            quantity: 1,
+            unit: "盒",
+            location: "fridge",
+            estimatedShelfLifeDays: 3,
+          },
+        ],
+        reason: "菜市场刚买",
+      },
+    });
+    expect(fx.inventory.list()).toHaveLength(0);
+
+    // Approve with overridePayload adjusting quantity of 小青菜 to 3
+    const addRes = fx.pendingActions.decide(addPa.id, {
+      decision: "approve",
+      overridePayload: {
+        items: [
+          {
+            name: "小青菜",
+            category: "vegetable",
+            quantity: 3,
+            unit: "把",
+            location: "fridge",
+            estimatedShelfLifeDays: 4,
+          },
+          {
+            name: "嫩豆腐",
+            category: "egg_dairy",
+            quantity: 1,
+            unit: "盒",
+            location: "fridge",
+            estimatedShelfLifeDays: 3,
+          },
+        ],
+      },
+    });
+    expect(addRes.pendingAction.status).toBe("approved");
+    const inv = fx.inventory.list();
+    expect(inv).toHaveLength(2);
+    const greens = inv.find((i) => i.name === "小青菜")!;
+    const tofu = inv.find((i) => i.name === "嫩豆腐")!;
+    expect(greens.quantity).toBe(3);
+    expect(greens.expiresAt).toBe("2026-12-10T08:00:00.000Z");
+
+    // 2. Propose adjusting existing items + 1 missing itemId
+    const adjustPa = fx.pendingActions.propose({
+      conversationId: fx.conversationId,
+      actionType: "inventory_adjust",
+      title: "盘点库存：青菜减量、豆腐扔掉",
+      payload: {
+        items: [
+          {
+            itemId: greens.id,
+            itemName: "小青菜",
+            setQuantity: 1,
+            status: "low",
+            reason: "盘点只剩1把",
+          },
+          {
+            itemId: tofu.id,
+            itemName: "嫩豆腐",
+            status: "discarded",
+            reason: "变质扔掉",
+          },
+          {
+            itemId: "inv_missing_999",
+            itemName: "不存在的批次",
+            setQuantity: 0,
+            reason: "测试安全跳过",
+          },
+        ],
+      },
+    });
+
+    const adjRes = fx.pendingActions.decide(adjustPa.id, {
+      decision: "approve",
+    });
+    expect(adjRes.pendingAction.status).toBe("approved");
+    expect(fx.inventory.getById(greens.id).quantity).toBe(1);
+    expect(fx.inventory.getById(greens.id).status).toBe("low");
+    expect(fx.inventory.getById(tofu.id).quantity).toBe(0);
+    expect(fx.inventory.getById(tofu.id).status).toBe("discarded");
+    expect(
+      (adjRes.appliedResult as { skippedItems: unknown[] }).skippedItems,
+    ).toHaveLength(1);
+  });
 });

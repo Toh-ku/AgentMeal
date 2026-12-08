@@ -124,8 +124,8 @@ describe("@agent-meal/protocol schemas", () => {
     expect(confirm.items[0]?.selected).toBe(true);
   });
 
-  it("exposes all 8 canonical agent tool names matching ^[a-zA-Z0-9_-]+$ and unified error schema", () => {
-    expect(AGENT_TOOL_NAMES).toHaveLength(8);
+  it("exposes all 10 canonical agent tool names matching ^[a-zA-Z0-9_-]+$ and unified error schema", () => {
+    expect(AGENT_TOOL_NAMES).toHaveLength(10);
     for (const name of AGENT_TOOL_NAMES) {
       expect(name).toMatch(/^[a-zA-Z0-9_-]+$/);
     }

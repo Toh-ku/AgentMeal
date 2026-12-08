@@ -1,5 +1,7 @@
 import {
   InventoryListExpiringInputSchema,
+  InventoryProposeAddInputSchema,
+  InventoryProposeAdjustInputSchema,
   InventoryProposeConsumeInputSchema,
   InventorySearchInputSchema,
   MealLogProposeRecordInputSchema,
@@ -99,6 +101,61 @@ export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
         return {
           content: { workingContext },
           workingContext,
+        };
+      },
+    },
+    {
+      name: "inventory_propose_add",
+      description:
+        "当用户口述刚买了或家里现有食材（无小票场景）时，提议批量新增食材库存批次。不会直接写入库存，而是生成待用户确认的 PendingAction 卡片。",
+      permissionLevel: "mutate_proposal",
+      execute(rawArgs, ctx) {
+        const input = InventoryProposeAddInputSchema.parse(rawArgs ?? {});
+        const namesPreview = input.items
+          .slice(0, 3)
+          .map((i) => i.name)
+          .join("、");
+        const title =
+          input.items.length > 3
+            ? `入库 ${input.items.length} 项食材：${namesPreview}等`
+            : `入库食材：${namesPreview}`;
+        const pendingAction = deps.pendingActionService.propose({
+          conversationId: ctx.conversationId,
+          actionType: "inventory_add",
+          title,
+          payload: input as unknown as Record<string, unknown>,
+        });
+        return {
+          content: {
+            pendingAction,
+            requiresUserConfirmation: true,
+          },
+          createdPendingAction: pendingAction,
+        };
+      },
+    },
+    {
+      name: "inventory_propose_adjust",
+      description:
+        "当用户盘点库存余量、告知某食材已用完或变质扔掉时，先通过 inventory_search 核实 itemId，再提议批量校正库存数量或状态（active/low/consumed/discarded）。不会直接写库，而是生成待用户确认的 PendingAction 卡片。",
+      permissionLevel: "mutate_proposal",
+      execute(rawArgs, ctx) {
+        const input = InventoryProposeAdjustInputSchema.parse(rawArgs ?? {});
+        const title = input.summary
+          ? `盘点库存：${input.summary}`
+          : `盘点/调整 ${input.items.length} 项食材库存`;
+        const pendingAction = deps.pendingActionService.propose({
+          conversationId: ctx.conversationId,
+          actionType: "inventory_adjust",
+          title,
+          payload: input as unknown as Record<string, unknown>,
+        });
+        return {
+          content: {
+            pendingAction,
+            requiresUserConfirmation: true,
+          },
+          createdPendingAction: pendingAction,
         };
       },
     },

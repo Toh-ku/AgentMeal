@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   InventoryListExpiringInputSchema,
+  InventoryProposeAddInputSchema,
+  InventoryProposeAdjustInputSchema,
   InventoryProposeConsumeInputSchema,
   InventorySearchInputSchema,
   MealLogProposeRecordInputSchema,
@@ -107,6 +109,8 @@ export const AGENT_TOOL_ZOD_SCHEMAS: Record<AgentToolName, z.ZodTypeAny> = {
   meal_log_recent: MealLogRecentInputSchema,
   profile_get: ProfileGetInputSchema,
   working_context_patch: WorkingContextPatchInputSchema,
+  inventory_propose_add: InventoryProposeAddInputSchema,
+  inventory_propose_adjust: InventoryProposeAdjustInputSchema,
   inventory_propose_consume: InventoryProposeConsumeInputSchema,
   meal_log_propose_record: MealLogProposeRecordInputSchema,
   profile_propose_update: ProfileProposeUpdateInputSchema,
@@ -121,6 +125,8 @@ export const AGENT_TOOL_JSON_SCHEMAS: Record<
   meal_log_recent: zodToJsonSchema(MealLogRecentInputSchema),
   profile_get: zodToJsonSchema(ProfileGetInputSchema),
   working_context_patch: zodToJsonSchema(WorkingContextPatchInputSchema),
+  inventory_propose_add: zodToJsonSchema(InventoryProposeAddInputSchema),
+  inventory_propose_adjust: zodToJsonSchema(InventoryProposeAdjustInputSchema),
   inventory_propose_consume: zodToJsonSchema(
     InventoryProposeConsumeInputSchema,
   ),

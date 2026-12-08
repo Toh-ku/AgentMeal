@@ -197,6 +197,8 @@ export const MessageSchema = z.object({
 export type Message = z.infer<typeof MessageSchema>;
 
 export const PendingActionTypeSchema = z.enum([
+  "inventory_add",
+  "inventory_adjust",
   "inventory_consume",
   "meal_log_record",
   "profile_update",

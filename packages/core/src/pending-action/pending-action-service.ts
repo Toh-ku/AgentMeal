@@ -1,5 +1,7 @@
 import {
   DecidePendingActionInputSchema,
+  InventoryProposeAddInputSchema,
+  InventoryProposeAdjustInputSchema,
   InventoryProposeConsumeInputSchema,
   MealLogProposeRecordInputSchema,
   ProfileProposeUpdateInputSchema,
@@ -204,7 +206,83 @@ export class PendingActionService {
       }
 
       let appliedResult: Record<string, unknown>;
-      if (existing.actionType === "inventory_consume") {
+      if (existing.actionType === "inventory_add") {
+        const parsed = InventoryProposeAddInputSchema.parse(effectivePayload);
+        const createdItems = parsed.items.map((entry) => {
+          const purchasedIso = entry.purchasedAt ?? nowIso;
+          let expiresAt = entry.expiresAt ?? null;
+          if (
+            expiresAt === null &&
+            entry.estimatedShelfLifeDays &&
+            entry.estimatedShelfLifeDays > 0
+          ) {
+            const baseMs = Date.parse(purchasedIso);
+            if (!Number.isNaN(baseMs)) {
+              expiresAt = new Date(
+                baseMs + entry.estimatedShelfLifeDays * 24 * 60 * 60 * 1000,
+              ).toISOString();
+            }
+          }
+          const created = this.inventoryService.create({
+            name: entry.name,
+            category: entry.category,
+            quantity: entry.quantity,
+            unit: entry.unit,
+            location: entry.location,
+            purchasedAt: purchasedIso,
+            expiresAt,
+            notes: entry.notes ?? null,
+          });
+          return {
+            itemId: created.id,
+            name: created.name,
+            quantity: created.quantity,
+            unit: created.unit,
+            location: created.location,
+            expiresAt: created.expiresAt,
+          };
+        });
+        appliedResult = { createdItems };
+      } else if (existing.actionType === "inventory_adjust") {
+        const parsed = InventoryProposeAdjustInputSchema.parse(effectivePayload);
+        const adjustedItems: Array<Record<string, unknown>> = [];
+        const skippedItems: Array<{ itemId: string; reason: string }> = [];
+
+        for (const entry of parsed.items) {
+          const target = this.inventoryRepo.findById(entry.itemId);
+          if (!target) {
+            skippedItems.push({
+              itemId: entry.itemId,
+              reason: "目标库存批次不存在或已被删除",
+            });
+            continue;
+          }
+
+          const nextQuantity =
+            entry.setQuantity !== undefined
+              ? Math.max(0, entry.setQuantity)
+              : entry.status === "consumed" || entry.status === "discarded"
+                ? 0
+                : target.quantity;
+          const nextStatus =
+            entry.status ??
+            (nextQuantity === 0 ? "consumed" : target.status === "consumed" || target.status === "discarded" ? "active" : target.status);
+
+          const updated = this.inventoryService.update(target.id, {
+            quantity: nextQuantity,
+            status: nextStatus,
+            ...(entry.notes !== undefined ? { notes: entry.notes } : {}),
+          });
+          adjustedItems.push({
+            itemId: updated.id,
+            name: updated.name,
+            quantity: updated.quantity,
+            unit: updated.unit,
+            status: updated.status,
+          });
+        }
+        appliedResult = { adjustedItems, skippedItems };
+      } else if (existing.actionType === "inventory_consume") {
         const parsed =
           InventoryProposeConsumeInputSchema.parse(effectivePayload);
         const consumedItems = parsed.items.map((entry) => {

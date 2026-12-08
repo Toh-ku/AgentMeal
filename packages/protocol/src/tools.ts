@@ -92,6 +92,49 @@ export type WorkingContextPatchOutput = z.infer<
   typeof WorkingContextPatchOutputSchema
 >;
 
+export const InventoryProposeAddItemSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  category: z.string().trim().min(1).max(60).default("other"),
+  quantity: z.number().finite().positive(),
+  unit: z.string().trim().min(1).max(32),
+  location: StorageLocationSchema.default("fridge"),
+  purchasedAt: z.string().min(1).optional(),
+  estimatedShelfLifeDays: z.number().int().min(1).max(1095).nullable().optional(),
+  expiresAt: z.string().min(1).nullable().optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+export type InventoryProposeAddItem = z.infer<
+  typeof InventoryProposeAddItemSchema
+>;
+
+export const InventoryProposeAddInputSchema = z.object({
+  items: z.array(InventoryProposeAddItemSchema).min(1).max(50),
+  reason: z.string().trim().min(1).max(200).optional(),
+});
+export type InventoryProposeAddInput = z.infer<
+  typeof InventoryProposeAddInputSchema
+>;
+
+export const InventoryProposeAdjustItemSchema = z.object({
+  itemId: z.string().min(1),
+  itemName: z.string().trim().min(1).max(120).optional(),
+  setQuantity: z.number().finite().min(0).optional(),
+  status: InventoryStatusSchema.optional(),
+  notes: z.string().max(500).nullable().optional(),
+  reason: z.string().trim().min(1).max(200),
+});
+export type InventoryProposeAdjustItem = z.infer<
+  typeof InventoryProposeAdjustItemSchema
+>;
+
+export const InventoryProposeAdjustInputSchema = z.object({
+  items: z.array(InventoryProposeAdjustItemSchema).min(1).max(50),
+  summary: z.string().trim().min(1).max(200).optional(),
+});
+export type InventoryProposeAdjustInput = z.infer<
+  typeof InventoryProposeAdjustInputSchema
+>;
+
 export const InventoryProposeConsumeInputSchema = z.object({
   items: z
     .array(
@@ -150,6 +193,8 @@ export const AGENT_TOOL_NAMES = [
   "meal_log_recent",
   "profile_get",
   "working_context_patch",
+  "inventory_propose_add",
+  "inventory_propose_adjust",
   "inventory_propose_consume",
   "meal_log_propose_record",
   "profile_propose_update",

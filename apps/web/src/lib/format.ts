@@ -33,12 +33,16 @@ export const TOOL_LABELS: Record<string, string> = {
   meal_log_recent: "查阅近期餐史",
   profile_get: "读取饮食画像",
   working_context_patch: "更新当餐约束",
+  inventory_propose_add: "起草食材入库",
+  inventory_propose_adjust: "起草库存盘点",
   inventory_propose_consume: "起草库存扣减",
   meal_log_propose_record: "起草餐食记录",
   profile_propose_update: "起草画像变更",
 };
 
 export const PENDING_ACTION_TYPE_LABELS: Record<PendingActionType, string> = {
+  inventory_add: "食材入库建议",
+  inventory_adjust: "库存盘点建议",
   inventory_consume: "库存扣减建议",
   meal_log_record: "餐食记录建议",
   profile_update: "饮食画像变更建议",
