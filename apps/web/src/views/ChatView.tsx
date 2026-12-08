@@ -83,6 +83,7 @@ export function ChatView({
   const [streaming, setStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [toolTraces, setToolTraces] = useState<ToolTraceItem[]>([]);
+  const [approvingAll, setApprovingAll] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -354,6 +355,36 @@ export function ChatView({
     );
     if (decision === "approve") {
       onDataMutated();
+    }
+  }
+
+  async function handleApproveAllPending() {
+    const openPending = pendingActions.filter((p) => p.status === "pending");
+    if (openPending.length === 0 || approvingAll) return;
+    setApprovingAll(true);
+    setErrorBanner(null);
+    let anyApproved = false;
+    try {
+      for (const pa of openPending) {
+        const out = await api.decidePendingAction(pa.id, {
+          decision: "approve",
+        });
+        anyApproved = true;
+        setPendingActions((prev) =>
+          prev.map((item) => (item.id === pa.id ? out.pendingAction : item)),
+        );
+      }
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error
+          ? err.message
+          : "批量确认过程中出现错误，请检查剩余卡片。",
+      );
+    } finally {
+      if (anyApproved) {
+        onDataMutated();
+      }
+      setApprovingAll(false);
     }
   }
 
@@ -979,9 +1010,29 @@ export function ChatView({
             {/* PendingAction cards */}
             {pendingActions.length > 0 ? (
               <div className="space-y-2.5 pt-2">
-                <p className="text-xs font-medium text-ink-3">
-                  待确认写操作（需你确认后才会修改本地数据）
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-ink-3">
+                    待确认写操作（需你确认后才会修改本地数据）
+                  </p>
+                  {pendingActions.filter((p) => p.status === "pending").length >=
+                  2 ? (
+                    <button
+                      type="button"
+                      disabled={approvingAll || streaming}
+                      onClick={() => void handleApproveAllPending()}
+                      className="btn btn-secondary btn-sm h-7 rounded-full px-3 text-xs"
+                    >
+                      {approvingAll ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Check className="h-3 w-3 text-accent" />
+                      )}
+                      全部确认（
+                      {pendingActions.filter((p) => p.status === "pending").length}
+                      ）
+                    </button>
+                  ) : null}
+                </div>
                 {pendingActions.map((pa) => (
                   <PendingActionCard
                     key={pa.id}

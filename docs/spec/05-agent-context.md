@@ -74,14 +74,15 @@ flowchart LR
 | `inventory_propose_add` | MutateProposal | 用户口述无小票买菜或冷启动批量补录食材时，提议按批次新增库存 | `{ items: Array<{ name, category?, quantity, unit, location?, estimatedShelfLifeDays?, expiresAt?, notes? }>, reason? }` | **不直接写库存**；生成 `inventory_add` `PendingAction`，支持确认前微调后单事务入库 |
 | `inventory_propose_adjust` | MutateProposal | 用户盘点剩余量、标为偏少/用完或报损丢弃时，针对已核实 `itemId` 提议调整库存 | `{ items: Array<{ itemId, itemName?, setQuantity?, status?, notes?, reason }>, summary? }` | **不直接写库存**；生成 `inventory_adjust` `PendingAction`，目标不存在时安全跳过 |
 | `inventory_propose_consume` | MutateProposal | 在用户决定做某道菜后，提议扣减对应食材数量或标记已用完 | `{ items: Array<{ itemId, deltaQty?, markConsumed?, reason }>, mealTitle? }` | **不直接写库存**；生成 `PendingAction`，待用户点确认后事务扣减 |
-| `meal_log_propose_record` | MutateProposal | 提议记录一顿已采纳的餐食（可与库存扣减合并为一个复合确认动作） | `{ mealDate, mealSlot, title, usedItems, notes? }` | **不直接写餐史**；生成 `PendingAction`，待用户确认 |
+| `meal_log_propose_record` | MutateProposal | 提议记录一顿餐食（适用于外卖/外出就餐仅记餐史） | `{ mealDate, mealSlot, title, usedItems, notes? }` | **不直接写餐史**；生成 `PendingAction`，待用户确认 |
+| `meal_propose_adopt` | MutateProposal | 用户采纳某道现做菜品时优先调用，一次生成「记录餐史 + 关联扣减库存」组合确认动作 | `{ mealDate, mealSlot, title, usedItems, consumeItems, notes? }` | **不直接写库**；生成 `meal_adopt` `PendingAction`，确认后于单次事务原子写入餐史并扣减库存，受过敏原硬拦截保护 |
 | `profile_propose_update` | MutateProposal | 当用户在对话中表达长期偏好变更（如「我对花生过敏」「新买了电高压锅」），提议更新长期画像 | `{ patch: Partial<UserProfile>, reason: string }` | **不直接改画像**；生成 `PendingAction`，待用户确认 |
 
 > **命名兼容约束：** 所有 Tool 名称统一使用 `snake_case`（严格满足 `^[a-zA-Z0-9_-]+$`），兼容 DeepSeek、OpenAI、Anthropic 与 Gemini 等全部主流函数调用协议。
 
 ### 组合动作体验约定
 
-当用户明确表示「就做番茄滑蛋吧」时，Agent 可通过单次复合提案（或在 UI 中自动归组同回合产生的 `meal_log_propose_record` + `inventory_propose_consume`）呈现一张统一的「采纳并更新库存」卡片，用户可微调扣减数量后一键确认，既保持安全门禁又减少点击次数。
+当用户明确表示「就做番茄滑蛋吧」时，Agent 优先单次调用 `meal_propose_adopt` 生成一张统一的 `meal_adopt`（「采纳并更新库存」）组合确认卡片，用户可取消勾选单项或微调扣减数量后一键确认，在单次 SQLite 事务内原子写入餐史与扣减库存；若同回合产生多张独立待确认卡片，前端亦提供「全部确认」收口按钮。
 
 ## 4. 上下文滚动压缩（Context Compaction）
 

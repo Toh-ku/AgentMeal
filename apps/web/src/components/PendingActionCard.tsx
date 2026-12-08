@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
+  ChefHat,
   ClipboardCheck,
   Loader2,
   PackageMinus,
@@ -49,6 +50,48 @@ interface EditableAdjustRow {
   setQuantity: string;
   status: InventoryStatus | "";
   reason: string;
+}
+
+interface EditableAdoptConsumeRow {
+  raw: Record<string, unknown>;
+  itemId: string;
+  itemName: string;
+  deltaQty: string;
+  markConsumed: boolean;
+  unitNote: string | null;
+  reason: string;
+  included: boolean;
+}
+
+function parseAdoptConsumeRows(
+  payload: Record<string, unknown>,
+): EditableAdoptConsumeRow[] {
+  const items = Array.isArray(payload.consumeItems) ? payload.consumeItems : [];
+  return items.map((entry, idx) => {
+    const rec =
+      entry && typeof entry === "object"
+        ? (entry as Record<string, unknown>)
+        : {};
+    const itemId =
+      typeof rec.itemId === "string" ? rec.itemId : `#${idx + 1}`;
+    const reason = typeof rec.reason === "string" ? rec.reason : "";
+    return {
+      raw: rec,
+      itemId,
+      itemName:
+        typeof rec.itemName === "string"
+          ? rec.itemName
+          : reason || itemId,
+      deltaQty:
+        typeof rec.deltaQty === "number" && Number.isFinite(rec.deltaQty)
+          ? String(rec.deltaQty)
+          : "",
+      markConsumed: rec.markConsumed === true,
+      unitNote: typeof rec.unitNote === "string" ? rec.unitNote : null,
+      reason,
+      included: true,
+    };
+  });
 }
 
 function parseAddRows(payload: Record<string, unknown>): EditableAddRow[] {
@@ -130,12 +173,21 @@ export function PendingActionCard({
       ? parseAdjustRows(action.payload)
       : [],
   );
+  const [adoptConsumeRows, setAdoptConsumeRows] = useState<
+    EditableAdoptConsumeRow[]
+  >(() =>
+    action.actionType === "meal_adopt"
+      ? parseAdoptConsumeRows(action.payload)
+      : [],
+  );
 
   useEffect(() => {
     if (action.actionType === "inventory_add") {
       setAddRows(parseAddRows(action.payload));
     } else if (action.actionType === "inventory_adjust") {
       setAdjustRows(parseAdjustRows(action.payload));
+    } else if (action.actionType === "meal_adopt") {
+      setAdoptConsumeRows(parseAdoptConsumeRows(action.payload));
     }
   }, [action.id, action.actionType, action.payload]);
 
@@ -146,6 +198,8 @@ export function PendingActionCard({
       <SlidersHorizontal className="h-4 w-4 text-ink-2" strokeWidth={1.75} />
     ) : action.actionType === "inventory_consume" ? (
       <PackageMinus className="h-4 w-4 text-ink-2" strokeWidth={1.75} />
+    ) : action.actionType === "meal_adopt" ? (
+      <ChefHat className="h-4 w-4 text-accent" strokeWidth={1.75} />
     ) : action.actionType === "meal_log_record" ? (
       <UtensilsCrossed className="h-4 w-4 text-accent" strokeWidth={1.75} />
     ) : (
@@ -199,6 +253,27 @@ export function PendingActionCard({
           }
           return next;
         }),
+      };
+    }
+
+    if (action.actionType === "meal_adopt") {
+      return {
+        consumeItems: adoptConsumeRows
+          .filter((row) => row.included)
+          .map((row) => {
+            const next: Record<string, unknown> = {
+              ...row.raw,
+              itemId: row.itemId,
+              reason: row.reason || "采纳菜品扣减库存",
+            };
+            if (!row.markConsumed && row.deltaQty.trim().length > 0) {
+              const parsedQty = Number(row.deltaQty);
+              if (Number.isFinite(parsedQty) && parsedQty > 0) {
+                next.deltaQty = parsedQty;
+              }
+            }
+            return next;
+          }),
       };
     }
 
@@ -416,6 +491,122 @@ export function PendingActionCard({
       );
     }
 
+    if (action.actionType === "meal_adopt") {
+      const title =
+        typeof payload.title === "string" ? payload.title : action.title;
+      const mealDate =
+        typeof payload.mealDate === "string"
+          ? payload.mealDate.slice(0, 10)
+          : "";
+      const mealSlot =
+        typeof payload.mealSlot === "string" &&
+        payload.mealSlot in MEAL_SLOT_LABELS
+          ? MEAL_SLOT_LABELS[
+              payload.mealSlot as keyof typeof MEAL_SLOT_LABELS
+            ]
+          : "未指定餐次";
+      const notes = typeof payload.notes === "string" ? payload.notes : null;
+
+      return (
+        <div className="space-y-2.5 text-xs text-ink-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="badge badge-accent text-accent">{title}</span>
+            {mealDate ? (
+              <span className="badge tabular-nums">{mealDate}</span>
+            ) : null}
+            <span className="badge">{mealSlot}</span>
+          </div>
+          {notes ? <p className="text-ink-2">{notes}</p> : null}
+
+          {adoptConsumeRows.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium text-ink-3">
+                同步扣减库存（可取消勾选或微调扣减量）：
+              </p>
+              <ul className="space-y-1.5">
+                {adoptConsumeRows.map((row, idx) => (
+                  <li
+                    key={idx}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                      row.included
+                        ? "border-line bg-subtle"
+                        : "border-line/60 bg-canvas opacity-55"
+                    }`}
+                  >
+                    <label className="flex min-w-0 cursor-pointer items-center gap-2">
+                      {action.status === "pending" ? (
+                        <input
+                          type="checkbox"
+                          checked={row.included}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setAdoptConsumeRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, included: checked } : r,
+                              ),
+                            );
+                          }}
+                          className="h-4 w-4 accent-[var(--color-accent)]"
+                        />
+                      ) : null}
+                      <span className="min-w-0">
+                        <span className="font-medium text-ink">
+                          {row.itemName}
+                        </span>
+                        {row.unitNote ? (
+                          <span className="ml-1.5 text-[11px] text-ink-3">
+                            （{row.unitNote}）
+                          </span>
+                        ) : null}
+                      </span>
+                    </label>
+
+                    {action.status === "pending" &&
+                    row.included &&
+                    !row.markConsumed ? (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-ink-3">扣减</span>
+                        <input
+                          type="number"
+                          min="0.1"
+                          step="any"
+                          aria-label={`${row.itemName} 扣减数量`}
+                          value={row.deltaQty}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAdoptConsumeRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, deltaQty: val } : r,
+                              ),
+                            );
+                          }}
+                          className="h-8 w-16 rounded-md border border-line bg-canvas px-2 text-right text-base text-ink tabular-nums md:text-xs"
+                        />
+                      </div>
+                    ) : (
+                      <span className="text-ink-2 tabular-nums">
+                        {!row.included
+                          ? "本次不扣减"
+                          : row.markConsumed
+                            ? "标记用完"
+                            : row.deltaQty
+                              ? `扣减 ${row.deltaQty}`
+                              : "扣减库存"}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-[11px] text-ink-3">
+              仅记录本餐餐史（无关联扣减库存项）
+            </p>
+          )}
+        </div>
+      );
+    }
+
     if (action.actionType === "meal_log_record") {
       const title =
         typeof payload.title === "string" ? payload.title : action.title;
@@ -570,7 +761,11 @@ export function PendingActionCard({
             ) : (
               <ClipboardCheck className="h-3.5 w-3.5" />
             )}
-            确认生效
+            {action.actionType === "meal_adopt"
+              ? adoptConsumeRows.some((r) => r.included)
+                ? "采纳并更新库存"
+                : "确认采纳"
+              : "确认生效"}
           </button>
           <button
             type="button"

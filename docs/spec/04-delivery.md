@@ -69,3 +69,4 @@
 | `E2E-ALLERGEN-TEXT-DISAMBIGUATION` | 过敏原含「花生」→ 助手回复「已为您避开花生油」不再触发误报警告；助手正向推荐「加花生米」仍严格追加 `[安全警告]` 并记录 `allergen.text_warning`（含命中子句索引） | M7 | `tests/e2e/p1-quality-and-ops.test.ts` |
 | `E2E-RECEIPT-RETENTION-SWEEP` | 启用 `receiptRetentionDays: 30` 后执行维护巡检 → 超过 30 天的 `confirmed` 原图自动物理清理（`actor: "system"`），30 天内及所有 `pending_review` / `failed` 原图受保护不被删 | M7 | `tests/e2e/p1-quality-and-ops.test.ts` |
 | `E2E-CONVERSATIONAL-INVENTORY-ADD-ADJUST` | 对话口述无小票加菜与盘点报损 → 依次生成 `inventory_add` / `inventory_adjust` `PendingAction`（确认前库存零变化）→ 经 `overridePayload` 微调确认后事务入库并支持幂等，盘点校量与报损准确落库 | M8 | `tests/e2e/conversational-inventory.test.ts` |
+| `E2E-MEAL-ADOPT-COMPOSITE` | 用户采纳推荐菜品 → 生成单张 `meal_adopt` 组合待确认卡 → 经 `overridePayload` 微调后在单次 SQLite 事务内原子写入餐史、扣减关联库存并保持幂等；含过敏原的 `meal_adopt` 提案被确定性硬拦截 | M8 | `tests/e2e/meal-adopt.test.ts` |

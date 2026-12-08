@@ -124,12 +124,12 @@ WantedBy=multi-user.target
 | [docs/spec/01-product.md](docs/spec/01-product.md) | 产品定位、目标用户、v1/v2 目标与非目标 |
 | [docs/spec/02-architecture.md](docs/spec/02-architecture.md) | 单进程物理分目录多用户架构、协议端点与存储方案 |
 | [docs/spec/03-security.md](docs/spec/03-security.md) | 信任边界、凭据/限流、隐私脱敏与失败降级 |
-| [docs/spec/04-delivery.md](docs/spec/04-delivery.md) | M0–M7 里程碑、测试策略与完整 E2E 验收场景表 |
+| [docs/spec/04-delivery.md](docs/spec/04-delivery.md) | M0–M8 里程碑、测试策略与完整 E2E 验收场景表 |
 | [docs/spec/05-agent-context.md](docs/spec/05-agent-context.md) | 四层上下文管理、Tool 契约、压缩策略与 `PendingAction` 状态机 |
 | [docs/spec/glossary.md](docs/spec/glossary.md) | 全局统一术语表 |
 | [docs/spec/open-questions.md](docs/spec/open-questions.md) | 已验证并关闭的技术决策记录（`Q01–Q04`） |
-| [docs/adr/README.md](docs/adr/README.md) | 架构决策记录（ADR 0001–0014） |
-| [docs/plans/README.md](docs/plans/README.md) | M1–M7 实施计划总表（Plan 001–009） |
+| [docs/adr/README.md](docs/adr/README.md) | 架构决策记录（ADR 0001–0016） |
+| [docs/plans/README.md](docs/plans/README.md) | M1–M8 实施计划总表（Plan 001–011） |
 | [docs/references.md](docs/references.md) | 参考与复用开源项目登记（含 Pi SDK） |
 | [AGENTS.md](AGENTS.md) | 面向人类与 Coding Agent 的协作规范与红线 |
 

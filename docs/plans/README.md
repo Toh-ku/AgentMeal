@@ -28,4 +28,4 @@
 | [008](008-p0-runtime-http-and-quota-hardening.md) | 落地 P0 生产加固（租户池租约、同会话锁、HTTP/超时/SSE 保活与配额回滚） | M6 | M | ADR 0008–0010, plan 007 | DONE |
 | [009](009-p1-llm-summarizer-allergen-disambiguation-and-ops-governance.md) | 落地 P1 质量与运维治理（LLM 滚动摘要、过敏原否定消歧、原子加密密钥与 WAL 热备） | M7 | M | ADR 0011–0013, plan 008 | DONE |
 | [010](010-conversational-inventory-proposals-and-quick-depletion.md) | 落地对话式库存加菜/盘点提案与库存页一键快速核销 | M8 | M | ADR 0015, plan 009 | DONE |
-| [011](011-atomic-meal-adopt-composite-action-and-batch-confirm.md) | 落地「就做这道菜」单事务复合动作 meal_adopt 与多卡批量确认 | M8 | M | ADR 0016, plan 010 | IN PROGRESS |
+| [011](011-atomic-meal-adopt-composite-action-and-batch-confirm.md) | 落地「就做这道菜」单事务复合动作 meal_adopt 与多卡批量确认 | M8 | M | ADR 0016, plan 010 | DONE |
