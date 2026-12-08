@@ -20,3 +20,5 @@
 | [0012](0012-allergen-text-guard-negation-disambiguation.md) | 过敏原文本层否定语境消歧与流式安全提示规范 | Accepted |
 | [0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md) | 原子化密钥存储、WAL 一致性热备与数据生命周期治理 | Accepted |
 | [0014](0014-account-self-service-client-compression-and-proactive-extensions.md) | 账号自助运维、客户端小票预压缩与主动提醒演进边界 | Rejected |
+| [0015](0015-gate-conversational-inventory-mutations-via-pending-actions.md) | 对话式库存增补与盘点统一纳入 PendingAction 确认门禁 | Accepted |
+| [0016](0016-adopt-atomic-meal-adopt-composite-action.md) | 采纳菜品并扣库存采用单事务复合动作 meal_adopt | Accepted |

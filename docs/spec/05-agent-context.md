@@ -1,6 +1,6 @@
 # 05. Agent 编排与上下文管理规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0011](../adr/0011-llm-context-summarizer-with-deterministic-fallback.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0011](../adr/0011-llm-context-summarizer-with-deterministic-fallback.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)。
 
 AgentMeal 的核心不是把用户提问直接透传给大模型的纯问答外壳，而是一个**拥有显式状态、分层记忆、受控工具调用与写前确认门禁的饮食决策 Agent**。本规范定义上下文拼装、工具契约、推理循环与上下文压缩的精确行为。
 
