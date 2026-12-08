@@ -14,6 +14,7 @@
 | **M5** | 终端免部署 PWA 与管理员轻运维（v2） | 实现前端登录/邀请码注册页、个人配额展示、管理员轻运维后台（邀请码/用户/磁盘/配额/共享 Key）、PWA `manifest.json`、浏览器多用户 E2E 与 MiniPC + Cloudflare Tunnel 部署指南 | 终端用户浏览器多用户闭环 Playwright E2E 通过，并在 MiniPC + Cloudflare Tunnel 架构指南下可完整自托管运行 |
 | **M6** | P0 生产加固（v0.2.1） | 落地 ADR 0008–0010：租户池引用计数租约、同会话并发锁（`409`）、停机排空与定时回收、HTTP 包体上限/安全头/同源校验、模型硬超时、SSE 串行保活、共享配额预留-失败回滚与 IANA 时区切日 | 全量既有单元/E2E/Playwright 回归通过，且新增 5 项生产加固 E2E 场景全绿 |
 | **M7** | P1 质量与运维治理（v0.2.2） | 落地 ADR 0011–0013：`PiContextSummarizer` 真 LLM 滚动摘要与确定性降级、过敏原回复文本层否定语境消歧、原子化加密密钥存储、零停机 WAL 一致性热备脚本（`pnpm backup`）与可选小票自动留存清理 | 全量既有单元/E2E/Playwright 回归通过，且新增 3 项 P1 质量与运维 E2E 及热备/加密单测全绿 |
+| **M8** | 饮食闭环体验升级（v0.3.0） | 落地 ADR 0015 与 ADR 0016：对话式加菜/盘点提案（`inventory_propose_add` / `inventory_propose_adjust`）、库存一键 `-1`/用完/扔了与 5 秒撤销、单事务复合确认动作 `meal_adopt`（`meal_propose_adopt`）与多卡批量确认 | 对话管库存、组合确认卡原子事务与全量单元/E2E/Playwright 回归全绿 |
 
 每个里程碑在基线冻结后拆解为独立可执行的实施计划，放在 [`../plans/README.md`](../plans/README.md)。
 
@@ -67,3 +68,4 @@
 | `E2E-LLM-CONTEXT-SUMMARIZER` | 长对话达到压缩阈值 → 优先调用 `PiContextSummarizer` 持久化结构化 `ContextSummary`（审计 `source: "llm"` 且不额外扣减用户聊天配额）；摘要超时或失败时无缝降级为 `deterministic_fallback` 且不中断主对话 | M7 | `tests/e2e/p1-quality-and-ops.test.ts` |
 | `E2E-ALLERGEN-TEXT-DISAMBIGUATION` | 过敏原含「花生」→ 助手回复「已为您避开花生油」不再触发误报警告；助手正向推荐「加花生米」仍严格追加 `[安全警告]` 并记录 `allergen.text_warning`（含命中子句索引） | M7 | `tests/e2e/p1-quality-and-ops.test.ts` |
 | `E2E-RECEIPT-RETENTION-SWEEP` | 启用 `receiptRetentionDays: 30` 后执行维护巡检 → 超过 30 天的 `confirmed` 原图自动物理清理（`actor: "system"`），30 天内及所有 `pending_review` / `failed` 原图受保护不被删 | M7 | `tests/e2e/p1-quality-and-ops.test.ts` |
+| `E2E-CONVERSATIONAL-INVENTORY-ADD-ADJUST` | 对话口述无小票加菜与盘点报损 → 依次生成 `inventory_add` / `inventory_adjust` `PendingAction`（确认前库存零变化）→ 经 `overridePayload` 微调确认后事务入库并支持幂等，盘点校量与报损准确落库 | M8 | `tests/e2e/conversational-inventory.test.ts` |

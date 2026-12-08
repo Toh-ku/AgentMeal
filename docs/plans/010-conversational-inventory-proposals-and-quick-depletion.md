@@ -58,10 +58,10 @@
 
 ## 完成标准（Done criteria）
 
-- [ ] `check-deps` 与全工程 `typecheck-all` 零报错
-- [ ] 全量 Vitest（含 `conversational-inventory.test.ts`）通过
-- [ ] Vite 构建 0 warning 且 Playwright 双浏览器 E2E 全绿
-- [ ] `docs/spec/04-delivery.md`、`05-agent-context.md` 与 `docs/plans/README.md` 已同步更新
+- [x] `check-deps` 与全工程 `typecheck-all` 零报错
+- [x] 全量 Vitest（含 `conversational-inventory.test.ts`）通过
+- [x] Vite 构建 0 warning 且 Playwright 双浏览器 E2E 全绿
+- [x] `docs/spec/04-delivery.md`、`05-agent-context.md` 与 `docs/plans/README.md` 已同步更新
 
 ## STOP 条件
 

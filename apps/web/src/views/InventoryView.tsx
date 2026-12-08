@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
   Clock,
   Loader2,
+  Minus,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
 } from "lucide-react";
@@ -31,11 +33,22 @@ interface InventoryViewProps {
   onDataMutated: () => void;
 }
 
+interface ToastState {
+  message: string;
+  undo?: {
+    itemId: string;
+    name: string;
+    previousQuantity: number;
+    previousStatus: InventoryStatus;
+  };
+}
+
 export function InventoryView({ onDataMutated }: InventoryViewProps) {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [locationFilter, setLocationFilter] = useState<StorageLocation | "all">(
     "all",
@@ -65,13 +78,40 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
 
   useEffect(() => {
     void loadInventory();
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, [loadInventory]);
 
-  function showToast(msg: string) {
-    setToastMsg(msg);
-    setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 3500);
+  function showToast(msg: string, undo?: ToastState["undo"]) {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ message: msg, undo });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, undo ? 5000 : 3500);
+  }
+
+  async function handleUndoQuickAction() {
+    const undo = toast?.undo;
+    if (!undo) return;
+    setBusyId(undo.itemId);
+    setErrorMsg(null);
+    try {
+      await api.updateInventoryItem(undo.itemId, {
+        quantity: undo.previousQuantity,
+        status: undo.previousStatus,
+      });
+      await loadInventory();
+      onDataMutated();
+      showToast(`已撤销对「${undo.name}」的快捷操作`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "撤销失败。");
+    } finally {
+      setBusyId(null);
+    }
   }
 
   const { expiredItems, expiringSoonItems } = useMemo(() => {
@@ -129,8 +169,40 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
     showToast("食材已更新");
   }
 
+  async function handleQuickDecrement(item: InventoryItem) {
+    setBusyId(item.id);
+    setErrorMsg(null);
+    try {
+      const nextQty = Math.max(0, Number((item.quantity - 1).toFixed(2)));
+      const nextStatus: InventoryStatus =
+        nextQty === 0 ? "consumed" : item.status;
+      await api.updateInventoryItem(item.id, {
+        quantity: nextQty,
+        status: nextStatus,
+      });
+      await loadInventory();
+      onDataMutated();
+      showToast(
+        nextQty === 0
+          ? `「${item.name}」已减至 0 并标为用完`
+          : `已将「${item.name}」减 1（剩余 ${nextQty} ${item.unit}）`,
+        {
+          itemId: item.id,
+          name: item.name,
+          previousQuantity: item.quantity,
+          previousStatus: item.status,
+        },
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "扣减失败。");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleQuickMarkConsumed(item: InventoryItem) {
     setBusyId(item.id);
+    setErrorMsg(null);
     try {
       await api.updateInventoryItem(item.id, {
         status: "consumed",
@@ -138,9 +210,37 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
       });
       await loadInventory();
       onDataMutated();
-      showToast(`已将「${item.name}」标为用完`);
+      showToast(`已将「${item.name}」标为用完`, {
+        itemId: item.id,
+        name: item.name,
+        previousQuantity: item.quantity,
+        previousStatus: item.status,
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "操作失败。");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleQuickDiscard(item: InventoryItem) {
+    setBusyId(item.id);
+    setErrorMsg(null);
+    try {
+      await api.updateInventoryItem(item.id, {
+        status: "discarded",
+        quantity: 0,
+      });
+      await loadInventory();
+      onDataMutated();
+      showToast(`已将「${item.name}」标为扔掉`, {
+        itemId: item.id,
+        name: item.name,
+        previousQuantity: item.quantity,
+        previousStatus: item.status,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "报损失败。");
     } finally {
       setBusyId(null);
     }
@@ -194,11 +294,24 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
           </div>
         </div>
 
-        {/* Toast */}
-        {toastMsg ? (
-          <div className="notice notice-ok mb-5 text-xs font-medium">
-            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{toastMsg}</span>
+        {/* Toast (with 5s Undo for quick depletion) */}
+        {toast ? (
+          <div className="notice notice-ok mb-5 items-center justify-between gap-2 text-xs font-medium">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>{toast.message}</span>
+            </div>
+            {toast.undo ? (
+              <button
+                type="button"
+                disabled={busyId === toast.undo.itemId}
+                onClick={() => void handleUndoQuickAction()}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-current/25 bg-canvas px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:bg-subtle disabled:opacity-50"
+              >
+                <RotateCcw className="h-3 w-3" />
+                撤销
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -372,38 +485,61 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
                     ) : null}
                   </div>
 
-                  <div className="mt-3.5 flex items-center justify-end gap-1 border-t border-line pt-2.5">
+                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-line pt-2.5">
                     {!isInactive ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          aria-label={`将 ${item.name} 减 1`}
+                          onClick={() => void handleQuickDecrement(item)}
+                          className="btn btn-secondary btn-sm h-8 px-2.5 tabular-nums"
+                        >
+                          <Minus className="h-3 w-3" />1
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={() => void handleQuickMarkConsumed(item)}
+                          className="btn btn-ghost btn-sm h-8 px-2.5 text-accent hover:bg-accent-soft hover:text-accent"
+                        >
+                          用完
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={() => void handleQuickDiscard(item)}
+                          className="btn btn-ghost btn-sm h-8 px-2.5 text-ink-2 hover:bg-muted hover:text-ink"
+                        >
+                          扔了
+                        </button>
+                      </div>
+                    ) : (
+                      <span />
+                    )}
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
                         disabled={busyId === item.id}
-                        onClick={() => void handleQuickMarkConsumed(item)}
-                        className="btn btn-ghost btn-sm text-accent hover:bg-accent-soft hover:text-accent"
+                        onClick={() => {
+                          setEditingItem(item);
+                          setShowManualModal(true);
+                        }}
+                        className="btn btn-ghost btn-sm h-8 px-2.5"
                       >
-                        标为用完
+                        <Pencil className="h-3 w-3" />
+                        编辑
                       </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      disabled={busyId === item.id}
-                      onClick={() => {
-                        setEditingItem(item);
-                        setShowManualModal(true);
-                      }}
-                      className="btn btn-ghost btn-sm"
-                    >
-                      <Pencil className="h-3 w-3" />
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === item.id}
-                      onClick={() => void handleDelete(item)}
-                      className="btn btn-ghost btn-sm text-danger-strong hover:bg-danger-soft hover:text-danger-strong"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      删除
-                    </button>
+                      <button
+                        type="button"
+                        disabled={busyId === item.id}
+                        onClick={() => void handleDelete(item)}
+                        className="btn btn-ghost btn-sm h-8 px-2.5 text-danger-strong hover:bg-danger-soft hover:text-danger-strong"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        删除
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

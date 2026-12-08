@@ -343,8 +343,12 @@ export function ChatView({
   async function handleDecidePendingAction(
     id: string,
     decision: "approve" | "reject",
+    overridePayload?: Record<string, unknown>,
   ) {
-    const out = await api.decidePendingAction(id, { decision });
+    const out = await api.decidePendingAction(id, {
+      decision,
+      ...(overridePayload ? { overridePayload } : {}),
+    });
     setPendingActions((prev) =>
       prev.map((item) => (item.id === id ? out.pendingAction : item)),
     );

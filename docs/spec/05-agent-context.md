@@ -71,6 +71,8 @@ flowchart LR
 | `meal_log_recent` | Read | 查询近 N 天餐食记录（含菜名、食材、反馈） | `{ days: number, limit?: number }` | 无副作用，直接执行 |
 | `profile_get` | Read | 读取完整用户画像（含全部常备调料与厨具） | `{}` | 无副作用，直接执行 |
 | `working_context_patch` | SessionWrite | 增量更新当前会话的当餐约束与候选菜品状态 | `{ mealSlot?, maxPrepMinutes?, addExclusions?, removeExclusions?, upsertCandidates?, ... }` | 仅修改当前会话 `WorkingContext`，可直接在 UI 撤销，无需二次弹窗 |
+| `inventory_propose_add` | MutateProposal | 用户口述无小票买菜或冷启动批量补录食材时，提议按批次新增库存 | `{ items: Array<{ name, category?, quantity, unit, location?, estimatedShelfLifeDays?, expiresAt?, notes? }>, reason? }` | **不直接写库存**；生成 `inventory_add` `PendingAction`，支持确认前微调后单事务入库 |
+| `inventory_propose_adjust` | MutateProposal | 用户盘点剩余量、标为偏少/用完或报损丢弃时，针对已核实 `itemId` 提议调整库存 | `{ items: Array<{ itemId, itemName?, setQuantity?, status?, notes?, reason }>, summary? }` | **不直接写库存**；生成 `inventory_adjust` `PendingAction`，目标不存在时安全跳过 |
 | `inventory_propose_consume` | MutateProposal | 在用户决定做某道菜后，提议扣减对应食材数量或标记已用完 | `{ items: Array<{ itemId, deltaQty?, markConsumed?, reason }>, mealTitle? }` | **不直接写库存**；生成 `PendingAction`，待用户点确认后事务扣减 |
 | `meal_log_propose_record` | MutateProposal | 提议记录一顿已采纳的餐食（可与库存扣减合并为一个复合确认动作） | `{ mealDate, mealSlot, title, usedItems, notes? }` | **不直接写餐史**；生成 `PendingAction`，待用户确认 |
 | `profile_propose_update` | MutateProposal | 当用户在对话中表达长期偏好变更（如「我对花生过敏」「新买了电高压锅」），提议更新长期画像 | `{ patch: Partial<UserProfile>, reason: string }` | **不直接改画像**；生成 `PendingAction`，待用户确认 |
