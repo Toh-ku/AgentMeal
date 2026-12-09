@@ -415,6 +415,7 @@ interface ProfileRow {
   appliances_json: string;
   pantry_staples_json: string;
   default_max_prep_minutes: number | null;
+  onboarding_completed_at: string | null;
   updated_at: string;
 }
 
@@ -435,6 +436,7 @@ export class SqliteProfileRepository implements ProfileRepository {
       appliances: JSON.parse(row.appliances_json) as string[],
       pantryStaples: JSON.parse(row.pantry_staples_json) as PantryStaple[],
       defaultMaxPrepMinutes: row.default_max_prep_minutes,
+      onboardingCompletedAt: row.onboarding_completed_at ?? null,
       updatedAt: row.updated_at,
     };
   }
@@ -444,8 +446,9 @@ export class SqliteProfileRepository implements ProfileRepository {
       .prepare(
         `INSERT INTO user_profiles (
           id, allergens_json, dislikes_json, tastes_json, default_servings,
-          appliances_json, pantry_staples_json, default_max_prep_minutes, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          appliances_json, pantry_staples_json, default_max_prep_minutes,
+          onboarding_completed_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           allergens_json = excluded.allergens_json,
           dislikes_json = excluded.dislikes_json,
@@ -454,6 +457,7 @@ export class SqliteProfileRepository implements ProfileRepository {
           appliances_json = excluded.appliances_json,
           pantry_staples_json = excluded.pantry_staples_json,
           default_max_prep_minutes = excluded.default_max_prep_minutes,
+          onboarding_completed_at = excluded.onboarding_completed_at,
           updated_at = excluded.updated_at`,
       )
       .run(
@@ -465,6 +469,7 @@ export class SqliteProfileRepository implements ProfileRepository {
         JSON.stringify(profile.appliances),
         JSON.stringify(profile.pantryStaples),
         profile.defaultMaxPrepMinutes,
+        profile.onboardingCompletedAt ?? null,
         profile.updatedAt,
       );
     return structuredClone(profile);

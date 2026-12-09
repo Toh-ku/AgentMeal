@@ -11,10 +11,13 @@ import type {
   AuthStatusView,
   InventoryItem,
   ProviderSettingsView,
+  UpdateUserProfileInput,
+  UserProfile,
 } from "@agent-meal/protocol";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { getDaysRemaining } from "./lib/format";
 import { AuthGate } from "./components/AuthGate";
+import type { OnboardingFinishAction } from "./components/OnboardingGuide";
 import { AdminView } from "./views/AdminView";
 import { ChatView } from "./views/ChatView";
 import { InventoryView } from "./views/InventoryView";
@@ -28,7 +31,10 @@ export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusView | null>(null);
   const [providerSettings, setProviderSettings] =
     useState<ProviderSettingsView | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [expiringCount, setExpiringCount] = useState(0);
+  const [openReceiptOnInventory, setOpenReceiptOnInventory] = useState(false);
+  const [forceShowOnboarding, setForceShowOnboarding] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
 
   const refreshGlobalStatus = useCallback(async () => {
@@ -38,14 +44,19 @@ export function App() {
       const auth = await api.getAuthStatus();
       setAuthStatus(auth);
       if (!auth.authenticated) {
+        setUserProfile(null);
+        setProviderSettings(null);
+        setExpiringCount(0);
         return;
       }
-      const [settings, items] = await Promise.all([
+      const [settings, items, profile] = await Promise.all([
         api.getProviderSettings(),
         api.listInventory(),
+        api.getProfile(),
       ]);
       setProviderSettings(settings);
       setExpiringCount(countExpiring(items));
+      setUserProfile(profile);
     } catch {
       setServerOnline(false);
     }
@@ -53,6 +64,9 @@ export function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      setUserProfile(null);
+      setProviderSettings(null);
+      setExpiringCount(0);
       setAuthStatus((prev) => ({
         authenticated: false,
         bootstrapRequired: prev?.bootstrapRequired ?? false,
@@ -70,6 +84,39 @@ export function App() {
     setRefreshToken((n) => n + 1);
   }
 
+  async function handleCompleteOnboarding(
+    patch: UpdateUserProfileInput,
+    action: OnboardingFinishAction,
+  ) {
+    const saved = await api.updateProfile({
+      ...patch,
+      completeOnboarding: true,
+    });
+    setUserProfile(saved);
+    setForceShowOnboarding(false);
+    setRefreshToken((n) => n + 1);
+    if (action === "receipt") {
+      setOpenReceiptOnInventory(true);
+      setActiveTab("inventory");
+    } else if (action === "admin") {
+      setActiveTab("admin");
+    }
+  }
+
+  async function handleSkipOnboarding() {
+    const saved = await api.updateProfile({ completeOnboarding: true });
+    setUserProfile(saved);
+    setForceShowOnboarding(false);
+    setRefreshToken((n) => n + 1);
+  }
+
+  async function handleReplayOnboarding() {
+    const saved = await api.updateProfile({ completeOnboarding: false });
+    setUserProfile(saved);
+    setForceShowOnboarding(true);
+    setActiveTab("chat");
+  }
+
   async function handleLogout() {
     try {
       const next = await api.logout();
@@ -80,6 +127,13 @@ export function App() {
         bootstrapRequired: false,
         user: null,
       });
+    } finally {
+      setUserProfile(null);
+      setProviderSettings(null);
+      setExpiringCount(0);
+      setOpenReceiptOnInventory(false);
+      setForceShowOnboarding(false);
+      setActiveTab("chat");
     }
   }
 
@@ -252,19 +306,32 @@ export function App() {
         {effectiveTab === "chat" ? (
           <ChatView
             apiKeyConfigured={aiReady}
+            userProfile={userProfile}
+            username={authStatus?.user?.username}
+            isAdmin={isAdmin}
+            forceShowOnboarding={forceShowOnboarding}
+            onCompleteOnboarding={handleCompleteOnboarding}
+            onSkipOnboarding={handleSkipOnboarding}
             onGoToSettings={() => setActiveTab("profile")}
             onGoToInventory={() => setActiveTab("inventory")}
             onDataMutated={handleDataMutated}
           />
         ) : effectiveTab === "inventory" ? (
-          <InventoryView onDataMutated={handleDataMutated} />
+          <InventoryView
+            onDataMutated={handleDataMutated}
+            autoOpenReceiptModal={openReceiptOnInventory}
+            onAutoOpenReceiptConsumed={() => setOpenReceiptOnInventory(false)}
+          />
         ) : effectiveTab === "admin" && isAdmin && authStatus?.user ? (
           <AdminView
             currentUserId={authStatus.user.id}
             onSharedSettingsUpdated={handleDataMutated}
           />
         ) : (
-          <ProfileSettingsView onSettingsUpdated={handleDataMutated} />
+          <ProfileSettingsView
+            onSettingsUpdated={handleDataMutated}
+            onReplayOnboarding={handleReplayOnboarding}
+          />
         )}
       </main>
 

@@ -9,6 +9,7 @@ import {
   Plus,
   Save,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Utensils,
   X,
@@ -27,6 +28,7 @@ import { formatDateShort, MEAL_SLOT_LABELS } from "../lib/format";
 
 interface ProfileSettingsViewProps {
   onSettingsUpdated: () => void;
+  onReplayOnboarding?: () => Promise<void>;
 }
 
 const PROVIDER_LABELS: Record<ProviderKind, string> = {
@@ -153,10 +155,12 @@ function TagEditor({
 
 export function ProfileSettingsView({
   onSettingsUpdated,
+  onReplayOnboarding,
 }: ProfileSettingsViewProps) {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [replayingOnboarding, setReplayingOnboarding] = useState(false);
 
   // Profile state
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -395,6 +399,26 @@ export function ProfileSettingsView({
               长期饮食画像与近 5 天餐史会自动参与每轮推荐，过敏原由核心层强制拦截。
             </p>
           </div>
+          {onReplayOnboarding ? (
+            <button
+              type="button"
+              disabled={replayingOnboarding}
+              onClick={() => {
+                setReplayingOnboarding(true);
+                void onReplayOnboarding().finally(() =>
+                  setReplayingOnboarding(false),
+                );
+              }}
+              className="btn btn-secondary btn-sm"
+            >
+              {replayingOnboarding ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-accent" />
+              )}
+              重新查看新手引导
+            </button>
+          ) : null}
         </div>
 
         {/* Mobile quick-jump anchor bar */}
@@ -540,12 +564,15 @@ export function ProfileSettingsView({
               <div className="space-y-2">
                 <label className="label mb-0">可用厨具</label>
                 <div className="flex flex-wrap gap-1.5">
-                  {QUICK_APPLIANCES.map((app) => {
+                  {Array.from(
+                    new Set([...QUICK_APPLIANCES, ...profile.appliances]),
+                  ).map((app) => {
                     const active = profile.appliances.includes(app);
                     return (
                       <button
                         key={app}
                         type="button"
+                        aria-pressed={active}
                         onClick={() =>
                           setProfile({
                             ...profile,

@@ -153,6 +153,7 @@ export const UpdateUserProfileInputSchema = z.object({
   appliances: z.array(z.string().trim().min(1).max(60)).optional(),
   pantryStaples: z.array(PantryStapleSchema).optional(),
   defaultMaxPrepMinutes: z.number().int().min(5).max(240).nullable().optional(),
+  completeOnboarding: z.boolean().optional(),
 });
 export type UpdateUserProfileInput = z.infer<
   typeof UpdateUserProfileInputSchema

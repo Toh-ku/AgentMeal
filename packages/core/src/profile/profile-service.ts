@@ -36,6 +36,7 @@ export class ProfileService {
       appliances: [],
       pantryStaples: [],
       defaultMaxPrepMinutes: 30,
+      onboardingCompletedAt: null,
       updatedAt: nowIso,
     };
     return this.repo.save(initial);
@@ -45,6 +46,13 @@ export class ProfileService {
     const existing = this.get();
     const input = UpdateUserProfileInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
+
+    let nextOnboardingCompletedAt = existing.onboardingCompletedAt ?? null;
+    if (input.completeOnboarding === true) {
+      nextOnboardingCompletedAt = existing.onboardingCompletedAt ?? nowIso;
+    } else if (input.completeOnboarding === false) {
+      nextOnboardingCompletedAt = null;
+    }
 
     const next: UserProfile = {
       ...existing,
@@ -58,6 +66,7 @@ export class ProfileService {
         input.defaultMaxPrepMinutes !== undefined
           ? input.defaultMaxPrepMinutes
           : existing.defaultMaxPrepMinutes,
+      onboardingCompletedAt: nextOnboardingCompletedAt,
       updatedAt: nowIso,
     };
 
@@ -80,6 +89,27 @@ export class ProfileService {
           nextAllergens: saved.allergens,
           previousDislikes: existing.dislikes,
           nextDislikes: saved.dislikes,
+        }),
+        createdAt: nowIso,
+      });
+    }
+
+    const onboardingJustCompleted =
+      (existing.onboardingCompletedAt ?? null) === null &&
+      saved.onboardingCompletedAt !== null;
+    if (onboardingJustCompleted) {
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "profile.onboarding_completed",
+        actor: "user",
+        entityType: "UserProfile",
+        entityId: saved.id,
+        payload: redact({
+          allergenCount: saved.allergens.length,
+          dislikeCount: saved.dislikes.length,
+          applianceCount: saved.appliances.length,
+          pantryStapleCount: saved.pantryStaples.filter((s) => s.available).length,
+          defaultServings: saved.defaultServings,
         }),
         createdAt: nowIso,
       });

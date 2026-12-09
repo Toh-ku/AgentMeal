@@ -1,6 +1,6 @@
 # 02. 架构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)。
 
 ## 1. 系统分层与数据流
 
@@ -122,7 +122,7 @@ packages/
 | `GET /api/v1/intake-drafts/:id` | 获取草稿详情与解析明细 | 返回原始识别字段、置信度与标准化建议 |
 | `POST /api/v1/intake-drafts/:id/confirm` | 提交用户勾选/修改后的草稿并确认入库 | 单事务写入库存并标记 `confirmed`，幂等 |
 | `GET / POST / PATCH / DELETE /api/v1/inventory` | 食材库存列表、筛选、手动新增、编辑与核销 | 支持按存储位置、状态与临期天数过滤 |
-| `GET / PUT /api/v1/profile` | 读取与更新用户画像（过敏原、忌口、厨具、常备调料等） | 过敏原变更写入审计事件 |
+| `GET / PUT /api/v1/profile` | 读取与更新用户画像（过敏原、忌口、厨具、常备调料与首次新手引导状态） | 过敏原变更与首次引导完成写入审计事件；支持通过 `completeOnboarding` 幂等完成或重置引导 |
 | `GET / POST / DELETE /api/v1/meal-logs` | 查询、手动补录或撤销近期餐食记录 | 供近期去重与历史复盘 |
 | `GET / POST /api/v1/conversations`、`PATCH / DELETE /api/v1/conversations/:id` | 创建、列出（支持过滤归档）、重命名、归档/取消归档与删除对话会话 | 自动初始化空 `WorkingContext`；首轮发送消息后按对话内容自动回写默认标题；删除时级联清理消息、工作记忆、摘要与待确认动作 |
 | `POST /api/v1/conversations/:id/messages` | 发送用户消息并建立 SSE 流返回推理、Tool 事件与回答 | 同会话并发发送快速返回 `409 CONVERSATION_BUSY`；严格串行写队列 + 每 20s `: ping` 保活；同步返回新生成的 `PendingAction` 列表 |

@@ -100,6 +100,7 @@ export const UserProfileSchema = z.object({
   appliances: z.array(z.string().min(1).max(60)),
   pantryStaples: z.array(PantryStapleSchema),
   defaultMaxPrepMinutes: z.number().int().min(5).max(240).nullable(),
+  onboardingCompletedAt: IsoDateStringSchema.nullable().default(null),
   updatedAt: IsoDateStringSchema,
 });
 export type UserProfile = z.infer<typeof UserProfileSchema>;

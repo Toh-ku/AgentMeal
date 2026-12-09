@@ -31,6 +31,8 @@ import { ReceiptIntakeModal } from "../components/ReceiptIntakeModal";
 
 interface InventoryViewProps {
   onDataMutated: () => void;
+  autoOpenReceiptModal?: boolean;
+  onAutoOpenReceiptConsumed?: () => void;
 }
 
 interface ToastState {
@@ -43,7 +45,11 @@ interface ToastState {
   };
 }
 
-export function InventoryView({ onDataMutated }: InventoryViewProps) {
+export function InventoryView({
+  onDataMutated,
+  autoOpenReceiptModal = false,
+  onAutoOpenReceiptConsumed,
+}: InventoryViewProps) {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -82,6 +88,13 @@ export function InventoryView({ onDataMutated }: InventoryViewProps) {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, [loadInventory]);
+
+  useEffect(() => {
+    if (autoOpenReceiptModal) {
+      setShowReceiptModal(true);
+      onAutoOpenReceiptConsumed?.();
+    }
+  }, [autoOpenReceiptModal, onAutoOpenReceiptConsumed]);
 
   function showToast(msg: string, undo?: ToastState["undo"]) {
     if (toastTimerRef.current) {

@@ -26,11 +26,17 @@ import type {
   Message,
   PatchWorkingContextInput,
   PendingAction,
+  UpdateUserProfileInput,
+  UserProfile,
   WorkingContext,
 } from "@agent-meal/protocol";
 import { api, ApiClientError } from "../lib/api";
 import { formatTimeShort, getToolLabel } from "../lib/format";
 import { MarkdownMessage } from "../components/MarkdownMessage";
+import {
+  OnboardingGuide,
+  type OnboardingFinishAction,
+} from "../components/OnboardingGuide";
 import { WorkingContextBar } from "../components/WorkingContextBar";
 import { PendingActionCard } from "../components/PendingActionCard";
 
@@ -42,6 +48,15 @@ interface ToolTraceItem {
 
 interface ChatViewProps {
   apiKeyConfigured: boolean;
+  userProfile?: UserProfile | null;
+  username?: string;
+  isAdmin?: boolean;
+  forceShowOnboarding?: boolean;
+  onCompleteOnboarding?: (
+    patch: UpdateUserProfileInput,
+    action: OnboardingFinishAction,
+  ) => Promise<void>;
+  onSkipOnboarding?: () => Promise<void>;
   onGoToSettings: () => void;
   onGoToInventory?: () => void;
   onDataMutated: () => void;
@@ -55,6 +70,12 @@ const STARTER_PROMPTS = [
 
 export function ChatView({
   apiKeyConfigured,
+  userProfile,
+  username,
+  isAdmin = false,
+  forceShowOnboarding = false,
+  onCompleteOnboarding,
+  onSkipOnboarding,
   onGoToSettings,
   onGoToInventory,
   onDataMutated,
@@ -878,6 +899,20 @@ export function ChatView({
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               正在加载会话...
             </div>
+          ) : userProfile &&
+            userProfile.onboardingCompletedAt === null &&
+            onCompleteOnboarding &&
+            onSkipOnboarding &&
+            (visibleMessages.length === 0 || forceShowOnboarding) &&
+            !streaming ? (
+            <OnboardingGuide
+              profile={userProfile}
+              username={username}
+              isAdmin={isAdmin}
+              apiKeyConfigured={apiKeyConfigured}
+              onComplete={onCompleteOnboarding}
+              onSkip={onSkipOnboarding}
+            />
           ) : visibleMessages.length === 0 && !streaming ? (
             <div className="my-auto py-6 md:py-12">
               <div className="mb-4 flex justify-center">

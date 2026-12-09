@@ -1,6 +1,6 @@
 # 01. 产品规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)。
 
 ## 1. 要解决的问题
 
@@ -31,7 +31,7 @@ AgentMeal 是一款**本地优先（Local-first）的食材管理与饮食决策
 | G3 | v1 | **四层上下文管理闭环：** 跨会话记住过敏原/忌口/口味/厨具/人数/常备调料；会话内持续维护当餐意图约束；长对话自动压缩摘要；采纳后经确认联动扣减库存并写入餐史。 |
 | G4 | v1 | **可控与可逆的数据管理：** 支持在 Web 界面随时查看、筛选、手动新增/编辑/核销库存，管理个人画像、近期餐史与原图清理。 |
 | G5 | v1 | **快速一键部署：** 在 MiniPC（Node.js >= 22 + pnpm）上 5 分钟内完成构建启动并接入 Cloudflare Tunnel。 |
-| G6 | v2 | **终端免部署 Web/PWA 客户端：** 受邀用户打开域名链接（可添加到手机主屏），凭邀请码自助注册登录后即可直接使用，零本地环境安装。 |
+| G6 | v2 | **终端免部署 Web/PWA 客户端：** 受邀用户打开域名链接（可添加到手机主屏），凭邀请码自助注册登录后即可直接使用，零本地环境安装；首次进入提供非阻塞、可跳过的 3 步新手引导，帮助快速完成过敏原/厨具/常备调料冷启动建档并理解入库与确认门禁。 |
 | G7 | v2 | **物理隔离的多用户数据与共享配额：** 每位用户数据独立隔离互不可见；普通用户默认使用管理员共享模型额度（有每日限额保护），亦可在设置页填写个人 API Key（BYOK）解除共享配额限制。 |
 | G8 | v2 | **管理员轻运维面板：** 管理员在 Web 后台一键生成/吊销邀请码、查看用户列表与磁盘占用、启停账号、调整单人每日配额与配置共享模型 Key。 |
 

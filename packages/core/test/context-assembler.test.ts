@@ -21,6 +21,7 @@ function makeProfile(): UserProfile {
       available: true,
     })),
     defaultMaxPrepMinutes: 25,
+    onboardingCompletedAt: "2026-12-06T00:00:00.000Z",
     updatedAt: "2026-12-06T00:00:00.000Z",
   };
 }

@@ -166,4 +166,10 @@ ALTER TABLE conversations ADD COLUMN archived_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_conversations_archived_updated ON conversations(archived_at, updated_at DESC);
 `,
   },
+  {
+    version: "0003_user_onboarding",
+    sql: `
+ALTER TABLE user_profiles ADD COLUMN onboarding_completed_at TEXT;
+`,
+  },
 ];

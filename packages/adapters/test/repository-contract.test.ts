@@ -190,9 +190,13 @@ for (const [label, factory] of [
         appliances: ["炒锅", "空气炸锅"],
         pantryStaples: [{ name: "生抽", available: true }],
         defaultMaxPrepMinutes: 25,
+        onboardingCompletedAt: "2026-12-06T08:04:00.000Z",
         updatedAt: "2026-12-06T08:05:00.000Z",
       });
       expect(fx.profile.get()?.allergens).toEqual(["花生"]);
+      expect(fx.profile.get()?.onboardingCompletedAt).toBe(
+        "2026-12-06T08:04:00.000Z",
+      );
 
       fx.audit.append({
         id: "aud_1",
