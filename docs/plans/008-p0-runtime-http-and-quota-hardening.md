@@ -16,7 +16,7 @@
 
 ## 为什么做这件事
 
-完成本计划后，AgentMeal 将消除在 MiniPC + Cloudflare Tunnel 公网多用户并发场景下最关键的四类 P0 生产风险，真正具备面向家人、亲友与小圈子 7×24 稳定运行的能力：
+完成本计划后，AgentMeal 将消除在服务器 + Cloudflare Tunnel 公网多用户并发场景下最关键的四类 P0 生产风险，真正具备面向家人、亲友与小圈子 7×24 稳定运行的能力：
 
 1. 租户池 LRU 驱逐与空闲回收不会再强关进行中的 SQLite 连接，停机/升级可平滑排空在途请求与 SSE，后台定时清理过期 Session（[ADR 0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)）。
 2. 同一会话并发发送消息将被快速拦截（`409 CONVERSATION_BUSY`），杜绝弱网双击导致的消息乱序、重复压缩与重复扣额（[ADR 0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)）。

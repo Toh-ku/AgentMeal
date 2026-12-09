@@ -59,7 +59,7 @@ flowchart TB
 3. `packages/core/agent` 通过抽象 `AgentRuntime` 接口委托给 `packages/adapters/pi`（基于 `@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`）驱动受控 Agent Loop：在 `transformContext` / `convertToLlm` 阶段挂载四层上下文与脱敏，在 `beforeToolCall` / `afterToolCall` 阶段执行轮次守卫、过敏原校验与审计；按需执行只读 Tool（查库存、临期、餐史、画像）与会话工作记忆更新 Tool；遇到涉及库存扣减、餐食记录或长期画像变更的提案类 Tool 时，生成 `PendingAction` 并以事件形式推送给前端，不在模型循环中直接落库。
 4. 对话回合结束后，若满足压缩阈值，触发 `ContextSummary` 滚动压缩并持久化；用户点击前端待确认卡片的「确认」后，后端校验状态与幂等键并在事务中执行持久化副作用。
 
-### 多用户自托管架构（MiniPC 单进程 + 物理分目录租户隔离）
+### 多用户自托管架构（单进程 + 物理分目录租户隔离）
 
 系统统一采用单进程多用户自托管形态（移除 v0.1.0 单机免登录与 `--lan` 模式），在请求入口层执行会话认证、限流、配额守卫与 `TenantRuntimePool` 租户路由，**核心领域层与每用户的 12 张业务表完全复用 v1 实现**：
 
@@ -136,7 +136,7 @@ packages/
 
 ## 5. 存储与状态
 
-默认数据目录位于主机目录（如 `~/.agent-meal/`，可通过环境变量 `AGENTMEAL_DATA_DIR` 覆盖，方便 MiniPC 挂载与测试隔离）。
+默认数据目录位于主机目录（如 `~/.agent-meal/`，可通过环境变量 `AGENTMEAL_DATA_DIR` 覆盖，方便持久化挂载与测试隔离）。
 
 | 路径 / 存储介质 | 存放内容 | 生命周期与权限 |
 | --- | --- | --- |

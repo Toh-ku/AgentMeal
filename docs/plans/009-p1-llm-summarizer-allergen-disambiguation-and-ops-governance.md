@@ -182,4 +182,4 @@ pnpm exec playwright test
 
 - 执行时保持“每 Step 一笔原子提交”纪律，切勿把多个 Step 混入单次提交。
 - 在 `FileSecretStore` 的 Windows 原子替换场景中，若目标文件已存在，`fs.renameSync` 在同卷覆盖通常可用；如遇瞬时占用需妥善清理临时文件，绝不破坏已有 `secrets.json`。
-- `scripts/backup-data.mjs` 仅依赖 Node.js 22+ 内置模块（`node:sqlite`、`node:fs`、`node:path`），确保在 MiniPC 上无需额外安装 `sqlite3` 系统命令行工具即可零依赖执行热备。
+- `scripts/backup-data.mjs` 仅依赖 Node.js 22+ 内置模块（`node:sqlite`、`node:fs`、`node:path`），确保在服务器上无需额外安装 `sqlite3` 系统命令行工具即可零依赖执行热备。

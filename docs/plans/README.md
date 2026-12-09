@@ -23,7 +23,7 @@
 | [003](003-responsive-web-ui-for-chat-inventory-and-intake.md) | 搭建响应式 Web 前端（对话推荐、库存小票核对、画像与模型设置） | M2 | L | plan 002 | DONE |
 | [004](004-lan-auth-q03-calibration-and-web-e2e.md) | 补齐局域网口令鉴权、关闭 Q03 Token 校准并落地浏览器 E2E（完成 M2） | M2 | M | plan 003, Q03 | DONE |
 | [005](005-release-readiness-privacy-purge-logging-and-docs.md) | 补齐原图清理、轮转脱敏日志、离线夹具与完整发布文档（完成 M3） | M3 | M | plan 004 | DONE |
-| [006](006-minipc-multi-user-control-plane-tenant-pool-and-quota.md) | 实现 MiniPC 多用户控制面、物理分目录租户池、邀请码认证与共享配额（完成 M4） | M4 | L | 基线 0.2.0, ADR 0006, plan 005 | DONE |
+| [006](006-minipc-multi-user-control-plane-tenant-pool-and-quota.md) | 实现服务器多用户控制面、物理分目录租户池、邀请码认证与共享配额（完成 M4） | M4 | L | 基线 0.2.0, ADR 0006, plan 005 | DONE |
 | [007](007-end-user-pwa-admin-console-and-cloudflare-tunnel-guide.md) | 实现免部署终端 PWA、管理员轻运维后台与 Cloudflare Tunnel 部署指南（完成 M5） | M5 | M | plan 006 | DONE |
 | [008](008-p0-runtime-http-and-quota-hardening.md) | 落地 P0 生产加固（租户池租约、同会话锁、HTTP/超时/SSE 保活与配额回滚） | M6 | M | ADR 0008–0010, plan 007 | DONE |
 | [009](009-p1-llm-summarizer-allergen-disambiguation-and-ops-governance.md) | 落地 P1 质量与运维治理（LLM 滚动摘要、过敏原否定消歧、原子加密密钥与 WAL 热备） | M7 | M | ADR 0011–0013, plan 008 | DONE |

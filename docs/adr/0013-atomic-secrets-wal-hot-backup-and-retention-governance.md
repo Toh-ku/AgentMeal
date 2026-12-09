@@ -6,11 +6,11 @@
 
 ## 背景（Context）
 
-MiniPC 属于个人常开家庭服务器，客观上面临意外断电、磁盘空间逐步累积与定期备份迁移需求。审查现有存储与运维实现后，发现三处长期运行隐患：
+个人常开自托管服务器客观上面临意外断电、磁盘空间逐步累积与定期备份迁移需求。审查现有存储与运维实现后，发现三处长期运行隐患：
 
-1. **密钥文件非原子覆盖写且缺乏可选静态加密：** `packages/adapters/src/secrets/file-secret-store.ts` 直接调用 `fs.writeFileSync()` 覆写 `secrets.json`。若写入中途进程被杀或 MiniPC 断电，可能留下截断损坏的 JSON，导致管理员共享 Key 或用户个人 BYOK 启动解析失败；同时文件当前以明文存储（仅靠 POSIX `0600` 权限），管理员在异地备份 `<DATA_DIR>` 时易连带泄露明文 API Key。
+1. **密钥文件非原子覆盖写且缺乏可选静态加密：** `packages/adapters/src/secrets/file-secret-store.ts` 直接调用 `fs.writeFileSync()` 覆写 `secrets.json`。若写入中途进程被杀或服务器断电，可能留下截断损坏的 JSON，导致管理员共享 Key 或用户个人 BYOK 启动解析失败；同时文件当前以明文存储（仅靠 POSIX `0600` 权限），管理员在异地备份 `<DATA_DIR>` 时易连带泄露明文 API Key。
 2. **缺少 WAL 模式 SQLite 一致性热备手段：** `control.db` 与全部 `users/<userId>/agentmeal.db` 均开启 `PRAGMA journal_mode = WAL`。直接执行目录 `cp` / `rsync` 拷贝运行中的 `.db` 文件，可能与 `-wal` / `-shm` 不同步而产生损坏备份。
-3. **小票原图与控制面会话缺少自动化留存治理：** 目前仅支持用户手动点击清理小票原图；长期运行后，已确认草稿关联的原始图片文件与历史过期 `sessions` 会不断堆积，占满 MiniPC 磁盘并增加隐私暴露窗口。
+3. **小票原图与控制面会话缺少自动化留存治理：** 目前仅支持用户手动点击清理小票原图；长期运行后，已确认草稿关联的原始图片文件与历史过期 `sessions` 会不断堆积，占满服务器磁盘并增加隐私暴露窗口。
 
 ## 决策（Decision）
 
@@ -26,9 +26,9 @@ MiniPC 属于个人常开家庭服务器，客观上面临意外断电、磁盘�
 
 ## 备选方案（Alternatives）
 
-- **将密钥迁移到系统钥匙串（macOS Keychain / Linux libsecret / Windows Credential Manager）：** 在无桌面环境的 Linux MiniPC（headless systemd 服务）中依赖 DBus / GNOME Keyring，极易导致重启后无法解锁服务；文件 `0600` + 可选 `AGENTMEAL_SECRETS_MASTER_KEY` 静态加密更适合无头自托管服务器。
+- **将密钥迁移到系统钥匙串（macOS Keychain / Linux libsecret / Windows Credential Manager）：** 在无桌面环境的 Linux 服务器（headless systemd 服务）中依赖 DBus / GNOME Keyring，极易导致重启后无法解锁服务；文件 `0600` + 可选 `AGENTMEAL_SECRETS_MASTER_KEY` 静态加密更适合无头自托管服务器。
 - **停服后再打包 `<DATA_DIR>` 备份：** 虽然绝对一致，但定时备份会造成每天短暂中断服务，体验不如基于 `VACUUM INTO` 的零停机热备。
-- **直接将小票原图永久留在磁盘不做保留策略：** 违背 [03-security.md](../spec/03-security.md) 最小化隐私暴露窗口的原则，长期也会吃光 MiniPC SSD 空间。
+- **直接将小票原图永久留在磁盘不做保留策略：** 违背 [03-security.md](../spec/03-security.md) 最小化隐私暴露窗口的原则，长期也会持续消耗磁盘空间。
 
 ## 后果（Consequences）
 

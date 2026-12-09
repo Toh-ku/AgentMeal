@@ -10,8 +10,8 @@
 | **M1** | 核心闭环与后端骨架 | 搭建 TS Monorepo（`protocol`、`core`、`adapters`、`fakes`、`apps/server`）；跑通 SQLite 迁移、小票草稿入库、库存 CRUD、四层上下文拼装与 Agent Tool Loop + `PendingAction` 门禁 | M1 全部自动化 E2E 与单元测试通过，并完成一次真实 VLM/LLM API 手工冒烟验证 |
 | **M2** | Web 交互与上下文完善 | 完成 `apps/web` 三大核心视图（对话+Tool/确认卡片+工作记忆标签、库存+小票上传核对流、画像与餐史管理）；补齐长对话滚动压缩、临期提醒、过敏原二次拦截与局域网可选口令模式 | M1 + M2 全部 E2E 场景通过，桌面与移动端视口手工走查通过 |
 | **M3** | 发布就绪（v1 完成） | 补齐一键本地构建与启动脚本、原图清理与备份指南、可观测性脱敏日志、完整 `README.md` 与离线回归夹具 | 在干净环境按 `README.md` 5 分钟内完整跑通端到端主流程（已完成） |
-| **M4** | MiniPC 多用户内核与认证配额（v2） | 移除单机免登录与 `--lan` 模式；实现 `control.db`、首位管理员初始化、邀请码注册、`scrypt` 认证与滑窗限流、`TenantRuntimePool` 物理分目录隔离、共享 Key + 每日配额（可选 BYOK 覆盖）与后端多租户 E2E | 全部既有核心闭环 E2E 迁移适配通过，且多用户物理隔离、邀请码准入、配额拦截、BYOK 覆盖与管理员接口 E2E 全绿 |
-| **M5** | 终端免部署 PWA 与管理员轻运维（v2） | 实现前端登录/邀请码注册页、个人配额展示、管理员轻运维后台（邀请码/用户/磁盘/配额/共享 Key）、PWA `manifest.json`、浏览器多用户 E2E 与 MiniPC + Cloudflare Tunnel 部署指南 | 终端用户浏览器多用户闭环 Playwright E2E 通过，并在 MiniPC + Cloudflare Tunnel 架构指南下可完整自托管运行 |
+| **M4** | 单机多用户内核与认证配额（v2） | 移除单机免登录与 `--lan` 模式；实现 `control.db`、首位管理员初始化、邀请码注册、`scrypt` 认证与滑窗限流、`TenantRuntimePool` 物理分目录隔离、共享 Key + 每日配额（可选 BYOK 覆盖）与后端多租户 E2E | 全部既有核心闭环 E2E 迁移适配通过，且多用户物理隔离、邀请码准入、配额拦截、BYOK 覆盖与管理员接口 E2E 全绿 |
+| **M5** | 终端免部署 PWA 与管理员轻运维（v2） | 实现前端登录/邀请码注册页、个人配额展示、管理员轻运维后台（邀请码/用户/磁盘/配额/共享 Key）、PWA `manifest.json`、浏览器多用户 E2E 与 Cloudflare Tunnel 自托管部署指南 | 终端用户浏览器多用户闭环 Playwright E2E 通过，并在单机 + Cloudflare Tunnel 架构指南下可完整自托管运行 |
 | **M6** | P0 生产加固（v0.2.1） | 落地 ADR 0008–0010：租户池引用计数租约、同会话并发锁（`409`）、停机排空与定时回收、HTTP 包体上限/安全头/同源校验、模型硬超时、SSE 串行保活、共享配额预留-失败回滚与 IANA 时区切日 | 全量既有单元/E2E/Playwright 回归通过，且新增 5 项生产加固 E2E 场景全绿 |
 | **M7** | P1 质量与运维治理（v0.2.2） | 落地 ADR 0011–0013：`PiContextSummarizer` 真 LLM 滚动摘要与确定性降级、过敏原回复文本层否定语境消歧、原子化加密密钥存储、零停机 WAL 一致性热备脚本（`pnpm backup`）与可选小票自动留存清理 | 全量既有单元/E2E/Playwright 回归通过，且新增 3 项 P1 质量与运维 E2E 及热备/加密单测全绿 |
 | **M8** | 饮食闭环体验升级（v0.3.0） | 落地 ADR 0015 与 ADR 0016：对话式加菜/盘点提案（`inventory_propose_add` / `inventory_propose_adjust`）、库存一键 `-1`/用完/扔了与 5 秒撤销、单事务复合确认动作 `meal_adopt`（`meal_propose_adopt`）与多卡批量确认 | 对话管库存、组合确认卡原子事务与全量单元/E2E/Playwright 回归全绿 |

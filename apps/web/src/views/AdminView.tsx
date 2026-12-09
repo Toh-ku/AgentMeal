@@ -254,7 +254,7 @@ export function AdminView({
           <div>
             <h2 className="page-title">管理员轻运维后台</h2>
             <p className="page-desc">
-              统一管理邀请码、共享模型 Key、用户每日配额与 MiniPC 本地目录占用。
+              统一管理邀请码、共享模型 Key、用户每日配额与服务器本地目录占用。
             </p>
           </div>
           <button

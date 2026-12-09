@@ -1,4 +1,4 @@
-# Plan 006: 实现 MiniPC 多用户控制面、物理分目录租户池、邀请码认证与共享配额（完成 M4）
+# Plan 006: 实现服务器多用户控制面、物理分目录租户池、邀请码认证与共享配额（完成 M4）
 
 > **执行者须知：** 严格按步骤顺序执行本计划。每完成一步都必须运行对应的 **Verify** 命令并比对预期结果。一旦触发任何 **STOP 条件**，立即停下并向维护者汇报，不要擅自发挥。全部完成后，在 [README.md](README.md) 更新本计划状态。
 
@@ -7,7 +7,7 @@
 
 ## 基本信息
 
-- 里程碑：M4（MiniPC 多用户内核与认证配额）
+- 里程碑：M4（单机多用户内核与认证配额）
 - 规模：L
 - 风险：HIGH（涉及核心认证边界、物理租户隔离与移除 v0.1.0 `--lan` 模式）
 - 依赖：基线 `0.2.0`（Frozen）、[ADR 0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)（Accepted）、[Plan 005](005-release-readiness-privacy-purge-logging-and-docs.md)（DONE）
@@ -15,7 +15,7 @@
 
 ## 为什么做这件事
 
-基线 `0.2.0` 与 [ADR 0006](../adr/0006-single-process-tenant-per-directory-multi-user.md) 已冻结：AgentMeal 正式移除单机免登录与 `--lan` 局域网口令模式，统一为 **MiniPC 单进程多用户自托管架构**。本计划落地整个 M4 后端内核与契约演进，完成后以下能力成为事实：
+基线 `0.2.0` 与 [ADR 0006](../adr/0006-single-process-tenant-per-directory-multi-user.md) 已冻结：AgentMeal 正式移除单机免登录与 `--lan` 局域网口令模式，统一为 **单进程多用户自托管架构**。本计划落地整个 M4 后端内核与契约演进，完成后以下能力成为事实：
 
 1. **物理分目录多租户隔离（零业务表重构）：** 单进程 `apps/server` 通过 `<DATA_DIR>/control.db` 管理账号/会话/邀请码/配额，通过 `TenantRuntimePool` 按已认证 `userId` 懒加载并 LRU 管理 `<DATA_DIR>/users/<userId>/`（复用既有 12 张业务 SQLite 表、`receipts/` 与个人 `secrets.json`）。
 2. **邀请码准入、安全会话与限流：** 彻底移除 `--lan` 口令模式；支持首位管理员初始化、管理员签发/吊销限次邀请码、普通用户凭邀请码注册、`crypto.scrypt` 盐哈希密码、`SHA-256` 会话哈希 + `HttpOnly; SameSite=Lax` Cookie（`AGENTMEAL_TRUST_PROXY=1` 时支持 HTTPS `Secure` 与 `CF-Connecting-IP`）以及登录/注册滑窗限流（`429 RATE_LIMITED`）。
@@ -44,7 +44,7 @@
 **范围外（Out of scope）：**
 
 - 完整的终端邀请码注册前端流程、管理员轻运维前端后台（`/admin` 视图）、PWA `manifest.json` 图标与 `E2E-WEB-MULTI-USER-FLOW`（留待紧随其后的 M5 Plan 007）；
-- MiniPC + Cloudflare Tunnel 详细运维部署文档更新（留待 M5 Plan 007）。
+- 服务器 + Cloudflare Tunnel 详细运维部署文档更新（留待 M5 Plan 007）。
 
 ## 常用命令
 
@@ -142,4 +142,4 @@ node apps/web/node_modules/vite/bin/vite.js build apps/web
 ## 维护备注（Maintenance notes）
 
 - `packages/adapters` 内若新增 `src/security/`（`ScryptPasswordHasher`），需在 [check-deps.mjs](../../scripts/check-deps.mjs) 的 `adapterPeers` 中补充 `"security"` 以保持同级适配器互不依赖的红线。
-- Plan 006 完成后紧接着起草 **M5 Plan 007**：落地完整终端用户登录/邀请码自助注册页面、个人配额展示条、管理员轻运维 Web 后台、PWA `manifest.json`、浏览器多用户 E2E（`E2E-WEB-MULTI-USER-FLOW` + 更新 `E2E-WEB-CORE-FLOW`）以及 MiniPC + Cloudflare Tunnel 完整部署运维文档。
+- Plan 006 完成后紧接着起草 **M5 Plan 007**：落地完整终端用户登录/邀请码自助注册页面、个人配额展示条、管理员轻运维 Web 后台、PWA `manifest.json`、浏览器多用户 E2E（`E2E-WEB-MULTI-USER-FLOW` + 更新 `E2E-WEB-CORE-FLOW`）以及服务器 + Cloudflare Tunnel 完整部署运维文档。

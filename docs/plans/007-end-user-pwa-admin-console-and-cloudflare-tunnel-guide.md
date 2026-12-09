@@ -15,11 +15,11 @@
 
 ## 为什么做这件事
 
-M4（Plan 006）已打通 MiniPC 多用户控制面、物理分目录隔离、邀请码认证、共享配额与管理员后端 API，但前端目前仅有基础登录入口，尚未补齐面向非技术终端用户与管理员的完整产品体验。本计划完成后：
+M4（Plan 006）已打通服务器多用户控制面、物理分目录隔离、邀请码认证、共享配额与管理员后端 API，但前端目前仅有基础登录入口，尚未补齐面向非技术终端用户与管理员的完整产品体验。本计划完成后：
 
 1. **免部署终端 PWA 体验：** 受邀用户点击管理员发来的注册链接（`https://<domain>/?invite=INV-...`）自动预填邀请码完成注册，手机浏览器支持一键「添加到主屏幕」（PWA `manifest.json` + 图标），在设置页直观查看当日剩余共享配额或按需填入个人 BYOK Key。
 2. **管理员轻运维 Web 后台：** 管理员登录后在侧栏/底栏直接进入「管理后台」，一站式完成共享 DeepSeek Key 配置、邀请码生成/一键复制注册链接/吊销、用户列表与目录磁盘占用查看、单人每日配额调整及账号启停。
-3. **浏览器全链路自动化与部署文档：** 落地 `E2E-WEB-MULTI-USER-FLOW`（真实 Chromium 浏览器走通管理员初始化 → 发邀请码 → 邀请链接注册 → 共享配额入库与对话 → 管理员查看占用并禁用用户），并更新 [README.md](../../README.md) 提供可直接照抄的 **MiniPC + 自有域名 + Cloudflare Tunnel** 部署与运维指南。
+3. **浏览器全链路自动化与部署文档：** 落地 `E2E-WEB-MULTI-USER-FLOW`（真实 Chromium 浏览器走通管理员初始化 → 发邀请码 → 邀请链接注册 → 共享配额入库与对话 → 管理员查看占用并禁用用户），并更新 [README.md](../../README.md) 提供可直接照抄的 **个人服务器 + 自有域名 + Cloudflare Tunnel** 部署与运维指南。
 
 本计划实现 [01-product.md](../spec/01-product.md)（`G6–G8`）、[02-architecture.md](../spec/02-architecture.md)（前端认证/配额/管理后台交互）与 [04-delivery.md](../spec/04-delivery.md)（M5 退出标准与 `E2E-WEB-MULTI-USER-FLOW`）。
 
@@ -27,7 +27,7 @@ M4（Plan 006）已打通 MiniPC 多用户控制面、物理分目录隔离、�
 
 - `main`（`acaf1fa`，PR #6）已合入 M4 全部后端多用户内核：28 个 Vitest 测试文件（63 条用例）与 1 条 Playwright 浏览器 E2E 全绿。
 - [apps/web/src/lib/api.ts](../../apps/web/src/lib/api.ts) 已封装全部 `/api/v1/auth/*` 与 `/api/v1/admin/*` 方法；[AuthGate.tsx](../../apps/web/src/components/AuthGate.tsx) 已支持初始化管理员、账密登录与手动输入邀请码注册，但尚未支持 URL `?invite=` 自动预填、个人配额卡片、PWA `manifest.json` 与管理员后台视图 `AdminView`。
-- [README.md](../../README.md) 仍保留 v0.1.0 的单机/`--lan` 启动说明，尚未更新为 v0.2.0 MiniPC 多用户 + Cloudflare Tunnel 指南。
+- [README.md](../../README.md) 仍保留 v0.1.0 的单机/`--lan` 启动说明，尚未更新为 v0.2.0 服务器多用户 + Cloudflare Tunnel 指南。
 
 ## 范围边界
 
@@ -38,11 +38,11 @@ M4（Plan 006）已打通 MiniPC 多用户控制面、物理分目录隔离、�
 - 增强 `ProfileSettingsView.tsx` 清晰呈现当前模型来源（「系统共享配额：对话 X/Y、小票 X/Y」或「个人自带 Key（BYOK）」），明确说明普通用户无需填写 API Key 即可直接使用；
 - 新增 `apps/web/src/views/AdminView.tsx` 并在 `App.tsx` 为 `role === "admin"` 挂载「管理后台」入口（全局概览、共享模型 Key 配置、邀请码生成/复制链接/吊销、用户列表/磁盘占用/配额编辑/启停账号）；
 - 新增 Playwright 浏览器 E2E `tests/e2e/web-multi-user.spec.ts`（覆盖 `E2E-WEB-MULTI-USER-FLOW`），更新 [04-delivery.md](../spec/04-delivery.md)；
-- 更新 [README.md](../../README.md) 为 v0.2.0 MiniPC + Cloudflare Tunnel 完整自托管运维指南。
+- 更新 [README.md](../../README.md) 为 v0.2.0 服务器 + Cloudflare Tunnel 完整自托管运维指南。
 
 **范围外（Out of scope）：**
 
-- Service Worker 离线缓存与后台消息推送（保持数据实时以 MiniPC 服务端为准，避免离线缓存脏库存）；
+- Service Worker 离线缓存与后台消息推送（保持数据实时以服务端为准，避免离线缓存脏库存）；
 - 邮件找回密码与第三方 OAuth 登录。
 
 ## 常用命令
@@ -92,12 +92,12 @@ node apps/web/node_modules/vite/bin/vite.js build apps/web
 
 **Verify:** `.\node_modules\.bin\playwright test`（两条浏览器 E2E `web-core-flow.spec.ts` + `web-multi-user.spec.ts` 全部通过）与 `node scripts/typecheck-all.mjs` → 全部通过。
 
-### Step 4: 更新 `README.md` 为 MiniPC + Cloudflare Tunnel 自托管指南并完成 M5 收尾验证
+### Step 4: 更新 `README.md` 为服务器 + Cloudflare Tunnel 自托管指南并完成 M5 收尾验证
 
 1. 更新 [README.md](../../README.md)：
-   - 更新项目状态为 **v0.2.0（MiniPC 多用户自托管 + 免部署 PWA 用户端，M0–M5 全部完成）**；
+   - 更新项目状态为 **v0.2.0（单机多用户自托管 + 免部署 PWA 用户端，M0–M5 全部完成）**；
    - 移除已下线的单机免登录与 `--lan` 过时说明；
-   - 编写可直接落地的 **MiniPC + 自有域名 + Cloudflare Tunnel (`cloudflared`) 部署指南**（环境变量清单 `AGENTMEAL_DATA_DIR` / `AGENTMEAL_TRUST_PROXY=1` / `AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD` / `AGENTMEAL_MODEL_API_KEY`、`cloudflared tunnel` 指向 `http://127.0.0.1:3000`、终端用户邀请链接注册与 PWA 添加到手机主屏步骤）；
+   - 编写可直接落地的 **个人服务器 + 自有域名 + Cloudflare Tunnel (`cloudflared`) 部署指南**（环境变量清单 `AGENTMEAL_DATA_DIR` / `AGENTMEAL_TRUST_PROXY=1` / `AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD` / `AGENTMEAL_MODEL_API_KEY`、`cloudflared tunnel` 指向 `http://127.0.0.1:3000`、终端用户邀请链接注册与 PWA 添加到手机主屏步骤）；
    - 更新本地数据目录结构（`control.db`、`users/<userId>/`、`secrets.json`、`logs/`）与整机/单用户备份恢复、原图隐私清理指南。
 2. 全量验证：运行文档链接与单 H1 校验、`node scripts/check-deps.mjs`、`node scripts/typecheck-all.mjs`、`.\node_modules\.bin\vitest run`、`node apps/web/node_modules/vite/bin/vite.js build apps/web` 与 `.\node_modules\.bin\playwright test`，随后在 [README.md](README.md) 更新 Plan 007 状态为 `DONE`。
 
@@ -116,7 +116,7 @@ node apps/web/node_modules/vite/bin/vite.js build apps/web
 - [x] PWA `manifest.json` + 图标、`?invite=` 邀请链接自动预填与个人共享配额可视化全部就绪
 - [x] 管理员轻运维后台 `AdminView`（概览、共享 Key、邀请码生成/复制/吊销、用户磁盘/配额/启停）全部落地且仅管理员可见
 - [x] `E2E-WEB-MULTI-USER-FLOW` 与 `E2E-WEB-CORE-FLOW` 在真实 Chromium 浏览器下全绿通过
-- [x] [README.md](../../README.md) 已更新为 v0.2.0 MiniPC + Cloudflare Tunnel 完整部署指南且所有站内链接有效
+- [x] [README.md](../../README.md) 已更新为 v0.2.0 服务器 + Cloudflare Tunnel 完整部署指南且所有站内链接有效
 - [x] `check-deps`、`typecheck-all`、`vitest run`、`vite build`、`playwright test` 全部实际运行通过，且已更新 [04-delivery.md](../spec/04-delivery.md) 与 [README.md](README.md)（Plan 007 状态 `DONE`）
 
 ## STOP 条件
@@ -126,4 +126,4 @@ node apps/web/node_modules/vite/bin/vite.js build apps/web
 
 ## 维护备注（Maintenance notes）
 
-- Plan 007 完成后即达成基线 `0.2.0`（M4–M5）全部退出标准，可直接部署到 MiniPC 并通过 Cloudflare Tunnel 对受邀亲友开放使用。
+- Plan 007 完成后即达成基线 `0.2.0`（M4–M5）全部退出标准，可直接部署到个人服务器并通过 Cloudflare Tunnel 对受邀亲友开放使用。
