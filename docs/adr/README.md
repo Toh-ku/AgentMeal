@@ -23,3 +23,4 @@
 | [0015](0015-gate-conversational-inventory-mutations-via-pending-actions.md) | 对话式库存增补与盘点统一纳入 PendingAction 确认门禁 | Accepted |
 | [0016](0016-adopt-atomic-meal-adopt-composite-action.md) | 采纳菜品并扣库存采用单事务复合动作 meal_adopt | Accepted |
 | [0017](0017-first-run-user-onboarding-in-profile.md) | 首次使用新手引导采用租户画像持久化与非阻塞三步内联向导 | Accepted |
+| [0018](0018-client-receipt-precompression-and-multi-image-merge.md) | 客户端小票预压缩与服务端多图合并入库草稿 | Accepted |
