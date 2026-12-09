@@ -313,8 +313,21 @@ export const api = {
     file: File,
     sourceType: ReceiptSourceType,
   ): Promise<IntakeDraft> {
+    return this.createIntakeDraftFromImages([file], sourceType);
+  },
+
+  async createIntakeDraftFromImages(
+    files: File[],
+    sourceType: ReceiptSourceType,
+  ): Promise<IntakeDraft> {
     const formData = new FormData();
-    formData.set("file", file);
+    if (files.length === 1 && files[0]) {
+      formData.set("file", files[0]);
+    } else {
+      for (const file of files) {
+        formData.append("files", file);
+      }
+    }
     formData.set("sourceType", sourceType);
     const res = await requestJson<{ draft: IntakeDraft }>(
       "/api/v1/intake-drafts/from-image",

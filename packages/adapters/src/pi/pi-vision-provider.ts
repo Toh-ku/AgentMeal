@@ -1,6 +1,11 @@
 import { normalizeContext } from "@earendil-works/pi-ai";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { ReceiptSourceType } from "@agent-meal/protocol";
-import type { SecretStore, VisionIntakeProvider } from "@agent-meal/core";
+import type {
+  SecretStore,
+  VisionIntakeProvider,
+  VisionReceiptImageInput,
+} from "@agent-meal/core";
 import {
   dispatchPiStreamSimple,
   resolvePiModelConfig,
@@ -14,6 +19,7 @@ const RECEIPT_EXTRACTION_SYSTEM_PROMPT = [
   "1. 严格忽略并丢弃图片中的收货人姓名、手机号、详细地址、支付账号、银行卡尾号与商户订单流水号，绝不写入任何字段。",
   "2. 对购物袋、配送费、满减优惠、纸巾等非食品项，若列出则必须标记 isFood=false。",
   "3. 无法确定保质期时 estimatedShelfLifeDays 填 null。",
+  "4. 若同时提供多张分段拍摄的图片，它们属于同一张超长小票或长订单，请按顺序合并提取全部食材，并自动去除相邻图片衔接处重叠拍摄的重复条目（切勿重复计入）。",
 ].join("\n");
 
 function formatJsonErrorSnippet(text: string, err: unknown): string {
@@ -73,6 +79,7 @@ export const DEFAULT_VISION_TIMEOUT_MS = 60_000;
 
 export interface PiVisionIntakeProviderOptions {
   visionTimeoutMs?: number;
+  streamFn?: StreamFn;
 }
 
 function resolveVisionTimeoutMs(
@@ -91,6 +98,7 @@ function resolveVisionTimeoutMs(
 
 export class PiVisionIntakeProvider implements VisionIntakeProvider {
   private readonly visionTimeoutMs: number;
+  private readonly streamFn?: StreamFn;
 
   constructor(
     private readonly secretStore: SecretStore,
@@ -100,22 +108,37 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
       options?.visionTimeoutMs,
       process.env.AGENTMEAL_VISION_TIMEOUT_MS,
     );
+    this.streamFn = options?.streamFn;
   }
 
   async extractReceipt(input: {
     bytes: Uint8Array;
     mimeType: "image/jpeg" | "image/png" | "image/webp";
+    images?: VisionReceiptImageInput[];
     sourceType: ReceiptSourceType;
     signal?: AbortSignal;
   }): Promise<unknown> {
     const { model, apiKey } = resolvePiModelConfig(this.secretStore, "vision");
-    if (!apiKey) {
+    if (!this.streamFn && !apiKey) {
       throw new Error(
         "未配置模型 API Key，请先在设置中配置 DeepSeek 或兼容 Provider 密钥。",
       );
     }
 
-    const base64Data = Buffer.from(input.bytes).toString("base64");
+    const imageList: VisionReceiptImageInput[] =
+      input.images && input.images.length > 0
+        ? input.images
+        : [{ bytes: input.bytes, mimeType: input.mimeType }];
+
+    const userPrompt =
+      imageList.length > 1
+        ? input.sourceType === "app_order_screenshot"
+          ? `以下共 ${imageList.length} 张图片属于同一笔生鲜/买菜 App 长订单的连续截图，请按顺序联合提取全部食品食材并自动去除重叠部分的重复商品行，输出严格合法 JSON。`
+          : `以下共 ${imageList.length} 张图片属于同一张超长超市小票的分段照片，请按顺序联合提取全部食品食材并自动去除相邻照片衔接处重叠的重复商品行，输出严格合法 JSON。`
+        : input.sourceType === "app_order_screenshot"
+          ? "请从这张生鲜/买菜 App 订单截图中提取全部食品食材清单并输出严格合法 JSON。"
+          : "请从这张超市小票照片中提取全部食品食材清单并输出严格合法 JSON。";
+
     const context = normalizeContext({
       systemPrompt: RECEIPT_EXTRACTION_SYSTEM_PROMPT,
       messages: [
@@ -124,16 +147,13 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
           content: [
             {
               type: "text",
-              text:
-                input.sourceType === "app_order_screenshot"
-                  ? "请从这张生鲜/买菜 App 订单截图中提取全部食品食材清单并输出严格合法 JSON。"
-                  : "请从这张超市小票照片中提取全部食品食材清单并输出严格合法 JSON。",
+              text: userPrompt,
             },
-            {
-              type: "image",
-              data: base64Data,
-              mimeType: input.mimeType,
-            },
+            ...imageList.map((img) => ({
+              type: "image" as const,
+              data: Buffer.from(img.bytes).toString("base64"),
+              mimeType: img.mimeType,
+            })),
           ],
           timestamp: Date.now(),
         },
@@ -169,13 +189,17 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
       ? AbortSignal.any([input.signal, timeoutController.signal])
       : timeoutController.signal;
 
-    const stream = dispatchPiStreamSimple(model, context, {
+    const streamOptions = {
       apiKey,
       temperature: 0.1,
       maxTokens: 8192,
       signal: combinedSignal,
       ...(samplingParams ? { samplingParams } : {}),
-    });
+    };
+
+    const stream = this.streamFn
+      ? await Promise.resolve(this.streamFn(model, context, streamOptions))
+      : dispatchPiStreamSimple(model, context, streamOptions);
 
     let finalMsg;
     try {

@@ -7,6 +7,7 @@ import { streamSSE } from "hono/streaming";
 import { ZodError } from "zod";
 import {
   CreateIntakeDraftFromImageMetaSchema,
+  MAX_RECEIPT_IMAGES_PER_DRAFT,
   PROTOCOL_VERSION,
   SendMessageInputSchema,
   type UserAccount,
@@ -591,11 +592,25 @@ export function createServerApp(
   app.post("/api/v1/intake-drafts/from-image", async (c) => {
     const user = c.get("user");
     const formData = await c.req.formData();
-    const file = formData.get("file");
-    if (!(file instanceof File)) {
+    const uploadedFiles: File[] = [];
+    for (const entry of formData.getAll("files")) {
+      if (entry instanceof File) uploadedFiles.push(entry);
+    }
+    for (const entry of formData.getAll("file")) {
+      if (entry instanceof File) uploadedFiles.push(entry);
+    }
+
+    if (uploadedFiles.length === 0) {
       throw new AppError({
         code: "VALIDATION_ERROR",
-        message: "缺少图片字段 file。",
+        message: "缺少图片字段 file 或 files。",
+        statusCode: 400,
+      });
+    }
+    if (uploadedFiles.length > MAX_RECEIPT_IMAGES_PER_DRAFT) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: `单次最多合并 ${MAX_RECEIPT_IMAGES_PER_DRAFT} 张图片，请分批上传。`,
         statusCode: 400,
       });
     }
@@ -604,26 +619,41 @@ export function createServerApp(
       sourceType: formData.get("sourceType") ?? undefined,
     });
 
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.byteLength === 0) {
-      throw new AppError({
-        code: "VALIDATION_ERROR",
-        message: "上传的图片文件为空。",
-        statusCode: 400,
-      });
-    }
-    if (bytes.byteLength > MAX_RECEIPT_IMAGE_BYTES) {
-      throw new AppError({
-        code: "PAYLOAD_TOO_LARGE",
-        message: "上传图片超过 10MB 限制。",
-        statusCode: 413,
-      });
-    }
-    if (!detectImageMimeFromMagicBytes(bytes)) {
-      throw new AppError({
-        code: "UNSUPPORTED_MEDIA_TYPE",
-        message: "仅支持 JPEG、PNG 或 WebP 格式的图片文件。",
-        statusCode: 415,
+    const images: Array<{ bytes: Uint8Array; declaredMimeType?: string }> = [];
+    let totalBytes = 0;
+    for (const file of uploadedFiles) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.byteLength === 0) {
+        throw new AppError({
+          code: "VALIDATION_ERROR",
+          message: "上传的图片文件为空。",
+          statusCode: 400,
+        });
+      }
+      totalBytes += bytes.byteLength;
+      if (
+        bytes.byteLength > MAX_RECEIPT_IMAGE_BYTES ||
+        totalBytes > MAX_RECEIPT_IMAGE_BYTES
+      ) {
+        throw new AppError({
+          code: "PAYLOAD_TOO_LARGE",
+          message:
+            uploadedFiles.length > 1
+              ? "单次合并上传的图片总大小超过 10MB 限制，请减少图片数量或压缩后重试。"
+              : "上传图片超过 10MB 限制。",
+          statusCode: 413,
+        });
+      }
+      if (!detectImageMimeFromMagicBytes(bytes)) {
+        throw new AppError({
+          code: "UNSUPPORTED_MEDIA_TYPE",
+          message: "仅支持 JPEG、PNG 或 WebP 格式的图片文件。",
+          statusCode: 415,
+        });
+      }
+      images.push({
+        bytes,
+        declaredMimeType: file.type || undefined,
       });
     }
 
@@ -642,9 +672,8 @@ export function createServerApp(
       }
 
       try {
-        const created = await tenant.intakeService.createDraftFromImage({
-          bytes,
-          declaredMimeType: file.type || undefined,
+        const created = await tenant.intakeService.createDraftFromImages({
+          images,
           sourceType: meta.sourceType,
           signal: c.req.raw.signal,
         });

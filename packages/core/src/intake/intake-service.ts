@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import {
   ConfirmIntakeDraftInputSchema,
+  MAX_RECEIPT_IMAGES_PER_DRAFT,
   PurgeReceiptsInputSchema,
   VlmReceiptExtractionSchema,
   type ConfirmIntakeDraftInput,
@@ -76,44 +77,103 @@ export class IntakeService {
     sourceType: ReceiptSourceType;
     signal?: AbortSignal;
   }): Promise<IntakeDraft> {
+    return this.createDraftFromImages({
+      images: [
+        {
+          bytes: params.bytes,
+          declaredMimeType: params.declaredMimeType,
+        },
+      ],
+      sourceType: params.sourceType,
+      signal: params.signal,
+    });
+  }
+
+  async createDraftFromImages(params: {
+    images: Array<{
+      bytes: Uint8Array;
+      declaredMimeType?: string;
+    }>;
+    sourceType: ReceiptSourceType;
+    signal?: AbortSignal;
+  }): Promise<IntakeDraft> {
+    if (params.images.length === 0) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "至少需要上传 1 张小票或订单截图。",
+        statusCode: 400,
+      });
+    }
+    if (params.images.length > MAX_RECEIPT_IMAGES_PER_DRAFT) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: `单次最多合并 ${MAX_RECEIPT_IMAGES_PER_DRAFT} 张图片，请分批上传。`,
+        statusCode: 400,
+      });
+    }
+
     const now = this.clock.now();
     const nowIso = now.toISOString();
-    const sha256 = crypto
-      .createHash("sha256")
-      .update(params.bytes)
-      .digest("hex");
 
-    const existingImage = this.drafts.findReceiptImageBySha256(sha256);
-    const duplicateDraft = existingImage
-      ? this.drafts.findLatestDraftByReceiptImageId(existingImage.id)
-      : null;
+    let duplicateDraftId: string | null = null;
+    const savedReceiptImages: ReceiptImage[] = [];
+    const visionImages: Array<{
+      bytes: Uint8Array;
+      mimeType: "image/jpeg" | "image/png" | "image/webp";
+    }> = [];
 
-    const imageId = this.ids.nextId("img");
-    const saved = await this.imageStore.saveImage({
-      id: imageId,
-      bytes: params.bytes,
-      declaredMimeType: params.declaredMimeType,
-      createdAt: now,
-    });
+    for (const item of params.images) {
+      const sha256 = crypto
+        .createHash("sha256")
+        .update(item.bytes)
+        .digest("hex");
 
-    const receiptImage: ReceiptImage = this.drafts.createReceiptImage({
-      id: imageId,
-      sha256,
-      sourceType: params.sourceType,
-      mimeType: saved.mimeType,
-      sizeBytes: saved.sizeBytes,
-      relativePath: saved.relativePath,
-      createdAt: nowIso,
-      purgedAt: null,
-    });
+      if (!duplicateDraftId) {
+        const existingImage = this.drafts.findReceiptImageBySha256(sha256);
+        const duplicateDraft = existingImage
+          ? this.drafts.findLatestDraftByReceiptImageId(existingImage.id)
+          : null;
+        if (duplicateDraft) {
+          duplicateDraftId = duplicateDraft.id;
+        }
+      }
 
+      const imageId = this.ids.nextId("img");
+      const saved = await this.imageStore.saveImage({
+        id: imageId,
+        bytes: item.bytes,
+        declaredMimeType: item.declaredMimeType,
+        createdAt: now,
+      });
+
+      const receiptImage: ReceiptImage = this.drafts.createReceiptImage({
+        id: imageId,
+        sha256,
+        sourceType: params.sourceType,
+        mimeType: saved.mimeType,
+        sizeBytes: saved.sizeBytes,
+        relativePath: saved.relativePath,
+        createdAt: nowIso,
+        purgedAt: null,
+      });
+      savedReceiptImages.push(receiptImage);
+      visionImages.push({
+        bytes: item.bytes,
+        mimeType: saved.mimeType,
+      });
+    }
+
+    const primaryImage = savedReceiptImages[0]!;
+    const primaryVisionImage = visionImages[0]!;
+    const receiptImageIds = savedReceiptImages.map((img) => img.id);
     const draftId = this.ids.nextId("draft");
 
     let rawExtraction: unknown;
     try {
       rawExtraction = await this.visionProvider.extractReceipt({
-        bytes: params.bytes,
-        mimeType: saved.mimeType,
+        bytes: primaryVisionImage.bytes,
+        mimeType: primaryVisionImage.mimeType,
+        images: visionImages,
         sourceType: params.sourceType,
         signal: params.signal,
       });
@@ -125,9 +185,10 @@ export class IntakeService {
       this.tx.runInTransaction(() => {
         this.drafts.createDraft({
           id: draftId,
-          receiptImageId: receiptImage.id,
+          receiptImageId: primaryImage.id,
+          receiptImageIds,
           status: "failed",
-          duplicateOfDraftId: duplicateDraft?.id ?? null,
+          duplicateOfDraftId: duplicateDraftId,
           purchasedAt: null,
           errorSummary: summary,
           items: [],
@@ -143,6 +204,7 @@ export class IntakeService {
           entityId: draftId,
           payload: redact({
             reason: isTimeout ? "timeout" : "provider_error",
+            imageCount: receiptImageIds.length,
             errorSummary: summary,
           }),
           createdAt: nowIso,
@@ -172,9 +234,10 @@ export class IntakeService {
       this.tx.runInTransaction(() => {
         this.drafts.createDraft({
           id: draftId,
-          receiptImageId: receiptImage.id,
+          receiptImageId: primaryImage.id,
+          receiptImageIds,
           status: "failed",
-          duplicateOfDraftId: duplicateDraft?.id ?? null,
+          duplicateOfDraftId: duplicateDraftId,
           purchasedAt: null,
           errorSummary: summary,
           items: [],
@@ -190,6 +253,7 @@ export class IntakeService {
           entityId: draftId,
           payload: redact({
             reason: "schema_validation_failed",
+            imageCount: receiptImageIds.length,
             errorSummary: summary,
           }),
           createdAt: nowIso,
@@ -223,9 +287,10 @@ export class IntakeService {
     return this.tx.runInTransaction(() => {
       const created = this.drafts.createDraft({
         id: draftId,
-        receiptImageId: receiptImage.id,
+        receiptImageId: primaryImage.id,
+        receiptImageIds,
         status: "pending_review",
-        duplicateOfDraftId: duplicateDraft?.id ?? null,
+        duplicateOfDraftId: duplicateDraftId,
         purchasedAt,
         errorSummary: null,
         items: draftItems,
@@ -241,7 +306,9 @@ export class IntakeService {
         entityType: "IntakeDraft",
         entityId: created.id,
         payload: redact({
-          receiptImageId: receiptImage.id,
+          receiptImageId: primaryImage.id,
+          receiptImageIds,
+          imageCount: receiptImageIds.length,
           itemCount: created.items.length,
           duplicateOfDraftId: created.duplicateOfDraftId,
         }),

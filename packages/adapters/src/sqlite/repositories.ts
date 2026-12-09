@@ -292,13 +292,24 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null {
     const row = this.sqlite.db
       .prepare(
-        "SELECT * FROM intake_drafts WHERE receipt_image_id = ? ORDER BY created_at DESC LIMIT 1",
+        `SELECT d.* FROM intake_drafts d
+         WHERE d.receipt_image_id = ?
+            OR EXISTS (
+              SELECT 1 FROM intake_draft_images idi
+              WHERE idi.draft_id = d.id AND idi.receipt_image_id = ?
+            )
+         ORDER BY d.created_at DESC
+         LIMIT 1`,
       )
-      .get(receiptImageId) as IntakeDraftRow | undefined;
+      .get(receiptImageId, receiptImageId) as IntakeDraftRow | undefined;
     return row ? this.hydrateDraft(row) : null;
   }
 
   createDraft(draft: IntakeDraft): IntakeDraft {
+    const imageIds =
+      draft.receiptImageIds && draft.receiptImageIds.length > 0
+        ? Array.from(new Set(draft.receiptImageIds))
+        : [draft.receiptImageId];
     return this.sqlite.runInTransaction(() => {
       this.sqlite.db
         .prepare(
@@ -319,8 +330,20 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
           draft.confirmedAt,
         );
 
+      const insertImage = this.sqlite.db.prepare(
+        `INSERT OR IGNORE INTO intake_draft_images (
+          draft_id, receipt_image_id, sort_order
+        ) VALUES (?, ?, ?)`,
+      );
+      imageIds.forEach((imgId, index) => {
+        insertImage.run(draft.id, imgId, index);
+      });
+
       this.replaceItems(draft.id, draft.items);
-      return structuredClone(draft);
+      return structuredClone({
+        ...draft,
+        receiptImageIds: imageIds,
+      });
     });
   }
 
@@ -390,10 +413,20 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
         "SELECT * FROM intake_draft_items WHERE draft_id = ? ORDER BY sort_order ASC",
       )
       .all(row.id) as unknown as IntakeDraftItemRow[];
+    const imageRows = this.sqlite.db
+      .prepare(
+        "SELECT receipt_image_id FROM intake_draft_images WHERE draft_id = ? ORDER BY sort_order ASC",
+      )
+      .all(row.id) as unknown as Array<{ receipt_image_id: string }>;
+    const receiptImageIds =
+      imageRows.length > 0
+        ? imageRows.map((r) => r.receipt_image_id)
+        : [row.receipt_image_id];
 
     return {
       id: row.id,
       receiptImageId: row.receipt_image_id,
+      receiptImageIds,
       status: row.status,
       duplicateOfDraftId: row.duplicate_of_draft_id,
       purchasedAt: row.purchased_at,

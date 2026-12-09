@@ -85,6 +85,8 @@ export const VlmReceiptExtractionSchema = z.object({
 });
 export type VlmReceiptExtraction = z.infer<typeof VlmReceiptExtractionSchema>;
 
+export const MAX_RECEIPT_IMAGES_PER_DRAFT = 4;
+
 export const CreateIntakeDraftFromImageMetaSchema = z.object({
   sourceType: ReceiptSourceTypeSchema.default("receipt_photo"),
 });

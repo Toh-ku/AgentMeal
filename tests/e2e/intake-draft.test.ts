@@ -293,4 +293,150 @@ describe("E2E Intake Draft flows", () => {
     expect(purge2.purgedCount).toBe(0);
     expect(purge2.remainingCount).toBe(1);
   });
+
+  it("E2E-INTAKE-MULTI-IMAGE: merges up to 4 segmented receipt images into one draft, protects all images while pending, purges all after confirm, and rejects >4 images", async () => {
+    let seenImageCount = 0;
+    const vision = new FakeVisionIntakeProvider((input) => {
+      seenImageCount = input.images?.length ?? 1;
+      return {
+        purchasedAt: "2026-12-09T09:00:00.000Z",
+        items: [
+          {
+            rawText: "上段 鲜土鸡蛋 12枚",
+            name: "鸡蛋",
+            category: "egg_dairy",
+            quantity: 12,
+            unit: "个",
+            location: "fridge",
+            estimatedShelfLifeDays: 14,
+            confidence: 0.96,
+            isFood: true,
+          },
+          {
+            rawText: "中段 猪排骨 500g",
+            name: "猪排骨",
+            category: "meat",
+            quantity: 500,
+            unit: "g",
+            location: "freezer",
+            estimatedShelfLifeDays: 30,
+            confidence: 0.94,
+            isFood: true,
+          },
+          {
+            rawText: "下段 环保购物袋",
+            name: "购物袋",
+            category: "non_food",
+            quantity: 1,
+            unit: "个",
+            location: "pantry",
+            estimatedShelfLifeDays: null,
+            confidence: 0.99,
+            isFood: false,
+          },
+        ],
+      };
+    });
+
+    const { ctx, tenantDir } = bootTestServer(vision);
+
+    const img1 = Uint8Array.from([...SAMPLE_JPEG_BYTES, 0x01, 0xff, 0xd9]);
+    const img2 = Uint8Array.from([...SAMPLE_JPEG_BYTES, 0x02, 0xff, 0xd9]);
+    const img3 = Uint8Array.from([...SAMPLE_JPEG_BYTES, 0x03, 0xff, 0xd9]);
+
+    // 1. Upload 3 segmented images in one request
+    const multiForm = new FormData();
+    multiForm.append("files", new File([img1], "part1.jpg", { type: "image/jpeg" }));
+    multiForm.append("files", new File([img2], "part2.jpg", { type: "image/jpeg" }));
+    multiForm.append("files", new File([img3], "part3.jpg", { type: "image/jpeg" }));
+    multiForm.set("sourceType", "receipt_photo");
+
+    const uploadRes = await ctx.request("/api/v1/intake-drafts/from-image", {
+      method: "POST",
+      body: multiForm,
+    });
+    expect(uploadRes.status).toBe(201);
+    const { draft } = (await uploadRes.json()) as { draft: IntakeDraft };
+    expect(seenImageCount).toBe(3);
+    expect(draft.status).toBe("pending_review");
+    expect(draft.receiptImageIds).toHaveLength(3);
+    expect(draft.receiptImageId).toBe(draft.receiptImageIds![0]);
+
+    const receiptsDir = path.join(tenantDir, "receipts", "2026-12");
+    for (const imgId of draft.receiptImageIds!) {
+      expect(fs.existsSync(path.join(receiptsDir, `${imgId}.jpg`))).toBe(true);
+    }
+
+    // 2. Uploading >4 images is rejected cleanly with 400
+    const tooManyForm = new FormData();
+    for (let i = 0; i < 5; i += 1) {
+      tooManyForm.append(
+        "files",
+        new File([Uint8Array.from([...SAMPLE_JPEG_BYTES, i, 0xff, 0xd9])], `p${i}.jpg`, {
+          type: "image/jpeg",
+        }),
+      );
+    }
+    const tooManyRes = await ctx.request("/api/v1/intake-drafts/from-image", {
+      method: "POST",
+      body: tooManyForm,
+    });
+    expect(tooManyRes.status).toBe(400);
+
+    // 3. While pending_review, ALL 3 segmented images are protected from purge
+    const statsPending = (await (
+      await ctx.request("/api/v1/privacy/receipts")
+    ).json()) as { stats: ReceiptStorageStats };
+    expect(statsPending.stats.unpurgedCount).toBe(3);
+    expect(statsPending.stats.purgeableCount).toBe(0);
+
+    const purgePending = (await (
+      await ctx.request("/api/v1/privacy/receipts/purge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ includeFailed: true }),
+      })
+    ).json()) as PurgeReceiptsOutput;
+    expect(purgePending.purgedCount).toBe(0);
+    expect(purgePending.remainingCount).toBe(3);
+
+    // 4. Confirm the merged draft -> creates inventory items and makes all 3 images purgeable
+    const confirmRes = await ctx.request(`/api/v1/intake-drafts/${draft.id}/confirm`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        items: draft.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          quantity: item.quantity,
+          unit: item.unit,
+          location: item.location,
+          expiresAt: item.expiresAt,
+          selected: item.isFood,
+        })),
+      }),
+    });
+    expect(confirmRes.status).toBe(200);
+    const confirmed = (await confirmRes.json()) as ConfirmIntakeDraftOutput;
+    expect(confirmed.createdItems).toHaveLength(2);
+
+    const statsConfirmed = (await (
+      await ctx.request("/api/v1/privacy/receipts")
+    ).json()) as { stats: ReceiptStorageStats };
+    expect(statsConfirmed.stats.purgeableCount).toBe(3);
+
+    const purgeConfirmed = (await (
+      await ctx.request("/api/v1/privacy/receipts/purge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ includeFailed: true }),
+      })
+    ).json()) as PurgeReceiptsOutput;
+    expect(purgeConfirmed.purgedCount).toBe(3);
+    expect(purgeConfirmed.remainingCount).toBe(0);
+    for (const imgId of draft.receiptImageIds!) {
+      expect(fs.existsSync(path.join(receiptsDir, `${imgId}.jpg`))).toBe(false);
+    }
+  });
 });

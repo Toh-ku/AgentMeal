@@ -172,4 +172,16 @@ CREATE INDEX IF NOT EXISTS idx_conversations_archived_updated ON conversations(a
 ALTER TABLE user_profiles ADD COLUMN onboarding_completed_at TEXT;
 `,
   },
+  {
+    version: "0004_intake_draft_images",
+    sql: `
+CREATE TABLE IF NOT EXISTS intake_draft_images (
+  draft_id TEXT NOT NULL REFERENCES intake_drafts(id) ON DELETE CASCADE,
+  receipt_image_id TEXT NOT NULL REFERENCES receipt_images(id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL,
+  PRIMARY KEY (draft_id, receipt_image_id)
+);
+CREATE INDEX IF NOT EXISTS idx_intake_draft_images_receipt ON intake_draft_images(receipt_image_id);
+`,
+  },
 ];

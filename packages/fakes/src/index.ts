@@ -220,13 +220,23 @@ export class InMemoryIntakeDraftRepository implements IntakeDraftRepository {
 
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null {
     const matches = [...this.db.intakeDrafts.values()]
-      .filter((d) => d.receiptImageId === receiptImageId)
+      .filter(
+        (d) =>
+          d.receiptImageId === receiptImageId ||
+          (d.receiptImageIds?.includes(receiptImageId) ?? false),
+      )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return matches[0] ? structuredClone(matches[0]) : null;
   }
 
   createDraft(draft: IntakeDraft): IntakeDraft {
-    const copy = structuredClone(draft);
+    const copy = structuredClone({
+      ...draft,
+      receiptImageIds:
+        draft.receiptImageIds && draft.receiptImageIds.length > 0
+          ? Array.from(new Set(draft.receiptImageIds))
+          : [draft.receiptImageId],
+    });
     this.db.intakeDrafts.set(copy.id, copy);
     return structuredClone(copy);
   }
@@ -494,6 +504,10 @@ export class InMemorySecretStore implements SecretStore {
 export type FakeVisionHandler = (input: {
   bytes: Uint8Array;
   mimeType: "image/jpeg" | "image/png" | "image/webp";
+  images?: Array<{
+    bytes: Uint8Array;
+    mimeType: "image/jpeg" | "image/png" | "image/webp";
+  }>;
   sourceType: ReceiptSourceType;
 }) => Promise<unknown> | unknown;
 
@@ -501,7 +515,31 @@ export class FakeVisionIntakeProvider implements VisionIntakeProvider {
   private handler: FakeVisionHandler;
 
   constructor(handler?: FakeVisionHandler) {
-    this.handler = handler ?? (() => SANITIZED_SUPERMARKET_RECEIPT_FIXTURE);
+    this.handler =
+      handler ??
+      ((input) => {
+        const count = input.images?.length ?? 1;
+        if (count <= 1) {
+          return SANITIZED_SUPERMARKET_RECEIPT_FIXTURE;
+        }
+        return {
+          purchasedAt: SANITIZED_SUPERMARKET_RECEIPT_FIXTURE.purchasedAt,
+          items: [
+            ...SANITIZED_SUPERMARKET_RECEIPT_FIXTURE.items,
+            ...Array.from({ length: count - 1 }, (_, idx) => ({
+              rawText: `续页${idx + 2} 猪排骨 500g`,
+              name: idx === 0 ? "猪排骨" : `续页食材${idx + 2}`,
+              category: "meat",
+              quantity: 500,
+              unit: "g",
+              location: "freezer" as const,
+              estimatedShelfLifeDays: 30,
+              confidence: 0.94,
+              isFood: true,
+            })),
+          ],
+        };
+      });
   }
 
   setHandler(handler: FakeVisionHandler): void {
@@ -511,6 +549,10 @@ export class FakeVisionIntakeProvider implements VisionIntakeProvider {
   async extractReceipt(input: {
     bytes: Uint8Array;
     mimeType: "image/jpeg" | "image/png" | "image/webp";
+    images?: Array<{
+      bytes: Uint8Array;
+      mimeType: "image/jpeg" | "image/png" | "image/webp";
+    }>;
     sourceType: ReceiptSourceType;
   }): Promise<unknown> {
     return await this.handler(input);

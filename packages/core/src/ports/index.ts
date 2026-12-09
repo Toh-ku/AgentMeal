@@ -100,10 +100,16 @@ export interface SecretStore {
   saveProviderSettings(settings: StoredProviderSettings): void;
 }
 
+export interface VisionReceiptImageInput {
+  bytes: Uint8Array;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+}
+
 export interface VisionIntakeProvider {
   extractReceipt(input: {
     bytes: Uint8Array;
     mimeType: "image/jpeg" | "image/png" | "image/webp";
+    images?: VisionReceiptImageInput[];
     sourceType: ReceiptSourceType;
     signal?: AbortSignal;
   }): Promise<unknown>;

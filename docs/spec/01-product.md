@@ -1,6 +1,6 @@
 # 01. 产品规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)。
 
 ## 1. 要解决的问题
 
@@ -26,7 +26,7 @@ AgentMeal 是一款**本地优先（Local-first）的食材管理与饮食决策
 
 | 编号 | 阶段 | 目标（以用户可见结果为表述） |
 | --- | --- | --- |
-| G1 | v1 | **低摩擦拍照/截图入库：** 上传一张超市小票或 App 订单截图，自动识别食材清单并生成可勾选、可微调的入库草稿，用户确认后一键写入库存。 |
+| G1 | v1 | **低摩擦拍照/截图入库：** 上传单张或分段多张（最多 4 张）超市小票 / App 订单截图（客户端自动预压缩提速），自动联合识别去重并生成可勾选、可微调的入库草稿，用户确认后一键写入库存。 |
 | G2 | v1 | **基于真实库存的对话式推荐：** 用户用自然语言提出当餐需求，Agent 通过 Tool 检索真实库存、临期状态与近期餐史，给出可执行方案并说明所用食材来源。 |
 | G3 | v1 | **四层上下文管理闭环：** 跨会话记住过敏原/忌口/口味/厨具/人数/常备调料；会话内持续维护当餐意图约束；长对话自动压缩摘要；采纳后经确认联动扣减库存并写入餐史。 |
 | G4 | v1 | **可控与可逆的数据管理：** 支持在 Web 界面随时查看、筛选、手动新增/编辑/核销库存，管理个人画像、近期餐史与原图清理。 |

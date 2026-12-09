@@ -1,19 +1,26 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Camera,
   CheckCircle2,
   FileImage,
+  Images,
   Loader2,
+  Plus,
   RefreshCw,
+  Sparkles,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
-import type {
-  ConfirmIntakeDraftItemInput,
-  IntakeDraft,
-  ReceiptSourceType,
-  StorageLocation,
+import {
+  MAX_RECEIPT_IMAGES_PER_DRAFT,
+  type ConfirmIntakeDraftItemInput,
+  type IntakeDraft,
+  type ReceiptSourceType,
+  type StorageLocation,
 } from "@agent-meal/protocol";
 import { api } from "../lib/api";
 import {
@@ -21,6 +28,11 @@ import {
   LOCATION_LABELS,
   toDateInputValue,
 } from "../lib/format";
+import {
+  compressReceiptImage,
+  formatBytesShort,
+  type CompressedReceiptImage,
+} from "../lib/image-compress";
 
 interface ReceiptIntakeModalProps {
   onClose: () => void;
@@ -42,6 +54,38 @@ interface EditableDraftRow {
   isFood: boolean;
 }
 
+interface QueuedReceiptImage {
+  localId: string;
+  prepared: CompressedReceiptImage;
+  previewUrl: string;
+}
+
+interface CompressionSummary {
+  imageCount: number;
+  originalBytes: number;
+  finalBytes: number;
+  anyCompressed: boolean;
+}
+
+let localImageSeq = 0;
+
+function createPreviewUrl(file: File): string {
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    return URL.createObjectURL(file);
+  }
+  return "";
+}
+
+function revokePreviewUrl(url: string) {
+  if (
+    url &&
+    typeof URL !== "undefined" &&
+    typeof URL.revokeObjectURL === "function"
+  ) {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export function ReceiptIntakeModal({
   onClose,
   onConfirmed,
@@ -49,16 +93,39 @@ export function ReceiptIntakeModal({
 }: ReceiptIntakeModalProps) {
   const [sourceType, setSourceType] =
     useState<ReceiptSourceType>("receipt_photo");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [multiMode, setMultiMode] = useState(false);
+  const [queuedImages, setQueuedImages] = useState<QueuedReceiptImage[]>([]);
+  const [preparing, setPreparing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [lastUploadedFiles, setLastUploadedFiles] = useState<File[]>([]);
+  const [compressionSummary, setCompressionSummary] =
+    useState<CompressionSummary | null>(null);
 
   const [draft, setDraft] = useState<IntakeDraft | null>(null);
   const [purchasedDate, setPurchasedDate] = useState("");
   const [rows, setRows] = useState<EditableDraftRow[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const queuedRef = useRef<QueuedReceiptImage[]>([]);
+  queuedRef.current = queuedImages;
+
+  useEffect(() => {
+    return () => {
+      for (const item of queuedRef.current) {
+        revokePreviewUrl(item.previewUrl);
+      }
+    };
+  }, []);
+
+  function clearQueue() {
+    for (const item of queuedRef.current) {
+      revokePreviewUrl(item.previewUrl);
+    }
+    setQueuedImages([]);
+  }
 
   function hydrateDraft(nextDraft: IntakeDraft) {
     setDraft(nextDraft);
@@ -80,11 +147,19 @@ export function ReceiptIntakeModal({
     );
   }
 
-  async function runExtraction(file: File) {
+  async function runExtraction(
+    files: File[],
+    summary?: CompressionSummary | null,
+  ) {
+    if (files.length === 0) return;
     setUploading(true);
     setErrorMsg(null);
+    setLastUploadedFiles(files);
+    if (summary !== undefined) {
+      setCompressionSummary(summary);
+    }
     try {
-      const created = await api.createIntakeDraftFromImage(file, sourceType);
+      const created = await api.createIntakeDraftFromImages(files, sourceType);
       hydrateDraft(created);
     } catch (err) {
       setErrorMsg(
@@ -97,11 +172,107 @@ export function ReceiptIntakeModal({
     }
   }
 
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setSelectedFile(file);
-    void runExtraction(file);
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (picked.length === 0) return;
+
+    setErrorMsg(null);
+
+    // Single-image fast path: when not in multi-image mode and picking 1 file, compress & extract immediately
+    if (!multiMode && queuedImages.length === 0 && picked.length === 1) {
+      const single = picked[0]!;
+      setPreparing(true);
+      let prepared: CompressedReceiptImage;
+      try {
+        prepared = await compressReceiptImage(single);
+      } finally {
+        setPreparing(false);
+      }
+      const summary: CompressionSummary = {
+        imageCount: 1,
+        originalBytes: prepared.originalBytes,
+        finalBytes: prepared.finalBytes,
+        anyCompressed: prepared.compressed,
+      };
+      await runExtraction([prepared.file], summary);
+      return;
+    }
+
+    // Multi-image merge queue path (either multi-selected 2+ files or adding sequentially in multiMode)
+    if (!multiMode) {
+      setMultiMode(true);
+    }
+
+    const remainingSlots = MAX_RECEIPT_IMAGES_PER_DRAFT - queuedImages.length;
+    if (remainingSlots <= 0) {
+      setErrorMsg(
+        `单次最多合并 ${MAX_RECEIPT_IMAGES_PER_DRAFT} 张图片，请先移除不需要的图片或直接合并识别。`,
+      );
+      return;
+    }
+
+    const toProcess = picked.slice(0, remainingSlots);
+    if (picked.length > remainingSlots) {
+      setErrorMsg(
+        `单次最多合并 ${MAX_RECEIPT_IMAGES_PER_DRAFT} 张图片，已保留前 ${remainingSlots} 张。`,
+      );
+    }
+
+    setPreparing(true);
+    try {
+      const preparedItems: QueuedReceiptImage[] = [];
+      for (const file of toProcess) {
+        const prepared = await compressReceiptImage(file);
+        localImageSeq += 1;
+        preparedItems.push({
+          localId: `qimg_${localImageSeq}`,
+          prepared,
+          previewUrl: createPreviewUrl(prepared.file),
+        });
+      }
+      setQueuedImages((prev) => [...prev, ...preparedItems]);
+    } finally {
+      setPreparing(false);
+    }
+  }
+
+  function removeQueuedImage(localId: string) {
+    setQueuedImages((prev) => {
+      const target = prev.find((i) => i.localId === localId);
+      if (target) revokePreviewUrl(target.previewUrl);
+      return prev.filter((i) => i.localId !== localId);
+    });
+  }
+
+  function moveQueuedImage(index: number, direction: -1 | 1) {
+    setQueuedImages((prev) => {
+      const nextIndex = index + direction;
+      if (nextIndex < 0 || nextIndex >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      if (!moved) return prev;
+      copy.splice(nextIndex, 0, moved);
+      return copy;
+    });
+  }
+
+  async function handleStartMultiExtraction() {
+    if (queuedImages.length === 0) return;
+    const files = queuedImages.map((q) => q.prepared.file);
+    const summary: CompressionSummary = {
+      imageCount: queuedImages.length,
+      originalBytes: queuedImages.reduce(
+        (sum, q) => sum + q.prepared.originalBytes,
+        0,
+      ),
+      finalBytes: queuedImages.reduce(
+        (sum, q) => sum + q.prepared.finalBytes,
+        0,
+      ),
+      anyCompressed: queuedImages.some((q) => q.prepared.compressed),
+    };
+    await runExtraction(files, summary);
   }
 
   function updateRow(id: string, patch: Partial<EditableDraftRow>) {
@@ -156,6 +327,16 @@ export function ReceiptIntakeModal({
   }
 
   const selectedCount = rows.filter((r) => r.selected).length;
+  const busy = preparing || uploading;
+  const queueTotalOriginal = queuedImages.reduce(
+    (sum, q) => sum + q.prepared.originalBytes,
+    0,
+  );
+  const queueTotalFinal = queuedImages.reduce(
+    (sum, q) => sum + q.prepared.finalBytes,
+    0,
+  );
+  const draftImageCount = draft?.receiptImageIds?.length ?? 1;
 
   return (
     <div className="modal-backdrop">
@@ -189,7 +370,7 @@ export function ReceiptIntakeModal({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  disabled={uploading}
+                  disabled={busy}
                   onClick={() => setSourceType("receipt_photo")}
                   className={`flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors active:scale-[0.99] disabled:opacity-45 md:h-10 ${
                     sourceType === "receipt_photo"
@@ -202,7 +383,7 @@ export function ReceiptIntakeModal({
                 </button>
                 <button
                   type="button"
-                  disabled={uploading}
+                  disabled={busy}
                   onClick={() => setSourceType("app_order_screenshot")}
                   className={`flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors active:scale-[0.99] disabled:opacity-45 md:h-10 ${
                     sourceType === "app_order_screenshot"
@@ -215,24 +396,213 @@ export function ReceiptIntakeModal({
                 </button>
               </div>
 
-              {/* Upload dropzone */}
+              {/* Single vs Multi-image mode switch */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-subtle/60 px-3.5 py-2 text-xs">
+                <div className="flex items-center gap-2 text-ink-2">
+                  <Images className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span>
+                    {multiMode
+                      ? `多图合并模式：可连续拍或选最多 ${MAX_RECEIPT_IMAGES_PER_DRAFT} 张，自动合并去重`
+                      : "大图自动本地压缩提速；超长小票支持一次多选或切到多图合并"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (multiMode) {
+                      clearQueue();
+                      setMultiMode(false);
+                    } else {
+                      setMultiMode(true);
+                    }
+                    setErrorMsg(null);
+                  }}
+                  className="cursor-pointer font-medium whitespace-nowrap text-ink underline-offset-2 hover:underline disabled:opacity-45"
+                >
+                  {multiMode ? "切回单图直传" : "超长小票多图合并"}
+                </button>
+              </div>
+
+              {/* Hidden file input (supports single & multiple selection) */}
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 accept="image/jpeg,image/png,image/webp"
-                onChange={handleFileChange}
+                onChange={(e) => void handleFileChange(e)}
                 className="hidden"
               />
 
-              {uploading ? (
+              {preparing ? (
                 <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-12 text-center">
                   <Loader2 className="h-6 w-6 animate-spin text-accent" />
                   <p className="mt-3 text-sm font-medium text-ink">
-                    正在调用视觉模型解析小票条目...
+                    正在本地优化图片清晰度与体积...
                   </p>
                   <p className="mt-1 text-xs text-ink-3">
-                    {selectedFile?.name ?? ""} · 通常需要 5–15 秒，请稍候
+                    自动等比缩放超大原图，保留热敏小字清晰度
                   </p>
+                </div>
+              ) : uploading ? (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-12 text-center">
+                  <Loader2 className="h-6 w-6 animate-spin text-accent" />
+                  <p className="mt-3 text-sm font-medium text-ink">
+                    {lastUploadedFiles.length > 1
+                      ? `正在联合识别并合并 ${lastUploadedFiles.length} 张图片...`
+                      : "正在调用视觉模型解析小票条目..."}
+                  </p>
+                  <p className="mt-1 text-xs text-ink-3">
+                    {compressionSummary?.anyCompressed
+                      ? `已本地压缩：${formatBytesShort(compressionSummary.originalBytes)} → ${formatBytesShort(compressionSummary.finalBytes)} · `
+                      : ""}
+                    {lastUploadedFiles.length === 1
+                      ? `${lastUploadedFiles[0]?.name ?? ""} · `
+                      : ""}
+                    通常需要 5–15 秒，请稍候
+                  </p>
+                </div>
+              ) : multiMode ? (
+                <div className="space-y-3" data-testid="multi-image-queue">
+                  {queuedImages.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-10 text-center transition-colors hover:border-ink-3 hover:bg-muted/60"
+                    >
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-canvas text-ink">
+                        <Images className="h-5 w-5" strokeWidth={1.75} />
+                      </div>
+                      <p className="mt-3 text-sm font-medium text-ink">
+                        添加第 1 张分段小票或截图
+                      </p>
+                      <p className="mt-1 text-xs text-ink-3">
+                        支持一次多选或手机逐张续拍（最多 {MAX_RECEIPT_IMAGES_PER_DRAFT} 张，合并计 1 次识别额度）
+                      </p>
+                    </button>
+                  ) : (
+                    <>
+                      <div className="space-y-2">
+                        {queuedImages.map((item, idx) => (
+                          <div
+                            key={item.localId}
+                            data-testid={`queued-receipt-image-${idx}`}
+                            className="flex items-center gap-3 rounded-xl border border-line bg-canvas p-2.5"
+                          >
+                            <div className="relative h-14 w-12 shrink-0 overflow-hidden rounded-lg border border-line bg-subtle">
+                              {item.previewUrl ? (
+                                <img
+                                  src={item.previewUrl}
+                                  alt={`第 ${idx + 1} 张小票`}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-ink-3">
+                                  <FileImage className="h-4 w-4" />
+                                </div>
+                              )}
+                              <span className="absolute top-0.5 left-0.5 rounded bg-ink/80 px-1 text-[10px] font-semibold text-white tabular-nums">
+                                {idx + 1}
+                              </span>
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-medium text-ink">
+                                {item.prepared.file.name}
+                              </p>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-3 tabular-nums">
+                                {item.prepared.compressed ? (
+                                  <span className="badge badge-ok h-4 px-1.5 text-[10px]">
+                                    已压缩{" "}
+                                    {formatBytesShort(
+                                      item.prepared.originalBytes,
+                                    )}{" "}
+                                    →{" "}
+                                    {formatBytesShort(item.prepared.finalBytes)}
+                                  </span>
+                                ) : (
+                                  <span>
+                                    {formatBytesShort(item.prepared.finalBytes)}
+                                  </span>
+                                )}
+                                {item.prepared.width && item.prepared.height ? (
+                                  <span>
+                                    {item.prepared.width}×{item.prepared.height}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                aria-label={`上移第 ${idx + 1} 张`}
+                                onClick={() => moveQueuedImage(idx, -1)}
+                                className="btn btn-ghost btn-icon h-8 w-8 disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === queuedImages.length - 1}
+                                aria-label={`下移第 ${idx + 1} 张`}
+                                onClick={() => moveQueuedImage(idx, 1)}
+                                className="btn btn-ghost btn-icon h-8 w-8 disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`移除第 ${idx + 1} 张`}
+                                onClick={() => removeQueuedImage(item.localId)}
+                                className="btn btn-ghost btn-icon h-8 w-8 text-ink-3 hover:text-danger-strong"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-subtle px-3.5 py-2.5 text-xs">
+                        <span className="text-ink-2 tabular-nums">
+                          已选{" "}
+                          <strong className="text-ink">
+                            {queuedImages.length} / {MAX_RECEIPT_IMAGES_PER_DRAFT}
+                          </strong>{" "}
+                          张 · 预计上传{" "}
+                          <strong className="text-ink">
+                            {formatBytesShort(queueTotalFinal)}
+                          </strong>
+                          {queueTotalFinal < queueTotalOriginal
+                            ? `（原 ${formatBytesShort(queueTotalOriginal)}）`
+                            : ""}
+                        </span>
+
+                        <div className="flex items-center gap-2">
+                          {queuedImages.length < MAX_RECEIPT_IMAGES_PER_DRAFT ? (
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className="btn btn-secondary btn-sm"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              继续添加
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => void handleStartMultiExtraction()}
+                            className="btn btn-primary btn-sm"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            合并识别（{queuedImages.length} 张）
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : (
                 <button
@@ -247,7 +617,7 @@ export function ReceiptIntakeModal({
                     点击拍照或选择图片上传
                   </p>
                   <p className="mt-1 text-xs text-ink-3">
-                    支持 JPG / PNG / WebP，最大 10MB
+                    支持 JPG / PNG / WebP（单张或一次多选最多 {MAX_RECEIPT_IMAGES_PER_DRAFT} 张合并，自动预压缩）
                   </p>
                 </button>
               )}
@@ -259,10 +629,10 @@ export function ReceiptIntakeModal({
                     <span>{errorMsg}</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {selectedFile ? (
+                    {lastUploadedFiles.length > 0 ? (
                       <button
                         type="button"
-                        onClick={() => void runExtraction(selectedFile)}
+                        onClick={() => void runExtraction(lastUploadedFiles)}
                         className="btn btn-primary btn-sm"
                       >
                         <RefreshCw className="h-3 w-3" />
@@ -290,8 +660,27 @@ export function ReceiptIntakeModal({
                 <div className="notice notice-warn text-xs">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
-                    检测到这张图片与历史草稿（{draft.duplicateOfDraftId}）内容一致，请核对是否已录入过，避免重复入库。
+                    检测到图片与历史草稿（{draft.duplicateOfDraftId}）内容一致，请核对是否已录入过，避免重复入库。
                   </span>
+                </div>
+              ) : null}
+
+              {/* Multi-image & compression summary */}
+              {draftImageCount > 1 || compressionSummary?.anyCompressed ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {draftImageCount > 1 ? (
+                    <span className="badge badge-info">
+                      <Images className="h-3 w-3" />
+                      已合并识别 {draftImageCount} 张分段图片
+                    </span>
+                  ) : null}
+                  {compressionSummary?.anyCompressed ? (
+                    <span className="badge badge-ok tabular-nums">
+                      上传前已压缩：
+                      {formatBytesShort(compressionSummary.originalBytes)} →{" "}
+                      {formatBytesShort(compressionSummary.finalBytes)}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -435,6 +824,8 @@ export function ReceiptIntakeModal({
                 setDraft(null);
                 setRows([]);
                 setErrorMsg(null);
+                setCompressionSummary(null);
+                clearQueue();
               }}
               className="btn btn-secondary"
             >

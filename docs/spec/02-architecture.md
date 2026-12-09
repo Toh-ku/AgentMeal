@@ -1,6 +1,6 @@
 # 02. 架构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)。
 
 ## 1. 系统分层与数据流
 
@@ -47,8 +47,8 @@ flowchart TB
 
 ### 核心主路径 A：小票 / App 订单截图入库
 
-1. `apps/web` 上传图片至 `apps/server`（校验 MIME 类型、大小上限与文件内容签名）。
-2. `packages/core/intake` 计算原图 SHA-256 哈希检查是否疑似重复上传，经 `ImageStore` 保存本地凭证，并调用 `ModelProvider.extractReceipt()` 解析结构化草稿。
+1. `apps/web` 选择单张或分段多张（最多 4 张）小票/订单截图后，优先经浏览器原生 `createImageBitmap` / `<canvas>` 执行本地预压缩（长边上限 `2048px`、JPEG `0.85`，失败透明回退原图），再上传至 `apps/server`（服务端依然执行逐张魔数校验、总大小 `<= 10MB` 与请求体 `11MB` 上限）。
+2. `packages/core/intake` 对全部上传原图逐张计算 SHA-256 哈希检查疑似重复上传，经 `ImageStore` 保存并经 `intake_draft_images` 关联表全部绑定到同一草稿，由 `VisionIntakeProvider.extractReceipt()` 将全部图片按序传入同一轮多模态请求联合识别并去除衔接处重复项。
 3. VLM 输出经 `packages/protocol` Zod Schema 严格校验与字段标准化（去噪非食品项、补全默认存储位置与预估保质期建议），生成状态为 `pending_review` 的 `IntakeDraft`。解析失败时标记为 `failed` 并允许人工手动录入，绝不静默写库。
 4. 用户在 Web 界面勾选、修改数量/名称/保质期后提交确认；`intake` 在单次 SQLite 事务内按**购买批次独立新增** `InventoryItem`（每条保留自身 `purchasedAt`、`expiresAt` 与来源草稿 ID，不做跨批次静默合并，以便按先到期先吃 FEFO 精准追踪临期）、更新草稿状态为 `confirmed` 并写入 `AuditEvent`。
 
@@ -118,7 +118,7 @@ packages/
 
 | 端点 | 用途 | 关键约束 |
 | --- | --- | --- |
-| `POST /api/v1/intake-drafts/from-image` | 上传小票/订单截图，调用 VLM 生成入库草稿 | 校验图片类型与大小（<= 10MB）；检测 SHA-256 重复并提示 |
+| `POST /api/v1/intake-drafts/from-image` | 上传单张或多张（最多 4 张）小票/订单截图，调用 VLM 合并生成单份入库草稿 | 兼容 `file` 与多张 `files`；逐张校验魔数与总大小 `<= 10MB`；检测任一张 SHA-256 重复并提示；按 1 次 `vision` 配额计费 |
 | `GET /api/v1/intake-drafts/:id` | 获取草稿详情与解析明细 | 返回原始识别字段、置信度与标准化建议 |
 | `POST /api/v1/intake-drafts/:id/confirm` | 提交用户勾选/修改后的草稿并确认入库 | 单事务写入库存并标记 `confirmed`，幂等 |
 | `GET / POST / PATCH / DELETE /api/v1/inventory` | 食材库存列表、筛选、手动新增、编辑与核销 | 支持按存储位置、状态与临期天数过滤 |

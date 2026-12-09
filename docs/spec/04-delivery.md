@@ -72,3 +72,5 @@
 | `E2E-MEAL-ADOPT-COMPOSITE` | 用户采纳推荐菜品 → 生成单张 `meal_adopt` 组合待确认卡 → 经 `overridePayload` 微调后在单次 SQLite 事务内原子写入餐史、扣减关联库存并保持幂等；含过敏原的 `meal_adopt` 提案被确定性硬拦截 | M8 | `tests/e2e/meal-adopt.test.ts` |
 | `E2E-ONBOARDING-PROFILE` | 新注册用户的 `UserProfile.onboardingCompletedAt` 默认为 `null` → 经 `PUT /api/v1/profile` 提交画像与 `completeOnboarding: true` 后持久化且幂等，跨租户物理隔离互不影响，支持 `completeOnboarding: false` 重置重看 | M9 | `tests/e2e/onboarding.test.ts` |
 | `E2E-WEB-ONBOARDING` | 邀请码新用户首次登录进入首页 → 自动展示非阻塞 3 步新手引导 → 勾选过敏原/忌口/人数/厨具/调料并点击「保存并去拍小票」直达小票上传弹窗 → 刷新不再重弹、画像已生效，并支持在设置页重新打开与跳过持久化 | M9 | `tests/e2e/web-onboarding.spec.ts` |
+| `E2E-INTAKE-MULTI-IMAGE` | 一次上传 3 张分段小票 → 合并生成单份 `IntakeDraft`（含全部 3 张 `receiptImageIds`）→ 超 4 张被拒（`400`）→ 待核对期间 3 张原图全部受保护，确认入库后清理动作一并物理删除全部 3 张原图 | M9 | `tests/e2e/intake-draft.test.ts` |
+| `E2E-WEB-MULTI-IMAGE-INTAKE` | 浏览器端多选 2 张超大 PNG 小票 → 触发客户端 `<canvas>` 预压缩（缩至 `2048px` 并显著减小体积）→ 排队调序并合并识别生成单份草稿（展示已合并与压缩徽章）→ 确认后合并食材全部入库 | M9 | `tests/e2e/web-intake-multi-image.spec.ts` |

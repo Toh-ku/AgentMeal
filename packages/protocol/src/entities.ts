@@ -74,6 +74,7 @@ export type IntakeDraftItem = z.infer<typeof IntakeDraftItemSchema>;
 export const IntakeDraftSchema = z.object({
   id: z.string().min(1),
   receiptImageId: z.string().min(1),
+  receiptImageIds: z.array(z.string().min(1)).min(1).optional(),
   status: IntakeDraftStatusSchema,
   duplicateOfDraftId: z.string().min(1).nullable(),
   purchasedAt: IsoDateStringSchema.nullable(),
