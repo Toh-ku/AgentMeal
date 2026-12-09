@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { redact } from "@agent-meal/core";
 import { createServerApp } from "./app.js";
+import { resolveBindHost } from "./bind-host.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultWebDistDir = path.resolve(currentDir, "../../web/dist");
@@ -12,7 +13,7 @@ const defaultWebDistDir = path.resolve(currentDir, "../../web/dist");
 const dataDir =
   process.env.AGENTMEAL_DATA_DIR ?? path.join(os.homedir(), ".agent-meal");
 const port = Number(process.env.PORT ?? "3000");
-const hostname = "127.0.0.1";
+const hostname = resolveBindHost(process.env.HOST);
 
 const configuredWebDistDir =
   process.env.AGENTMEAL_WEB_DIST_DIR ??

@@ -76,7 +76,8 @@ export function resolvePiModelConfig(
   const effectiveApiKey =
     mode === "vision" && settings.visionApiKey
       ? settings.visionApiKey
-      : (settings.apiKey ?? process.env.AGENTMEAL_MODEL_API_KEY ?? undefined);
+      : (settings.apiKey ??
+          (process.env.AGENTMEAL_MODEL_API_KEY?.trim() || undefined));
 
   const modelId =
     mode === "vision" ? settings.visionModel : settings.chatModel;

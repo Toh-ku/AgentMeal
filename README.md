@@ -64,6 +64,20 @@ AgentMeal 是一个可部署在个人服务器上的自托管食材管理与饮�
 
 ## 开始使用
 
+### 方式一：Docker 一键部署（推荐）
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+默认仅映射宿主机回环 `http://127.0.0.1:3000`（数据持久化在 `agentmeal_data` 卷的 `/data` 目录，内置健康检查与优雅停机）。若已在 `.env` 填入 `CLOUDFLARE_TUNNEL_TOKEN` 并将 `AGENTMEAL_TRUST_PROXY=1`，可直接一行连同 Cloudflare Tunnel 一并启动：
+
+```bash
+docker compose --profile tunnel up -d --build
+```
+
+### 方式二：Node.js 本地直接启动
 
 ```bash
 pnpm install
@@ -81,7 +95,8 @@ pnpm start
 
 | 环境变量 | 是否必填 | 说明 |
 | --- | --- | --- |
-| `PORT` | 可选 | 本地监听端口，默认 `3000`（服务端始终仅绑定 `127.0.0.1`） |
+| `PORT` | 可选 | 监听端口，默认 `3000`（裸机默认仅绑定 `127.0.0.1`；Docker 容器内通过 `HOST=0.0.0.0` 配合宿主机 `127.0.0.1:3000:3000` 端口映射） |
+| `HOST` | 可选 | 进程绑定地址，默认 `127.0.0.1`（容器镜像内置设为 `0.0.0.0`；仅接受本地回环或通配地址白名单） |
 | `AGENTMEAL_DATA_DIR` | 可选 | 数据根目录，默认 `~/.agent-meal`（建议指向独立持久化目录） |
 | `AGENTMEAL_TRUST_PROXY` | 接入 Tunnel 必填 | 设为 `1`，识别 `X-Forwarded-Proto: https`（下发 `Secure` Cookie）与 `CF-Connecting-IP`（防爆破限流） |
 | `AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD` | 可选 | 首次启动自动创建首位管理员（密码 >= 8 位）；留空则由首次网页表单初始化 |
@@ -132,8 +147,10 @@ WantedBy=multi-user.target
 
 ```bash
 pnpm backup
-# 或指定目录（默认不复制 secrets.json，如需包含请追加 --include-secrets）
+# 指定目录（默认不复制 secrets.json，如需包含请追加 --include-secrets）
 node scripts/backup-data.mjs --data-dir /var/lib/agentmeal --out /backup/agentmeal-snapshot
+# Docker 容器内零停机热备示例
+docker compose exec agentmeal node scripts/backup-data.mjs --data-dir /data --out /data/backups/latest
 ```
 
 ### 开发与验证命令

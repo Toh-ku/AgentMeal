@@ -1,0 +1,46 @@
+services:
+  agentmeal:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: agentmeal:local
+    container_name: agentmeal
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    ports:
+      # 默认仅绑定宿主机回环地址，不直接裸露公网端口；由反向代理或 Cloudflare Tunnel 接入 HTTPS
+      - "${AGENTMEAL_BIND_IP:-127.0.0.1}:${PORT:-3000}:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      AGENTMEAL_DATA_DIR: "/data"
+      AGENTMEAL_TRUST_PROXY: "${AGENTMEAL_TRUST_PROXY:-0}"
+      AGENTMEAL_TIMEZONE: "${AGENTMEAL_TIMEZONE:-Asia/Shanghai}"
+      AGENTMEAL_ADMIN_USERNAME: "${AGENTMEAL_ADMIN_USERNAME:-}"
+      AGENTMEAL_ADMIN_PASSWORD: "${AGENTMEAL_ADMIN_PASSWORD:-}"
+      AGENTMEAL_MODEL_API_KEY: "${AGENTMEAL_MODEL_API_KEY:-}"
+      AGENTMEAL_SECRETS_MASTER_KEY: "${AGENTMEAL_SECRETS_MASTER_KEY:-}"
+      AGENTMEAL_RECEIPT_RETENTION_DAYS: "${AGENTMEAL_RECEIPT_RETENTION_DAYS:-}"
+      AGENTMEAL_CHAT_TIMEOUT_MS: "${AGENTMEAL_CHAT_TIMEOUT_MS:-90000}"
+      AGENTMEAL_VISION_TIMEOUT_MS: "${AGENTMEAL_VISION_TIMEOUT_MS:-60000}"
+      AGENTMEAL_SUMMARIZER_TIMEOUT_MS: "${AGENTMEAL_SUMMARIZER_TIMEOUT_MS:-25000}"
+    volumes:
+      - agentmeal_data:/data
+
+  # 可选：配置 .env 中的 CLOUDFLARE_TUNNEL_TOKEN 后执行：
+  # docker compose --profile tunnel up -d
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: agentmeal-cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on:
+      agentmeal:
+        condition: service_healthy
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?请在 .env 中配置 CLOUDFLARE_TUNNEL_TOKEN}"
+
+volumes:
+  agentmeal_data:

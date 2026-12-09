@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
 
 export * from "./app.js";
+export * from "./bind-host.js";
 export * from "./rate-limit.js";
 export * from "./rotating-log-sink.js";
 export * from "./tenant-pool.js";
