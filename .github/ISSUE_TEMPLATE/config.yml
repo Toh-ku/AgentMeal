@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私密报告安全漏洞（Security Advisory）
+    url: https://github.com/Toh-ku/AgentMeal/security/advisories/new
+    about: 涉及密钥泄露、权限绕过、跨租户隔离、过敏原门禁穿透等安全问题，请通过私密渠道报告，严禁在公开 Issue 中披露。

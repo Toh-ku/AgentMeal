@@ -1,0 +1,54 @@
+name: 功能需求 / 改进建议
+description: 提出新功能、交互改进或工程治理诉求
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先查阅 [产品规范](https://github.com/Toh-ku/AgentMeal/blob/main/docs/spec/01-product.md) 中的非目标列表与 [ADR 索引](https://github.com/Toh-ku/AgentMeal/blob/main/docs/adr/README.md)。
+        标题请保持 `[Feature] <诉求>` 格式。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 痛点或背景
+      description: 你在日常买菜、管库存、决策吃什么或自托管运维中遇到了什么问题？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 预期方案与用户可见行为
+      description: 描述期望的交互流程或能力结果。
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: areas
+    attributes:
+      label: 涉及范围
+      options:
+        - label: Web UI / PWA 交互体验
+        - label: Agent 对话与四层上下文
+        - label: 小票识别与库存入库/核销
+        - label: 多用户认证、配额与管理后台
+        - label: 运维、备份与安全边界
+        - label: 协议契约（packages/protocol）或规范文档
+
+  - type: textarea
+    id: safety
+    attributes:
+      label: 安全与确认门禁影响
+      description: 是否涉及写操作确认门禁（IntakeDraft / PendingAction）、过敏原拦截、多租户隔离或敏感信息？如不涉及请填「无」。
+      placeholder: "无 / 说明如何保持 Fail-safe 与写前人工确认"
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案或补充上下文
+      description: 是否考虑过其他实现方式？如无请填「无」。
+      value: "无"

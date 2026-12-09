@@ -1,0 +1,82 @@
+name: Bug 反馈
+description: 报告可复现的功能缺陷、异常行为或安全门禁异常（安全漏洞请走私密渠道）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认：
+        - 标题请保持 `[Bug] <现象>` 格式。
+        - **安全漏洞请勿在此公开披露**，请返回选择「私密报告安全漏洞」。
+        - 日志、截图或小票样本中**严禁包含真实 API Key、Token、Cookie、手机号、地址或支付信息**。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / Commit
+      description: 请填写发生问题时的版本号或 git commit SHA（例如 `v0.3.0` 或 `0685930`）。
+      placeholder: "v0.3.0 / commit SHA"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 操作系统、Node.js 版本、浏览器/设备、是否通过 Cloudflare Tunnel 访问、模型 Provider（不含密钥）。
+      placeholder: |
+        - OS: Ubuntu 24.04 / Windows 11
+        - Node.js: v22.x
+        - 客户端: Safari (iOS) / Chrome (Desktop)
+        - 部署方式: 本机 127.0.0.1 / Cloudflare Tunnel (AGENTMEAL_TRUST_PROXY=1)
+        - 模型配置: 管理员共享 Key / BYOK (deepseek-chat + deepseek-flash)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按顺序写出最小可复现步骤。
+      placeholder: |
+        1. 登录账号并打开……
+        2. 执行操作……
+        3. 观察到……
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 实际发生了什么？可贴出脱敏后的错误提示、HTTP 状态码或日志片段。
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+      description: 你预期系统应该如何表现？
+    validations:
+      required: true
+
+  - type: textarea
+    id: unverified
+    attributes:
+      label: 未验证部分
+      description: 诚实写明尚未排查或尚未验证的环境/边界条件（如未在其他浏览器或真实模型下复测；无则填「无」）。
+      placeholder: "例如：仅在移动端 Safari 复现，尚未在桌面 Chrome 验证。"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已脱敏所有日志、截图和示例内容，不包含真实密钥、Token 或个人隐私信息。
+          required: true
+        - label: 这不是需要私密披露的安全漏洞。
+          required: true

@@ -143,11 +143,12 @@ node scripts/backup-data.mjs --data-dir /var/lib/agentmeal --out /backup/agentme
 | `pnpm build` | 生产构建前端静态资源与 PWA 清单至 `apps/web/dist` |
 | `pnpm start` | 一键构建（如未构建）并单进程启动（支持 `--rebuild` 强制重编） |
 | `pnpm backup` | 零停机在线 WAL 一致性热备 |
+| `pnpm check:docs` | 校验 ADR/计划索引、E2E 路径、文档相对链接与 `.github/` 治理文件 |
 | `pnpm check:deps` | 校验 Monorepo 分层与适配器依赖边界 |
 | `pnpm typecheck` | 全工作区严格 TypeScript 类型检查 |
 | `pnpm test` | 运行全部单元、契约与后端/离线夹具 E2E 测试（Vitest） |
 | `pnpm test:e2e:web` | 运行 Playwright 浏览器自动化 E2E 测试 |
-| `pnpm verify:all` | 串行执行依赖检查、类型检查、Vitest、前端构建与 Playwright E2E |
+| `pnpm verify:all` | 串行执行文档治理、依赖检查、类型检查、Vitest、前端构建与 Playwright E2E |
 
 </details>
 
