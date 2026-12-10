@@ -6,6 +6,7 @@
 
 [![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-339933)](package.json) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)](package.json) [![SQLite](https://img.shields.io/badge/storage-node%3Asqlite-003b57)](docs/spec/02-architecture.md) [![PWA](https://img.shields.io/badge/client-Web%20%2F%20PWA-111)](docs/spec/02-architecture.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
 [![Version: v0.3.0](https://img.shields.io/badge/version-v0.3.0-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Model: DeepSeek](https://img.shields.io/badge/model-DeepSeek-444)](docs/spec/02-architecture.md)
+<img src="assets/agentmeal-promo-loop.gif" alt="AgentMeal 30s Demo" width="100%">
 
 [一个例子](#一个例子) · [能做什么](#能做什么) · [模型与配额](#模型与配额) · [开始使用](#开始使用) · [文档](#文档)
 
