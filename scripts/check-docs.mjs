@@ -51,7 +51,70 @@ function stripFencedCodeBlocks(markdown) {
   return kept.join("\n");
 }
 
-// 1. Check ADR index consistency and ADR metadata
+const SPEC_PAGES = {
+  "01": "docs/spec/01-product.md",
+  "02": "docs/spec/02-architecture.md",
+  "03": "docs/spec/03-security.md",
+  "04": "docs/spec/04-delivery.md",
+  "05": "docs/spec/05-agent-context.md",
+};
+
+function parseSpecCodeList(raw, contextLabel) {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "—" || trimmed === "-") {
+    return [];
+  }
+  const codes = [];
+  for (const token of trimmed.split(/[,，、\s]+/).filter(Boolean)) {
+    if (!Object.prototype.hasOwnProperty.call(SPEC_PAGES, token)) {
+      errors.push(`${contextLabel}: invalid spec code "${token}" (expected one of 01..05 or "—")`);
+      continue;
+    }
+    if (!codes.includes(token)) {
+      codes.push(token);
+    }
+  }
+  return codes.sort();
+}
+
+function parseBaselineVersionHistoryAdrs() {
+  const baselinePath = "docs/spec/00-baseline.md";
+  if (!exists(baselinePath)) {
+    errors.push(`Missing baseline spec: ${baselinePath}`);
+    return new Set();
+  }
+  const content = readText(baselinePath);
+  const historyIdx = content.indexOf("## 版本历史");
+  if (historyIdx === -1) {
+    errors.push(`${baselinePath}: missing "## 版本历史" section`);
+    return new Set();
+  }
+  const historySection = content.slice(historyIdx);
+  const recorded = new Set();
+  for (const line of historySection.split(/\r?\n/)) {
+    if (!line.startsWith("|")) continue;
+    // Match ranges like 0001–0005 or 0001-0005 first
+    for (const rangeMatch of line.matchAll(/(\d{4})\s*[–-]\s*(\d{4})/g)) {
+      const start = Number(rangeMatch[1]);
+      const end = Number(rangeMatch[2]);
+      if (start <= end && end - start <= 100) {
+        for (let n = start; n <= end; n++) {
+          recorded.add(String(n).padStart(4, "0"));
+        }
+      }
+    }
+    // Match individual 4-digit ADR numbers
+    for (const singleMatch of line.matchAll(/\b(\d{4})\b/g)) {
+      const num = singleMatch[1];
+      if (!/^(19|20)\d{2}$/.test(num)) {
+        recorded.add(num);
+      }
+    }
+  }
+  return recorded;
+}
+
+// 1. Check ADR index consistency, ADR metadata, affected specs, and baseline coverage
 function checkAdrs() {
   const adrDir = path.join(rootDir, "docs/adr");
   const readmePath = "docs/adr/README.md";
@@ -66,21 +129,36 @@ function checkAdrs() {
     .sort();
 
   const readmeContent = readText(readmePath);
-  const indexedFiles = new Set();
-  const linkRegex = /\[(\d{4})\]\((\d{4}-[^)\s]+\.md)\)/g;
-  for (const match of readmeContent.matchAll(linkRegex)) {
-    const [, num, target] = match;
+  const indexedRows = new Map();
+  for (const line of readmeContent.split(/\r?\n/)) {
+    const rowMatch = line.match(/^\|\s*\[(\d{4})\]\((\d{4}-[^)\s]+\.md)\)\s*\|/);
+    if (!rowMatch) continue;
+    const [, num, target] = rowMatch;
     if (!target.startsWith(`${num}-`)) {
       errors.push(`${readmePath}: ADR link label [${num}] does not match target ${target}`);
     }
-    indexedFiles.add(target);
     if (!exists(path.join("docs/adr", target))) {
       errors.push(`${readmePath}: indexed ADR file does not exist: docs/adr/${target}`);
     }
+    const cells = line
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    if (cells.length < 4) {
+      errors.push(`${readmePath}: ADR row [${num}] must have 4 columns (ADR | 标题 | 影响规范 | 状态)`);
+      continue;
+    }
+    const affectedSpecs = parseSpecCodeList(cells[2], `${readmePath} [ADR ${num}]`);
+    const indexStatus = cells[3];
+    indexedRows.set(target, { num, target, affectedSpecs, indexStatus });
   }
 
+  const expectedSpecAdrs = Object.fromEntries(Object.keys(SPEC_PAGES).map((code) => [code, new Set()]));
+  const baselineRecordedAdrs = parseBaselineVersionHistoryAdrs();
+
   for (const file of adrFiles) {
-    if (!indexedFiles.has(file)) {
+    const row = indexedRows.get(file);
+    if (!row) {
       errors.push(`ADR file docs/adr/${file} is not registered in ${readmePath}`);
     }
     const content = readText(path.join("docs/adr", file));
@@ -89,10 +167,11 @@ function checkAdrs() {
       errors.push(`docs/adr/${file}: missing H1 matching "# ADR ${num}: <标题>"`);
     }
     const statusMatch = content.match(/^-\s*状态[：:]\s*(.+)$/m);
+    let status = "";
     if (!statusMatch) {
       errors.push(`docs/adr/${file}: missing "- 状态：..." metadata line`);
     } else {
-      const status = statusMatch[1].trim();
+      status = statusMatch[1].trim();
       const validStatus =
         status === "Proposed" ||
         status === "Accepted" ||
@@ -100,6 +179,58 @@ function checkAdrs() {
         /^Superseded by \d{4}$/.test(status);
       if (!validStatus) {
         errors.push(`docs/adr/${file}: invalid ADR status "${status}"`);
+      }
+      if (row && row.indexStatus !== status) {
+        errors.push(`${readmePath}: status "${row.indexStatus}" for ADR ${num} does not match file status "${status}"`);
+      }
+    }
+
+    const fileSpecsMatch = content.match(/^-\s*影响规范[：:]\s*(.+)$/m);
+    if (fileSpecsMatch && row) {
+      const fileSpecs = parseSpecCodeList(fileSpecsMatch[1], `docs/adr/${file}`);
+      if (fileSpecs.join(",") !== row.affectedSpecs.join(",")) {
+        errors.push(
+          `docs/adr/${file}: "- 影响规范" (${fileSpecs.join(", ") || "—"}) does not match ${readmePath} (${row.affectedSpecs.join(", ") || "—"})`
+        );
+      }
+    }
+
+    if (status === "Accepted" && row) {
+      for (const specCode of row.affectedSpecs) {
+        expectedSpecAdrs[specCode].add(num);
+      }
+    }
+
+    if ((status === "Accepted" || status === "Rejected") && !baselineRecordedAdrs.has(num)) {
+      errors.push(`docs/spec/00-baseline.md: ${status} ADR ${num} is not recorded in "## 版本历史"`);
+    }
+  }
+
+  // Verify bidirectional consistency between ADR "影响规范" and each spec page's "适用 ADR"
+  for (const [specCode, specPath] of Object.entries(SPEC_PAGES)) {
+    if (!exists(specPath)) {
+      errors.push(`Missing spec page: ${specPath}`);
+      continue;
+    }
+    const content = readText(specPath);
+    const applicableLine = content.split(/\r?\n/).find((line) => /^适用 ADR[：:]/.test(line.trim()));
+    if (!applicableLine) {
+      errors.push(`${specPath}: missing "适用 ADR：..." header line`);
+      continue;
+    }
+    const listedAdrs = new Set();
+    for (const match of applicableLine.matchAll(/\[(\d{4})\]\(\.\.\/adr\/\d{4}-[^)\s]+\.md\)/g)) {
+      listedAdrs.add(match[1]);
+    }
+    const expected = expectedSpecAdrs[specCode];
+    for (const num of [...expected].sort()) {
+      if (!listedAdrs.has(num)) {
+        errors.push(`${specPath}: missing applicable ADR [${num}] (declared in ${readmePath} 影响规范)`);
+      }
+    }
+    for (const num of [...listedAdrs].sort()) {
+      if (!expected.has(num)) {
+        errors.push(`${specPath}: lists ADR [${num}] in "适用 ADR", but ${readmePath} does not mark it Accepted for spec ${specCode}`);
       }
     }
   }

@@ -4,23 +4,25 @@
 
 状态取值：`Proposed`（提议）｜`Accepted`（已接受）｜`Superseded by NNNN`（已被取代）｜`Rejected`（已拒绝）。
 
-| ADR | 标题 | 状态 |
-| --- | --- | --- |
-| [0001](0001-record-architecture-decisions.md) | 记录架构决策（ADR 规范） | Accepted |
-| [0002](0002-local-first-web-and-ts-monorepo.md) | 采用本地优先 Web 应用形态与 TypeScript 全栈 Monorepo + SQLite | Superseded by 0006 |
-| [0003](0003-vlm-draft-confirm-ingestion.md) | 小票与订单截图采用可插拔 VLM 识别加草稿人工确认入库 | Accepted |
-| [0004](0004-four-layer-context-and-tool-gate.md) | 采用四层上下文管理架构与写操作确认门禁（PendingAction） | Accepted |
-| [0005](0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md) | 直接采用 Pi SDK（`pi-agent-core` + `pi-ai`）驱动 Agent Loop 与多厂商模型适配 | Accepted |
-| [0006](0006-single-process-tenant-per-directory-multi-user.md) | 统一为单进程多用户物理分目录隔离架构（移除单机与 `--lan` 模式） | Accepted |
-| [0007](0007-chatgpt-inspired-mobile-first-web-ui-system.md) | 采用参考 ChatGPT 的极简全端 Web 设计系统与移动优先交互规范 | Accepted |
-| [0008](0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md) | 租户池引用计数保护、同会话串行锁与优雅停机机制 | Accepted |
-| [0009](0009-http-hardening-model-timeouts-and-sse-keepalive.md) | HTTP 入口防护、上游模型超时与 SSE 串行保活策略 | Accepted |
-| [0010](0010-quota-reservation-rollback-and-timezone-reset.md) | 共享配额预留-提交-失败回滚与本地时区切日策略 | Accepted |
-| [0011](0011-llm-context-summarizer-with-deterministic-fallback.md) | 启用 LLM 滚动摘要压缩器并保留确定性降级路径 | Accepted |
-| [0012](0012-allergen-text-guard-negation-disambiguation.md) | 过敏原文本层否定语境消歧与流式安全提示规范 | Accepted |
-| [0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md) | 原子化密钥存储、WAL 一致性热备与数据生命周期治理 | Accepted |
-| [0014](0014-account-self-service-client-compression-and-proactive-extensions.md) | 账号自助运维、客户端小票预压缩与主动提醒演进边界 | Rejected |
-| [0015](0015-gate-conversational-inventory-mutations-via-pending-actions.md) | 对话式库存增补与盘点统一纳入 PendingAction 确认门禁 | Accepted |
-| [0016](0016-adopt-atomic-meal-adopt-composite-action.md) | 采纳菜品并扣库存采用单事务复合动作 meal_adopt | Accepted |
-| [0017](0017-first-run-user-onboarding-in-profile.md) | 首次使用新手引导采用租户画像持久化与非阻塞三步内联向导 | Accepted |
-| [0018](0018-client-receipt-precompression-and-multi-image-merge.md) | 客户端小票预压缩与服务端多图合并入库草稿 | Accepted |
+「影响规范」列填写受该决策约束的 `docs/spec/01`–`05` 规范编号（未生效或已废弃填 `—`）；`pnpm check:docs` 会自动校验该列与各规范页顶部「适用 ADR」双向一致，并检查所有 `Accepted` / `Rejected` ADR 均已登记在 [00-baseline.md](../spec/00-baseline.md#版本历史)。
+
+| ADR | 标题 | 影响规范 | 状态 |
+| --- | --- | --- | --- |
+| [0001](0001-record-architecture-decisions.md) | 记录架构决策（ADR 规范） | 01, 02, 03, 04, 05 | Accepted |
+| [0002](0002-local-first-web-and-ts-monorepo.md) | 采用本地优先 Web 应用形态与 TypeScript 全栈 Monorepo + SQLite | — | Superseded by 0006 |
+| [0003](0003-vlm-draft-confirm-ingestion.md) | 小票与订单截图采用可插拔 VLM 识别加草稿人工确认入库 | 01, 02, 03 | Accepted |
+| [0004](0004-four-layer-context-and-tool-gate.md) | 采用四层上下文管理架构与写操作确认门禁（PendingAction） | 01, 02, 03, 05 | Accepted |
+| [0005](0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md) | 直接采用 Pi SDK（`pi-agent-core` + `pi-ai`）驱动 Agent Loop 与多厂商模型适配 | 02, 05 | Accepted |
+| [0006](0006-single-process-tenant-per-directory-multi-user.md) | 统一为单进程多用户物理分目录隔离架构（移除单机与 `--lan` 模式） | 01, 02, 03, 04 | Accepted |
+| [0007](0007-chatgpt-inspired-mobile-first-web-ui-system.md) | 采用参考 ChatGPT 的极简全端 Web 设计系统与移动优先交互规范 | 01, 04 | Accepted |
+| [0008](0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md) | 租户池引用计数保护、同会话串行锁与优雅停机机制 | 02, 03 | Accepted |
+| [0009](0009-http-hardening-model-timeouts-and-sse-keepalive.md) | HTTP 入口防护、上游模型超时与 SSE 串行保活策略 | 02, 03 | Accepted |
+| [0010](0010-quota-reservation-rollback-and-timezone-reset.md) | 共享配额预留-提交-失败回滚与本地时区切日策略 | 01, 03 | Accepted |
+| [0011](0011-llm-context-summarizer-with-deterministic-fallback.md) | 启用 LLM 滚动摘要压缩器并保留确定性降级路径 | 05 | Accepted |
+| [0012](0012-allergen-text-guard-negation-disambiguation.md) | 过敏原文本层否定语境消歧与流式安全提示规范 | 03, 05 | Accepted |
+| [0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md) | 原子化密钥存储、WAL 一致性热备与数据生命周期治理 | 02, 03 | Accepted |
+| [0014](0014-account-self-service-client-compression-and-proactive-extensions.md) | 账号自助运维、客户端小票预压缩与主动提醒演进边界 | — | Rejected |
+| [0015](0015-gate-conversational-inventory-mutations-via-pending-actions.md) | 对话式库存增补与盘点统一纳入 PendingAction 确认门禁 | 03, 05 | Accepted |
+| [0016](0016-adopt-atomic-meal-adopt-composite-action.md) | 采纳菜品并扣库存采用单事务复合动作 meal_adopt | 03, 05 | Accepted |
+| [0017](0017-first-run-user-onboarding-in-profile.md) | 首次使用新手引导采用租户画像持久化与非阻塞三步内联向导 | 01, 02, 03 | Accepted |
+| [0018](0018-client-receipt-precompression-and-multi-image-merge.md) | 客户端小票预压缩与服务端多图合并入库草稿 | 01, 02, 03 | Accepted |
