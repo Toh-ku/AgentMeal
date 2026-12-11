@@ -5,6 +5,8 @@ import {
   AppError,
   type SecretStore,
   type StoredProviderSettings,
+  type StoredWebhookSecrets,
+  type WebhookSecretStore,
 } from "@agent-meal/core";
 
 export interface FileSecretStoreOptions {
@@ -97,7 +99,11 @@ function decryptPayload(envelope: EncryptedSecretEnvelope, key: Buffer): string 
   }
 }
 
-export class FileSecretStore implements SecretStore {
+interface SecretsDocument extends Partial<StoredProviderSettings> {
+  webhook?: StoredWebhookSecrets | null;
+}
+
+export class FileSecretStore implements SecretStore, WebhookSecretStore {
   private readonly filePath: string;
   private readonly allowEnvFallback: boolean;
   private readonly explicitMasterKey: string | null | undefined;
@@ -123,55 +129,35 @@ export class FileSecretStore implements SecretStore {
     return parseMasterKey(raw);
   }
 
-  getProviderSettings(): StoredProviderSettings | null {
-    if (fs.existsSync(this.filePath)) {
-      const raw = fs.readFileSync(this.filePath, "utf8");
-      const parsed = JSON.parse(raw) as unknown;
-      if (isEncryptedEnvelope(parsed)) {
-        const key = this.resolveMasterKey();
-        if (!key) {
-          throw new AppError({
-            code: "INTERNAL_ERROR",
-            message:
-              "secrets.json 已启用静态加密，请设置正确的 AGENTMEAL_SECRETS_MASTER_KEY 环境变量。",
-            statusCode: 500,
-            retryable: false,
-          });
-        }
-        const decrypted = decryptPayload(parsed, key);
-        return JSON.parse(decrypted) as StoredProviderSettings;
-      }
-      return parsed as StoredProviderSettings;
-    }
-
-    if (!this.allowEnvFallback) {
+  private readDocument(): SecretsDocument | null {
+    if (!fs.existsSync(this.filePath)) {
       return null;
     }
-
-    const envKey = process.env.AGENTMEAL_MODEL_API_KEY?.trim();
-    if (envKey) {
-      return {
-        provider: "deepseek",
-        baseUrl: "https://api.deepseek.com",
-        chatModel: "deepseek-chat",
-        visionModel: "deepseek-flash",
-        apiKey: envKey,
-        visionProvider: null,
-        visionBaseUrl: null,
-        visionApiKey: null,
-        updatedAt: null,
-      };
+    const raw = fs.readFileSync(this.filePath, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (isEncryptedEnvelope(parsed)) {
+      const key = this.resolveMasterKey();
+      if (!key) {
+        throw new AppError({
+          code: "INTERNAL_ERROR",
+          message:
+            "secrets.json 已启用静态加密，请设置正确的 AGENTMEAL_SECRETS_MASTER_KEY 环境变量。",
+          statusCode: 500,
+          retryable: false,
+        });
+      }
+      const decrypted = decryptPayload(parsed, key);
+      return JSON.parse(decrypted) as SecretsDocument;
     }
-
-    return null;
+    return parsed as SecretsDocument;
   }
 
-  saveProviderSettings(settings: StoredProviderSettings): void {
+  private writeDocument(doc: SecretsDocument): void {
     const dir = path.dirname(this.filePath);
     fs.mkdirSync(dir, { recursive: true });
 
     const key = this.resolveMasterKey();
-    const plaintext = JSON.stringify(settings, null, 2);
+    const plaintext = JSON.stringify(doc, null, 2);
     const serialized = key
       ? JSON.stringify(encryptPayload(plaintext, key), null, 2)
       : plaintext;
@@ -210,5 +196,68 @@ export class FileSecretStore implements SecretStore {
       }
       throw err;
     }
+  }
+
+  getProviderSettings(): StoredProviderSettings | null {
+    const doc = this.readDocument();
+    if (doc && typeof doc.provider === "string" && typeof doc.chatModel === "string") {
+      const { webhook: _ignored, ...providerPart } = doc;
+      return providerPart as StoredProviderSettings;
+    }
+
+    if (!this.allowEnvFallback) {
+      return null;
+    }
+
+    const envKey = process.env.AGENTMEAL_MODEL_API_KEY?.trim();
+    if (envKey) {
+      return {
+        provider: "deepseek",
+        baseUrl: "https://api.deepseek.com",
+        chatModel: "deepseek-chat",
+        visionModel: "deepseek-flash",
+        apiKey: envKey,
+        visionProvider: null,
+        visionBaseUrl: null,
+        visionApiKey: null,
+        updatedAt: null,
+      };
+    }
+
+    return null;
+  }
+
+  saveProviderSettings(settings: StoredProviderSettings): void {
+    const existing = this.readDocument();
+    const nextDoc: SecretsDocument = {
+      ...settings,
+      ...(existing?.webhook !== undefined ? { webhook: existing.webhook } : {}),
+    };
+    this.writeDocument(nextDoc);
+  }
+
+  getWebhookSecrets(): StoredWebhookSecrets | null {
+    const doc = this.readDocument();
+    if (!doc?.webhook) {
+      return null;
+    }
+    return {
+      webhookUrl: doc.webhook.webhookUrl ?? null,
+      authSecret: doc.webhook.authSecret ?? null,
+      updatedAt: doc.webhook.updatedAt ?? null,
+    };
+  }
+
+  saveWebhookSecrets(secrets: StoredWebhookSecrets): void {
+    const existing = this.readDocument() ?? {};
+    const nextDoc: SecretsDocument = {
+      ...existing,
+      webhook: {
+        webhookUrl: secrets.webhookUrl,
+        authSecret: secrets.authSecret,
+        updatedAt: secrets.updatedAt,
+      },
+    };
+    this.writeDocument(nextDoc);
   }
 }

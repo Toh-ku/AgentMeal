@@ -1,19 +1,25 @@
 export const REDACTED_PLACEHOLDER = "«redacted»" as const;
 
 const SENSITIVE_KEY_PATTERN =
-  /(key|token|secret|password|authorization|phone|mobile|address|cookie)/i;
+  /(key|token|secret|password|authorization|phone|mobile|address|cookie|webhookurl|webhook_url)/i;
 
 const SECRET_VALUE_PATTERNS: RegExp[] = [
   /\b(sk-[A-Za-z0-9_-]{8,})\b/g,
   /\b(AIza[0-9A-Za-z_-]{16,})\b/g,
   /\b(Bearer\s+[A-Za-z0-9._~+/-]{8,})\b/gi,
   /(?<!\d)(1[3-9]\d{9})(?!\d)/g,
+  /([?&](?:key|token|secret|access_token|auth)=)[^&\s]+/gi,
 ];
 
 export function redactString(input: string): string {
   let result = input;
   for (const pattern of SECRET_VALUE_PATTERNS) {
-    result = result.replace(pattern, REDACTED_PLACEHOLDER);
+    result = result.replace(pattern, (match, prefix?: string) => {
+      if (prefix && (prefix.startsWith("?") || prefix.startsWith("&"))) {
+        return `${prefix}${REDACTED_PLACEHOLDER}`;
+      }
+      return REDACTED_PLACEHOLDER;
+    });
   }
   return result;
 }

@@ -36,7 +36,7 @@ import {
 
 interface ReceiptIntakeModalProps {
   onClose: () => void;
-  onConfirmed: (createdCount: number) => void;
+  onConfirmed: (createdCount: number, reconciledShoppingCount?: number) => void;
   onSwitchToManual: () => void;
 }
 
@@ -315,7 +315,10 @@ export function ReceiptIntakeModal({
         purchasedAt: fromDateInputValue(purchasedDate) ?? undefined,
         items,
       });
-      onConfirmed(res.createdItems.length);
+      onConfirmed(
+        res.createdItems.length,
+        res.reconciledShoppingItems?.length ?? 0,
+      );
       onClose();
     } catch (err) {
       setErrorMsg(

@@ -86,4 +86,40 @@ describe("FileSecretStore atomic write and optional AES-256-GCM encryption", () 
     });
     expect(() => wrongStore.getProviderSettings()).toThrow(AppError);
   });
+
+  it("co-locates encrypted webhook secrets alongside provider settings without overwriting each other", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-sec-hook-"));
+    tempDirs.push(dir);
+    const hexKey = crypto.randomBytes(32).toString("hex");
+
+    const store = new FileSecretStore(dir, {
+      allowEnvFallback: false,
+      masterKey: hexKey,
+    });
+
+    store.saveProviderSettings(sampleSettings);
+    store.saveWebhookSecrets({
+      webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/secret-999",
+      authSecret: "webhook-bearer-secret",
+      updatedAt: "2026-12-11T00:00:00.000Z",
+    });
+
+    const rawDisk = fs.readFileSync(path.join(dir, "secrets.json"), "utf8");
+    expect(rawDisk).toContain("v1:aes-256-gcm");
+    expect(rawDisk).not.toContain("secret-999");
+    expect(rawDisk).not.toContain("webhook-bearer-secret");
+
+    expect(store.getProviderSettings()?.apiKey).toBe(sampleSettings.apiKey);
+    expect(store.getWebhookSecrets()).toEqual({
+      webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/secret-999",
+      authSecret: "webhook-bearer-secret",
+      updatedAt: "2026-12-11T00:00:00.000Z",
+    });
+
+    // Updating provider settings must preserve webhook secrets
+    store.saveProviderSettings({ ...sampleSettings, chatModel: "deepseek-v4" });
+    expect(store.getWebhookSecrets()?.webhookUrl).toBe(
+      "https://open.feishu.cn/open-apis/bot/v2/hook/secret-999",
+    );
+  });
 });

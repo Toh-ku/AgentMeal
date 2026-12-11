@@ -7,6 +7,7 @@ import {
   PackageMinus,
   PackagePlus,
   ShieldAlert,
+  ShoppingCart,
   SlidersHorizontal,
   UserCog,
   UtensilsCrossed,
@@ -61,6 +62,38 @@ interface EditableAdoptConsumeRow {
   unitNote: string | null;
   reason: string;
   included: boolean;
+}
+
+interface EditableShoppingRow {
+  raw: Record<string, unknown>;
+  name: string;
+  quantity: string;
+  unit: string;
+  notes: string;
+  included: boolean;
+}
+
+function parseShoppingRows(
+  payload: Record<string, unknown>,
+): EditableShoppingRow[] {
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  return items.map((entry, idx) => {
+    const rec =
+      entry && typeof entry === "object"
+        ? (entry as Record<string, unknown>)
+        : {};
+    return {
+      raw: rec,
+      name: typeof rec.name === "string" ? rec.name : `待买食材 #${idx + 1}`,
+      quantity:
+        typeof rec.quantity === "number" && Number.isFinite(rec.quantity)
+          ? String(rec.quantity)
+          : "",
+      unit: typeof rec.unit === "string" ? rec.unit : "",
+      notes: typeof rec.notes === "string" ? rec.notes : "",
+      included: true,
+    };
+  });
 }
 
 function parseAdoptConsumeRows(
@@ -180,6 +213,11 @@ export function PendingActionCard({
       ? parseAdoptConsumeRows(action.payload)
       : [],
   );
+  const [shoppingRows, setShoppingRows] = useState<EditableShoppingRow[]>(() =>
+    action.actionType === "shopping_list_add"
+      ? parseShoppingRows(action.payload)
+      : [],
+  );
 
   useEffect(() => {
     if (action.actionType === "inventory_add") {
@@ -188,6 +226,8 @@ export function PendingActionCard({
       setAdjustRows(parseAdjustRows(action.payload));
     } else if (action.actionType === "meal_adopt") {
       setAdoptConsumeRows(parseAdoptConsumeRows(action.payload));
+    } else if (action.actionType === "shopping_list_add") {
+      setShoppingRows(parseShoppingRows(action.payload));
     }
   }, [action.id, action.actionType, action.payload]);
 
@@ -202,6 +242,8 @@ export function PendingActionCard({
       <ChefHat className="h-4 w-4 text-accent" strokeWidth={1.75} />
     ) : action.actionType === "meal_log_record" ? (
       <UtensilsCrossed className="h-4 w-4 text-accent" strokeWidth={1.75} />
+    ) : action.actionType === "shopping_list_add" ? (
+      <ShoppingCart className="h-4 w-4 text-accent" strokeWidth={1.75} />
     ) : (
       <UserCog className="h-4 w-4 text-info" strokeWidth={1.75} />
     );
@@ -274,6 +316,25 @@ export function PendingActionCard({
             }
             return next;
           }),
+      };
+    }
+
+    if (action.actionType === "shopping_list_add" && shoppingRows.length > 0) {
+      const selected = shoppingRows.filter((r) => r.included && r.name.trim());
+      return {
+        items: selected.map((row) => {
+          const parsedQty = Number(row.quantity);
+          return {
+            ...row.raw,
+            name: row.name.trim(),
+            quantity:
+              row.quantity.trim() && Number.isFinite(parsedQty) && parsedQty > 0
+                ? parsedQty
+                : null,
+            unit: row.unit.trim() || null,
+            notes: row.notes.trim() || null,
+          };
+        }),
       };
     }
 
@@ -654,6 +715,87 @@ export function PendingActionCard({
       );
     }
 
+    if (action.actionType === "shopping_list_add") {
+      const reason =
+        typeof payload.reason === "string" ? payload.reason : null;
+      return (
+        <div className="space-y-2 text-xs text-ink-2">
+          {reason ? <p>加购原因：{reason}</p> : null}
+          <ul className="space-y-1.5">
+            {shoppingRows.map((row, idx) => (
+              <li
+                key={idx}
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                  row.included
+                    ? "border-line bg-subtle"
+                    : "border-line/60 bg-canvas opacity-55"
+                }`}
+              >
+                <label className="flex min-w-0 items-center gap-2">
+                  {action.status === "pending" ? (
+                    <input
+                      type="checkbox"
+                      checked={row.included}
+                      onChange={(e) =>
+                        setShoppingRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? { ...r, included: e.target.checked }
+                              : r,
+                          ),
+                        )
+                      }
+                      className="h-3.5 w-3.5 accent-accent"
+                    />
+                  ) : null}
+                  <span className="font-medium text-ink">{row.name}</span>
+                  {row.notes ? (
+                    <span className="text-[11px] text-ink-3">({row.notes})</span>
+                  ) : null}
+                </label>
+                {action.status === "pending" ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="数量"
+                      value={row.quantity}
+                      onChange={(e) =>
+                        setShoppingRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, quantity: e.target.value } : r,
+                          ),
+                        )
+                      }
+                      className="input h-7 w-16 px-2 text-xs tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      placeholder="单位"
+                      value={row.unit}
+                      onChange={(e) =>
+                        setShoppingRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, unit: e.target.value } : r,
+                          ),
+                        )
+                      }
+                      className="input h-7 w-14 px-2 text-xs"
+                    />
+                  </div>
+                ) : (
+                  <span className="text-ink-2 tabular-nums">
+                    {row.quantity ? `${row.quantity}${row.unit}` : "待买"}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
+
     // profile_update
     const patch =
       payload.patch && typeof payload.patch === "object"
@@ -752,7 +894,11 @@ export function PendingActionCard({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={submitting !== null}
+            disabled={
+              submitting !== null ||
+              (action.actionType === "shopping_list_add" &&
+                shoppingRows.every((r) => !r.included))
+            }
             onClick={() => void handle("approve")}
             className="btn btn-primary flex-1"
           >

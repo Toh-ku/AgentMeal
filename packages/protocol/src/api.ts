@@ -10,6 +10,11 @@ import {
   PantryStapleSchema,
   PendingActionSchema,
   ReceiptSourceTypeSchema,
+  ReminderChannelSchema,
+  ReminderDeliveryStatusSchema,
+  ShoppingListItemSchema,
+  ShoppingListSourceSchema,
+  ShoppingListStatusSchema,
   StorageLocationSchema,
   UserAccountSchema,
   UserStatusSchema,
@@ -119,6 +124,7 @@ export type ConfirmIntakeDraftInput = z.infer<
 export const ConfirmIntakeDraftOutputSchema = z.object({
   draft: IntakeDraftSchema,
   createdItems: z.array(InventoryItemSchema),
+  reconciledShoppingItems: z.array(ShoppingListItemSchema).optional(),
   alreadyConfirmed: z.boolean(),
 });
 export type ConfirmIntakeDraftOutput = z.infer<
@@ -408,3 +414,85 @@ export const AgentSseEventSchema = z.discriminatedUnion("type", [
   }),
 ]);
 export type AgentSseEvent = z.infer<typeof AgentSseEventSchema>;
+
+export const CreateShoppingListItemInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  category: z.string().trim().min(1).max(60).default("other"),
+  quantity: z.number().finite().positive().nullable().optional(),
+  unit: z.string().trim().min(1).max(32).nullable().optional(),
+  source: ShoppingListSourceSchema.default("manual"),
+  notes: z.string().max(500).nullable().optional(),
+});
+export type CreateShoppingListItemInput = z.infer<
+  typeof CreateShoppingListItemInputSchema
+>;
+
+export const UpdateShoppingListItemInputSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  category: z.string().trim().min(1).max(60).optional(),
+  quantity: z.number().finite().positive().nullable().optional(),
+  unit: z.string().trim().min(1).max(32).nullable().optional(),
+  status: ShoppingListStatusSchema.optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+export type UpdateShoppingListItemInput = z.infer<
+  typeof UpdateShoppingListItemInputSchema
+>;
+
+export const ListShoppingListQuerySchema = z.object({
+  status: ShoppingListStatusSchema.optional(),
+  query: z.string().max(120).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type ListShoppingListQuery = z.infer<typeof ListShoppingListQuerySchema>;
+
+export const ClearPurchasedShoppingListOutputSchema = z.object({
+  deletedCount: z.number().int().min(0),
+});
+export type ClearPurchasedShoppingListOutput = z.infer<
+  typeof ClearPurchasedShoppingListOutputSchema
+>;
+
+export const ReminderSettingsViewSchema = z.object({
+  enabled: z.boolean(),
+  channel: ReminderChannelSchema,
+  withinDays: z.number().int().min(1).max(14),
+  remindHour: z.number().int().min(0).max(23),
+  timezone: z.string().min(1).max(64),
+  webhookUrlConfigured: z.boolean(),
+  webhookUrlMasked: z.string().nullable(),
+  authSecretConfigured: z.boolean(),
+  lastSentLocalDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+  lastAttemptAt: z.string().min(1).nullable(),
+  lastStatus: ReminderDeliveryStatusSchema,
+  lastError: z.string().max(500).nullable(),
+  updatedAt: z.string().min(1).nullable(),
+});
+export type ReminderSettingsView = z.infer<typeof ReminderSettingsViewSchema>;
+
+export const UpdateReminderSettingsInputSchema = z.object({
+  enabled: z.boolean().optional(),
+  channel: ReminderChannelSchema.optional(),
+  withinDays: z.number().int().min(1).max(14).optional(),
+  remindHour: z.number().int().min(0).max(23).optional(),
+  timezone: z.string().trim().min(1).max(64).optional(),
+  webhookUrl: z.string().trim().min(1).max(2048).optional(),
+  clearWebhookUrl: z.boolean().optional(),
+  authSecret: z.string().trim().min(1).max(512).optional(),
+  clearAuthSecret: z.boolean().optional(),
+});
+export type UpdateReminderSettingsInput = z.infer<
+  typeof UpdateReminderSettingsInputSchema
+>;
+
+export const TestReminderOutputSchema = z.object({
+  delivered: z.boolean(),
+  channel: ReminderChannelSchema,
+  expiringCount: z.number().int().min(0),
+  message: z.string().min(1),
+  settings: ReminderSettingsViewSchema,
+});
+export type TestReminderOutput = z.infer<typeof TestReminderOutputSchema>;

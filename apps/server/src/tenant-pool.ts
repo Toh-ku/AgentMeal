@@ -13,6 +13,8 @@ import {
   PendingActionService,
   ProfileService,
   ProviderSettingsService,
+  ReminderService,
+  ShoppingListService,
   type AgentRuntime,
   type AuditRepository,
   type Clock,
@@ -23,9 +25,11 @@ import {
   type StoredProviderSettings,
   type TenantStorageInspector,
   type VisionIntakeProvider,
+  type WebhookSender,
 } from "@agent-meal/core";
 import {
   FileSecretStore,
+  HttpWebhookSender,
   LocalImageStore,
   PiAgentRuntime,
   PiContextSummarizer,
@@ -38,6 +42,8 @@ import {
   SqliteMealLogRepository,
   SqlitePendingActionRepository,
   SqliteProfileRepository,
+  SqliteReminderSettingsRepository,
+  SqliteShoppingListRepository,
   type PiAgentRuntimeOptions,
 } from "@agent-meal/adapters";
 
@@ -104,6 +110,8 @@ export interface TenantRuntime {
   readonly sqlite: SqliteDatabase;
   readonly auditRepo: AuditRepository;
   readonly inventoryService: InventoryService;
+  readonly shoppingListService: ShoppingListService;
+  readonly reminderService: ReminderService;
   readonly profileService: ProfileService;
   readonly mealLogService: MealLogService;
   readonly intakeService: IntakeService;
@@ -143,6 +151,7 @@ export interface TenantRuntimePoolOptions {
   summarizerTimeoutMs?: number;
   contextSummarizer?: ContextSummarizer;
   compactionConfig?: Partial<CompactionConfig>;
+  webhookSender?: WebhookSender;
   clock: Clock;
   ids: IdGenerator;
 }
@@ -354,6 +363,8 @@ export class TenantRuntimePool {
     const mealLogRepo = new SqliteMealLogRepository(sqlite);
     const conversationRepo = new SqliteConversationRepository(sqlite);
     const pendingActionRepo = new SqlitePendingActionRepository(sqlite);
+    const shoppingListRepo = new SqliteShoppingListRepository(sqlite);
+    const reminderRepo = new SqliteReminderSettingsRepository(sqlite);
     const auditRepo = new SqliteAuditRepository(sqlite);
     const imageStore = new LocalImageStore(tenantDir);
 
@@ -374,6 +385,23 @@ export class TenantRuntimePool {
 
     const inventoryService = new InventoryService(
       inventoryRepo,
+      auditRepo,
+      clock,
+      ids,
+    );
+    const shoppingListService = new ShoppingListService(
+      shoppingListRepo,
+      auditRepo,
+      clock,
+      ids,
+    );
+    const webhookSender: WebhookSender =
+      this.options.webhookSender ?? new HttpWebhookSender();
+    const reminderService = new ReminderService(
+      reminderRepo,
+      personalSecretStore,
+      inventoryService,
+      webhookSender,
       auditRepo,
       clock,
       ids,
@@ -399,6 +427,7 @@ export class TenantRuntimePool {
       visionProvider,
       clock,
       ids,
+      shoppingListService,
     );
     const personalProviderSettingsService = new ProviderSettingsService(
       personalSecretStore,
@@ -424,6 +453,7 @@ export class TenantRuntimePool {
       sqlite,
       clock,
       ids,
+      shoppingListService,
     );
     const fallbackSummarizer = new DeterministicFallbackSummarizer();
     const effectiveSummarizer: ContextSummarizer =
@@ -467,6 +497,7 @@ export class TenantRuntimePool {
       auditRepo,
       clock,
       ids,
+      shoppingListService,
     );
 
     return {
@@ -476,6 +507,8 @@ export class TenantRuntimePool {
       sqlite,
       auditRepo,
       inventoryService,
+      shoppingListService,
+      reminderService,
       profileService,
       mealLogService,
       intakeService,

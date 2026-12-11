@@ -6,6 +6,7 @@ import {
   MealLogProposeRecordInputSchema,
   MealProposeAdoptInputSchema,
   ProfileProposeUpdateInputSchema,
+  ShoppingListProposeAddInputSchema,
   type DecidePendingActionInput,
   type DecidePendingActionOutput,
   type PendingAction,
@@ -26,6 +27,7 @@ import type {
 import type { ProfileService } from "../profile/profile-service.js";
 import { checkAllergens } from "../security/allergen-guard.js";
 import { redact } from "../security/redact.js";
+import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 
 const DEFAULT_PENDING_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -41,6 +43,7 @@ export class PendingActionService {
     private readonly tx: TransactionManager,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly shoppingListService?: ShoppingListService,
   ) {}
 
   propose(params: {
@@ -55,7 +58,8 @@ export class PendingActionService {
     if (
       params.actionType === "inventory_consume" ||
       params.actionType === "meal_log_record" ||
-      params.actionType === "meal_adopt"
+      params.actionType === "meal_adopt" ||
+      params.actionType === "shopping_list_add"
     ) {
       this.assertAllergenSafe(
         params.actionType,
@@ -198,7 +202,8 @@ export class PendingActionService {
       if (
         existing.actionType === "inventory_consume" ||
         existing.actionType === "meal_log_record" ||
-        existing.actionType === "meal_adopt"
+        existing.actionType === "meal_adopt" ||
+        existing.actionType === "shopping_list_add"
       ) {
         this.assertAllergenSafe(
           existing.actionType,
@@ -368,6 +373,29 @@ export class PendingActionService {
         }
 
         appliedResult = { mealLog, consumedItems, skippedItems };
+      } else if (existing.actionType === "shopping_list_add") {
+        if (!this.shoppingListService) {
+          throw new AppError({
+            code: "INTERNAL_ERROR",
+            message: "采购清单服务未挂载，无法执行待买清单加入操作。",
+            statusCode: 500,
+          });
+        }
+        const parsed = ShoppingListProposeAddInputSchema.parse(effectivePayload);
+        const results = this.shoppingListService.addMany(
+          parsed.items,
+          "agent_proposal",
+          "user",
+        );
+        appliedResult = {
+          items: results.map((r) => ({
+            itemId: r.item.id,
+            name: r.item.name,
+            quantity: r.item.quantity,
+            unit: r.item.unit,
+            merged: r.merged,
+          })),
+        };
       } else {
         const parsed = ProfileProposeUpdateInputSchema.parse(effectivePayload);
         const profile = this.profileService.update(parsed.patch);
@@ -406,7 +434,11 @@ export class PendingActionService {
   }
 
   private assertAllergenSafe(
-    actionType: "inventory_consume" | "meal_log_record" | "meal_adopt",
+    actionType:
+      | "inventory_consume"
+      | "meal_log_record"
+      | "meal_adopt"
+      | "shopping_list_add",
     title: string,
     payload: Record<string, unknown>,
     conversationId: string,

@@ -17,6 +17,10 @@ import type {
   ProviderKind,
   ReceiptImage,
   ReceiptSourceType,
+  ReminderChannel,
+  ReminderSettings,
+  ShoppingListItem,
+  ListShoppingListQuery,
   UserAccount,
   UserProfile,
   UserStatus,
@@ -98,6 +102,63 @@ export interface StoredProviderSettings {
 export interface SecretStore {
   getProviderSettings(): StoredProviderSettings | null;
   saveProviderSettings(settings: StoredProviderSettings): void;
+}
+
+export interface StoredWebhookSecrets {
+  webhookUrl: string | null;
+  authSecret: string | null;
+  updatedAt: string | null;
+}
+
+export interface WebhookSecretStore {
+  getWebhookSecrets(): StoredWebhookSecrets | null;
+  saveWebhookSecrets(secrets: StoredWebhookSecrets): void;
+}
+
+export interface ShoppingListRepository {
+  create(item: ShoppingListItem): ShoppingListItem;
+  createMany(items: ShoppingListItem[]): ShoppingListItem[];
+  findById(id: string): ShoppingListItem | null;
+  findByLinkedDraftId(draftId: string): ShoppingListItem[];
+  list(query?: ListShoppingListQuery): ShoppingListItem[];
+  update(item: ShoppingListItem): ShoppingListItem;
+  delete(id: string): boolean;
+  deletePurchased(): number;
+}
+
+export interface ReminderSettingsRepository {
+  get(): ReminderSettings | null;
+  save(settings: ReminderSettings): ReminderSettings;
+}
+
+export interface WebhookExpiringItemSummary {
+  name: string;
+  quantity: number;
+  unit: string;
+  daysRemaining: number;
+  isExpired: boolean;
+}
+
+export interface WebhookDispatchRequest {
+  url: string;
+  channel: ReminderChannel;
+  title: string;
+  body: string;
+  items: WebhookExpiringItemSummary[];
+  authSecret: string | null;
+  isTest: boolean;
+  signal?: AbortSignal;
+}
+
+export interface WebhookDispatchResult {
+  ok: boolean;
+  statusCode?: number;
+  errorMessage?: string;
+}
+
+export interface WebhookSender {
+  validateUrl(url: string): Promise<void>;
+  send(request: WebhookDispatchRequest): Promise<WebhookDispatchResult>;
 }
 
 export interface VisionReceiptImageInput {

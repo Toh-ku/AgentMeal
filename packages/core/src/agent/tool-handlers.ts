@@ -9,6 +9,8 @@ import {
   MealProposeAdoptInputSchema,
   ProfileGetInputSchema,
   ProfileProposeUpdateInputSchema,
+  ShoppingListGetInputSchema,
+  ShoppingListProposeAddInputSchema,
   WorkingContextPatchInputSchema,
 } from "@agent-meal/protocol";
 import type { ConversationService } from "../conversation/conversation-service.js";
@@ -17,6 +19,7 @@ import type { MealLogService } from "../meal-log/meal-log-service.js";
 import type { PendingActionService } from "../pending-action/pending-action-service.js";
 import type { AgentToolDefinition } from "../ports/index.js";
 import type { ProfileService } from "../profile/profile-service.js";
+import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 
 export interface AgentToolDeps {
   inventoryService: InventoryService;
@@ -24,6 +27,7 @@ export interface AgentToolDeps {
   profileService: ProfileService;
   conversationService: ConversationService;
   pendingActionService: PendingActionService;
+  shoppingListService?: ShoppingListService;
 }
 
 export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
@@ -86,6 +90,21 @@ export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
         ProfileGetInputSchema.parse(rawArgs ?? {});
         const profile = deps.profileService.get();
         return { content: { profile } };
+      },
+    },
+    {
+      name: "shopping_list_get",
+      description:
+        "查询用户当前的采购待买清单（默认 status=pending），帮助了解已计划购买的食材并避免重复加购。",
+      permissionLevel: "read",
+      execute(rawArgs) {
+        const input = ShoppingListGetInputSchema.parse(rawArgs ?? {});
+        if (!deps.shoppingListService) {
+          return { content: { items: [], total: 0 } };
+        }
+        const all = deps.shoppingListService.list({ status: input.status });
+        const sliced = all.slice(0, input.limit);
+        return { content: { items: sliced, total: all.length } };
       },
     },
     {
@@ -244,6 +263,36 @@ export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
           conversationId: ctx.conversationId,
           actionType: "profile_update",
           title: `更新长期画像：${input.reason}`,
+          payload: input as unknown as Record<string, unknown>,
+        });
+        return {
+          content: {
+            pendingAction,
+            requiresUserConfirmation: true,
+          },
+          createdPendingAction: pendingAction,
+        };
+      },
+    },
+    {
+      name: "shopping_list_propose_add",
+      description:
+        "当推荐菜品缺少配料或用户说某食材快没了需要补货时，提议批量加入采购待买清单。不会直接写库，而是生成待用户确认的 PendingAction 卡片（受过敏原硬拦截保护）。",
+      permissionLevel: "mutate_proposal",
+      execute(rawArgs, ctx) {
+        const input = ShoppingListProposeAddInputSchema.parse(rawArgs ?? {});
+        const preview = input.items
+          .slice(0, 3)
+          .map((i) => i.name)
+          .join("、");
+        const title =
+          input.items.length > 3
+            ? `加入待买清单（${input.items.length} 项）：${preview}等`
+            : `加入待买清单：${preview}`;
+        const pendingAction = deps.pendingActionService.propose({
+          conversationId: ctx.conversationId,
+          actionType: "shopping_list_add",
+          title,
           payload: input as unknown as Record<string, unknown>,
         });
         return {

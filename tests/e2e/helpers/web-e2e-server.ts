@@ -8,6 +8,7 @@ import {
 import {
   FakeClock,
   FakeVisionIntakeProvider,
+  FakeWebhookSender,
   SequentialIdGenerator,
 } from "../../../packages/fakes/src/index.js";
 import {
@@ -90,6 +91,29 @@ async function main() {
       const toolResultsAfterUser = msgs
         .slice(lastUserIdx + 1)
         .filter((m) => m.role === "toolResult").length;
+
+      if (userText.includes("待买") || userText.includes("加购")) {
+        if (toolResultsAfterUser === 0) {
+          return {
+            toolCalls: [
+              {
+                id: "tc_shop_propose",
+                name: "shopping_list_propose_add",
+                arguments: {
+                  items: [
+                    { name: "西红柿", quantity: 500, unit: "g" },
+                    { name: "鲜牛奶", quantity: 1, unit: "盒" },
+                  ],
+                  reason: "今晚晚餐与明天早餐补货",
+                },
+              },
+            ],
+          };
+        }
+        return {
+          text: "已为你生成加入待买清单的待确认卡片（西红柿、鲜牛奶），点击确认后即会写入待买清单。",
+        };
+      }
 
       if (userText.includes("就做") || userText.includes("采纳")) {
         if (toolResultsAfterUser === 0) {
@@ -181,6 +205,7 @@ async function main() {
           password: "E2eAdminPassword123!",
         },
     visionProvider: new FakeVisionIntakeProvider(),
+    webhookSender: new FakeWebhookSender(),
     piStreamFn: streamFn,
     clock: new FakeClock("2026-12-06T12:00:00.000Z"),
     ids: new SequentialIdGenerator(),

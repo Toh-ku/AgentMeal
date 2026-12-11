@@ -30,7 +30,7 @@
 | **M7** | P1 质量与运维治理（v0.2.2） | 落地 ADR 0011–0013：`PiContextSummarizer` 真 LLM 滚动摘要与确定性降级、过敏原回复文本层否定语境消歧、原子化加密密钥存储、零停机 WAL 一致性热备脚本（`pnpm backup`）与可选小票自动留存清理 | 009 | 全量既有单元/E2E/Playwright 回归通过，且新增 3 项 P1 质量与运维 E2E 及热备/加密单测全绿 | DONE |
 | **M8** | 饮食闭环体验升级（v0.3.0） | 落地 ADR 0015–0016：对话式加菜/盘点提案（`inventory_propose_add` / `inventory_propose_adjust`）、库存一键 `-1`/用完/扔了与 5 秒撤销、单事务复合确认动作 `meal_adopt`（`meal_propose_adopt`）与多卡批量确认 | 010, 011 | 对话管库存、组合确认卡原子事务与全量单元/E2E/Playwright 回归全绿 | DONE |
 | **M9** | 新手引导、多图入库与 Docker 部署（v0.3.1） | 落地 ADR 0017–0018 与 Docker 一键部署：租户画像持久化 3 步新手引导、客户端小票预压缩与多图合并草稿、Docker Compose + 可选 Tunnel 容器部署 | 未走计划，直接实现 | 新增 4 项新手引导与多图入库 E2E（含 Playwright）与 Docker 冒烟检查全绿 | DONE |
-| **M10** | 采购清单核销联动与临期 Webhook 轻推送（v0.4.0） | 落地 ADR 0019–0020：采购清单 CRUD、对话加购 `PendingAction` 门禁（含过敏原拦截）、小票入库单事务自动核销、可选临期 Webhook 每日轻推送与出站 SSRF 防护 | 012 | 新增 4 项采购清单核销、临期推送、SSRF 拦截与浏览器 E2E 场景及 `pnpm verify:all` 全绿 | TODO |
+| **M10** | 采购清单核销联动与临期 Webhook 轻推送（v0.4.0） | 落地 ADR 0019–0020：采购清单 CRUD、对话加购 `PendingAction` 门禁（含过敏原拦截）、小票入库单事务自动核销、可选临期 Webhook 每日轻推送与出站 SSRF 防护 | 012 | 新增 4 项采购清单核销、临期推送、SSRF 拦截与浏览器 E2E 场景及 `pnpm verify:all` 全绿 | DONE |
 
 ## 计划总表
 
@@ -47,4 +47,4 @@
 | [009](009-p1-llm-summarizer-allergen-disambiguation-and-ops-governance.md) | 落地 P1 质量与运维治理（LLM 滚动摘要、过敏原否定消歧、原子加密密钥与 WAL 热备） | M7 | M | ADR 0011–0013, plan 008 | DONE |
 | [010](010-conversational-inventory-proposals-and-quick-depletion.md) | 落地对话式库存加菜/盘点提案与库存页一键快速核销 | M8 | M | ADR 0015, plan 009 | DONE |
 | [011](011-atomic-meal-adopt-composite-action-and-batch-confirm.md) | 落地「就做这道菜」单事务复合动作 meal_adopt 与多卡批量确认 | M8 | M | ADR 0016, plan 010 | DONE |
-| [012](012-shopping-list-reconciliation-and-expiring-webhook.md) | 落地采购清单自动核销联动与临期 Webhook 轻推送（含 SSRF 防护） | M10 | L | ADR 0019, ADR 0020, 基线 0.4.0 | TODO |
+| [012](012-shopping-list-reconciliation-and-expiring-webhook.md) | 落地采购清单自动核销联动与临期 Webhook 轻推送（含 SSRF 防护） | M10 | L | ADR 0019, ADR 0020, 基线 0.4.0 | DONE |

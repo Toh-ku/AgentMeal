@@ -28,6 +28,7 @@ import type {
   VisionIntakeProvider,
 } from "../ports/index.js";
 import { redact, redactString } from "../security/redact.js";
+import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -69,6 +70,7 @@ export class IntakeService {
     private readonly visionProvider: VisionIntakeProvider,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly shoppingListService?: ShoppingListService,
   ) {}
 
   async createDraftFromImage(params: {
@@ -342,9 +344,13 @@ export class IntakeService {
 
       if (existing.status === "confirmed") {
         const existingItems = this.inventory.findBySourceDraftId(existing.id);
+        const reconciledShoppingItems = this.shoppingListService
+          ? this.shoppingListService.findByLinkedDraftId(existing.id)
+          : [];
         return {
           draft: existing,
           createdItems: existingItems,
+          reconciledShoppingItems,
           alreadyConfirmed: true,
         };
       }
@@ -404,6 +410,14 @@ export class IntakeService {
       const createdItems =
         batchItems.length > 0 ? this.inventory.createMany(batchItems) : [];
 
+      const reconciledShoppingItems = this.shoppingListService
+        ? this.shoppingListService.reconcileWithReceiptItems(
+            existing.id,
+            selectedItems.map((i) => i.name),
+            nowIso,
+          )
+        : [];
+
       const confirmedDraft = this.drafts.updateDraft({
         ...existing,
         status: "confirmed",
@@ -422,6 +436,8 @@ export class IntakeService {
         payload: redact({
           createdItemIds: createdItems.map((i) => i.id),
           createdCount: createdItems.length,
+          reconciledShoppingItemIds: reconciledShoppingItems.map((i) => i.id),
+          reconciledShoppingCount: reconciledShoppingItems.length,
         }),
         createdAt: nowIso,
       });
@@ -429,6 +445,7 @@ export class IntakeService {
       return {
         draft: confirmedDraft,
         createdItems,
+        reconciledShoppingItems,
         alreadyConfirmed: false,
       };
     });

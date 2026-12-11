@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Bell,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -8,6 +9,7 @@ import {
   Loader2,
   Plus,
   Save,
+  Send,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -21,10 +23,16 @@ import type {
   ProviderKind,
   ProviderSettingsView,
   ReceiptStorageStats,
+  ReminderChannel,
+  ReminderSettingsView,
   UserProfile,
 } from "@agent-meal/protocol";
 import { api } from "../lib/api";
-import { formatDateShort, MEAL_SLOT_LABELS } from "../lib/format";
+import {
+  formatDateShort,
+  MEAL_SLOT_LABELS,
+  REMINDER_CHANNEL_LABELS,
+} from "../lib/format";
 
 interface ProfileSettingsViewProps {
   onSettingsUpdated: () => void;
@@ -194,6 +202,20 @@ export function ProfileSettingsView({
   );
   const [purgingReceipts, setPurgingReceipts] = useState(false);
 
+  // Expiring Webhook reminder state (write-only URL/Secret inputs)
+  const [reminderView, setReminderView] =
+    useState<ReminderSettingsView | null>(null);
+  const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [reminderChannel, setReminderChannel] =
+    useState<ReminderChannel>("generic_json");
+  const [reminderWithinDays, setReminderWithinDays] = useState(3);
+  const [reminderHour, setReminderHour] = useState(18);
+  const [reminderTimezone, setReminderTimezone] = useState("Asia/Shanghai");
+  const [webhookUrlInput, setWebhookUrlInput] = useState("");
+  const [webhookAuthSecretInput, setWebhookAuthSecretInput] = useState("");
+  const [savingReminder, setSavingReminder] = useState(false);
+  const [testingReminder, setTestingReminder] = useState(false);
+
   function showToast(msg: string) {
     setToastMsg(msg);
     setTimeout(() => {
@@ -205,16 +227,23 @@ export function ProfileSettingsView({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [p, logs, settings, stats] = await Promise.all([
+      const [p, logs, settings, stats, reminders] = await Promise.all([
         api.getProfile(),
         api.listMealLogs(14, 50),
         api.getProviderSettings(),
         api.getReceiptStorageStats(),
+        api.getReminderSettings(),
       ]);
       setProfile(p);
       setMealLogs(logs);
       setProviderView(settings);
       setReceiptStats(stats);
+      setReminderView(reminders);
+      setReminderEnabled(reminders.enabled);
+      setReminderChannel(reminders.channel);
+      setReminderWithinDays(reminders.withinDays);
+      setReminderHour(reminders.remindHour);
+      setReminderTimezone(reminders.timezone);
       setProviderKind(settings.provider);
       setBaseUrl(settings.baseUrl ?? "");
       setChatModel(settings.chatModel);
@@ -380,6 +409,51 @@ export function ProfileSettingsView({
     }
   }
 
+  async function handleSaveReminders(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingReminder(true);
+    setErrorMsg(null);
+    try {
+      const saved = await api.updateReminderSettings({
+        enabled: reminderEnabled,
+        channel: reminderChannel,
+        withinDays: reminderWithinDays,
+        remindHour: reminderHour,
+        timezone: reminderTimezone.trim() || "Asia/Shanghai",
+        ...(webhookUrlInput.trim()
+          ? { webhookUrl: webhookUrlInput.trim() }
+          : {}),
+        ...(webhookAuthSecretInput.trim()
+          ? { authSecret: webhookAuthSecretInput.trim() }
+          : {}),
+      });
+      setReminderView(saved);
+      setWebhookUrlInput("");
+      setWebhookAuthSecretInput("");
+      showToast("临期 Webhook 提醒设置已保存（地址与密钥仅加密存服务端）");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "保存临期提醒配置失败。",
+      );
+    } finally {
+      setSavingReminder(false);
+    }
+  }
+
+  async function handleSendTestReminder() {
+    setTestingReminder(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.sendTestReminder();
+      setReminderView(res.settings);
+      showToast(res.message);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "测试提醒发送失败。");
+    } finally {
+      setTestingReminder(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center bg-canvas text-[13px] text-ink-3">
@@ -427,6 +501,7 @@ export function ProfileSettingsView({
             { id: "section-profile", label: "饮食画像" },
             { id: "section-meals", label: "餐食记录" },
             { id: "section-provider", label: "额度与 Key" },
+            { id: "section-reminders", label: "临期提醒" },
             { id: "section-privacy", label: "原图清理" },
           ].map((nav) => (
             <button
@@ -1020,7 +1095,210 @@ export function ProfileSettingsView({
             </form>
           </section>
 
-          {/* Section 4: Privacy & Receipt Image Purge */}
+          {/* Section 4: Expiring Webhook Reminders */}
+          <section
+            id="section-reminders"
+            className="card card-pad scroll-mt-14 space-y-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="section-title flex items-center gap-2">
+                  <Bell className="h-4 w-4 text-accent" />
+                  临期食材提醒（Webhook 轻推送）
+                </h3>
+                <p className="section-desc">
+                  仅当冰箱存在临期食材时，在设定整点每日主动推送 1 次极简摘要（零后台模型消耗）。Webhook 地址与密钥独立存于服务端，仅支持公网 HTTPS 地址并启用 SSRF 防护。
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-ink">
+                <input
+                  type="checkbox"
+                  checked={reminderEnabled}
+                  onChange={(e) => setReminderEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-accent"
+                />
+                启用每日临期提醒
+              </label>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSaveReminders(e)}
+              className="space-y-4"
+            >
+              <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="label" htmlFor="reminder-channel">
+                    推送通道格式
+                  </label>
+                  <select
+                    id="reminder-channel"
+                    value={reminderChannel}
+                    onChange={(e) =>
+                      setReminderChannel(e.target.value as ReminderChannel)
+                    }
+                    className="input h-9 text-xs"
+                  >
+                    {(
+                      Object.keys(REMINDER_CHANNEL_LABELS) as ReminderChannel[]
+                    ).map((ch) => (
+                      <option key={ch} value={ch}>
+                        {REMINDER_CHANNEL_LABELS[ch]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="label" htmlFor="reminder-within-days">
+                    提前提醒天数
+                  </label>
+                  <input
+                    id="reminder-within-days"
+                    type="number"
+                    min={1}
+                    max={14}
+                    value={reminderWithinDays}
+                    onChange={(e) =>
+                      setReminderWithinDays(
+                        Math.max(1, Math.min(14, Number(e.target.value) || 3)),
+                      )
+                    }
+                    className="input h-9 text-xs tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="label" htmlFor="reminder-hour">
+                    每日提醒整点（0–23）
+                  </label>
+                  <input
+                    id="reminder-hour"
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={reminderHour}
+                    onChange={(e) =>
+                      setReminderHour(
+                        Math.max(0, Math.min(23, Number(e.target.value) || 0)),
+                      )
+                    }
+                    className="input h-9 text-xs tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="label" htmlFor="reminder-timezone">
+                    时区（IANA）
+                  </label>
+                  <input
+                    id="reminder-timezone"
+                    type="text"
+                    value={reminderTimezone}
+                    onChange={(e) => setReminderTimezone(e.target.value)}
+                    placeholder="Asia/Shanghai"
+                    className="input h-9 font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                <div>
+                  <label className="label" htmlFor="reminder-webhook-url">
+                    Webhook HTTPS 地址（只写不回传）
+                  </label>
+                  <input
+                    id="reminder-webhook-url"
+                    type="password"
+                    autoComplete="off"
+                    value={webhookUrlInput}
+                    onChange={(e) => setWebhookUrlInput(e.target.value)}
+                    placeholder={
+                      reminderView?.webhookUrlConfigured
+                        ? `已保存 ${reminderView.webhookUrlMasked ?? "HTTPS"}（留空保持不变）`
+                        : "https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                    }
+                    className="input h-9 font-mono text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="label" htmlFor="reminder-auth-secret">
+                    Bearer 鉴权密钥（可选）
+                  </label>
+                  <input
+                    id="reminder-auth-secret"
+                    type="password"
+                    autoComplete="off"
+                    value={webhookAuthSecretInput}
+                    onChange={(e) => setWebhookAuthSecretInput(e.target.value)}
+                    placeholder={
+                      reminderView?.authSecretConfigured
+                        ? "已保存鉴权密钥（留空保持不变）"
+                        : "如目标 Webhook 需要 Authorization Bearer"
+                    }
+                    className="input h-9 font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              {reminderView && reminderView.lastStatus !== "never" ? (
+                <div className="rounded-lg border border-line bg-subtle px-3.5 py-2.5 text-xs text-ink-2">
+                  <span>
+                    最近状态：
+                    <strong className="text-ink">
+                      {reminderView.lastStatus === "sent"
+                        ? "已送达"
+                        : reminderView.lastStatus === "skipped_empty"
+                          ? "无临期食材（已跳过）"
+                          : "发送失败"}
+                    </strong>
+                  </span>
+                  {reminderView.lastSentLocalDate ? (
+                    <span className="ml-3 text-ink-3 tabular-nums">
+                      最近送达日期：{reminderView.lastSentLocalDate}
+                    </span>
+                  ) : null}
+                  {reminderView.lastError ? (
+                    <p className="mt-1 text-danger-strong">
+                      错误摘要：{reminderView.lastError}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    testingReminder || !reminderView?.webhookUrlConfigured
+                  }
+                  onClick={() => void handleSendTestReminder()}
+                  className="btn btn-secondary"
+                >
+                  {testingReminder ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  发送测试提醒
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingReminder}
+                  className="btn btn-primary"
+                >
+                  {savingReminder ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  保存提醒设置
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Section 5: Privacy & Receipt Image Purge */}
           <section id="section-privacy" className="card card-pad scroll-mt-14 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>

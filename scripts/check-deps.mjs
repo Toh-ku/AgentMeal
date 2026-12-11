@@ -66,7 +66,7 @@ for (const file of listTsFiles("packages/core/src")) {
   }
 }
 
-const adapterPeers = ["sqlite", "storage", "secrets", "security", "pi"];
+const adapterPeers = ["sqlite", "storage", "secrets", "security", "pi", "webhook"];
 for (const peer of adapterPeers) {
   for (const file of listTsFiles(path.join("packages/adapters/src", peer))) {
     const content = fs.readFileSync(path.join(rootDir, file), "utf8");

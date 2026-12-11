@@ -60,3 +60,7 @@
 | `E2E-WEB-ONBOARDING` | 邀请码新用户首次登录进入首页 → 自动展示非阻塞 3 步新手引导 → 勾选过敏原/忌口/人数/厨具/调料并点击「保存并去拍小票」直达小票上传弹窗 → 刷新不再重弹、画像已生效，并支持在设置页重新打开与跳过持久化 | M9 | `tests/e2e/web-onboarding.spec.ts` |
 | `E2E-INTAKE-MULTI-IMAGE` | 一次上传 3 张分段小票 → 合并生成单份 `IntakeDraft`（含全部 3 张 `receiptImageIds`）→ 超 4 张被拒（`400`）→ 待核对期间 3 张原图全部受保护，确认入库后清理动作一并物理删除全部 3 张原图 | M9 | `tests/e2e/intake-draft.test.ts` |
 | `E2E-WEB-MULTI-IMAGE-INTAKE` | 浏览器端多选 2 张超大 PNG 小票 → 触发客户端 `<canvas>` 预压缩（缩至 `2048px` 并显著减小体积）→ 排队调序并合并识别生成单份草稿（展示已合并与压缩徽章）→ 确认后合并食材全部入库 | M9 | `tests/e2e/web-intake-multi-image.spec.ts` |
+| `E2E-SHOPPING-LIST-RECONCILE` | 手动及对话 `shopping_list_propose_add` 确认加入待买清单（含过敏原食材提案被确定性拦截）→ 上传小票确认入库（同义词「有机番茄」核销清单「西红柿」）→ 待买项原子标为 `purchased` 并关联 `linkedDraftId`，重复确认幂等，支持恢复 `pending` | M10 | `tests/e2e/shopping-list.test.ts` |
+| `E2E-EXPIRING-WEBHOOK-REMINDER` | 配置临期 Webhook 并触发测试发送（含滑窗限流）与定时巡检 → 存在临期食材时送达脱敏摘要并写审计，同日二次巡检幂等不重复发送，无临期时不发送；`GET` 响应、SQLite 与日志均不泄露明文 Webhook URL/Secret | M10 | `tests/e2e/expiring-webhook.test.ts` |
+| `E2E-WEBHOOK-SSRF-BLOCK` | 尝试保存或发送指向 `http://`、`127.0.0.1`、`10.x`、`192.168.x`、`169.254.169.254`、`[::1]`、DNS 解析为私网 IP 或 3xx 重定向的 Webhook URL → 全部 Fail-safe 阻断返回 `SSRF_BLOCKED` 且不发出实际内网请求 | M10 | `tests/e2e/expiring-webhook.test.ts` |
+| `E2E-WEB-SHOPPING-AND-REMINDERS` | 浏览器端在对话中确认加入待买清单卡片 → 切换待买清单查看 → 上传小票确认后自动划掉待买项并展示提示与核销徽章 → 设置页配置临期 Webhook（掩码回显）并触发测试推送 | M10 | `tests/e2e/web-shopping-and-reminders.spec.ts` |

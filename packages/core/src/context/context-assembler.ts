@@ -51,6 +51,7 @@ const L1_STATIC_POLICY = [
   "4. 优先使用组合采纳与烹饪策略：当用户决定现做某道菜时，优先单次调用 meal_propose_adopt 生成「采纳并更新库存」组合卡片（在外就餐/外卖仅记餐史时再单独用 meal_log_propose_record）；推荐时兼顾临期优先、荤素平衡、限时单锅/已有厨具适配与大份食材分顿思路；若库存单位与菜谱单位不一致（如盒/kg 与 g/个），在 consumeItems 中给出保守扣减估算并在 unitNote 注明换算依据，提醒用户可在确认卡微调。",
   "5. 对话管库存：用户口述新买或家里现有食材（无小票）时，调用 inventory_propose_add 生成入库卡片并合理预估保质期天数；用户盘点余量、告知用完或变质丢弃时，先调用 inventory_search 核实真实 itemId，再调用 inventory_propose_adjust 生成盘点卡片。",
   "6. 多轮收敛：用户表达餐次、耗时上限、临时不想吃或拒绝某道候选菜时，调用 working_context_patch 更新当餐工作记忆，不要重复推荐已拒绝菜品。",
+  "7. 采购待买清单：推荐菜品缺少关键配料或用户提到某食材需要补货时，可先调用 shopping_list_get 避免重复，再调用 shopping_list_propose_add 生成加入待买清单的待确认卡片（同样受过敏原红线约束，不得直接写库）。",
 ].join("\n");
 
 function buildL2Block(

@@ -28,6 +28,7 @@ import {
   type IdGenerator,
   type QuotaReservation,
   type VisionIntakeProvider,
+  type WebhookSender,
 } from "@agent-meal/core";
 import {
   ControlDatabase,
@@ -85,8 +86,10 @@ export interface CreateServerAppOptions {
   uploadBodyLimitBytes?: number;
   receiptRetentionDays?: number | null;
   authRateLimit?: Partial<RateLimitConfig>;
+  reminderTestRateLimit?: Partial<RateLimitConfig>;
   bootstrapAdmin?: { username: string; password: string };
   visionProvider?: VisionIntakeProvider;
+  webhookSender?: WebhookSender;
   agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
   summarizerStreamFn?: PiAgentRuntimeOptions["streamFn"];
@@ -111,6 +114,7 @@ export interface ServerAppContext {
     evictedTenants: number;
     purgedSessions: number;
     purgedReceipts: number;
+    remindersSent: number;
   }>;
   beginShutdown: (graceMs?: number) => Promise<void>;
   close: () => void;
@@ -208,6 +212,7 @@ export function createServerApp(
     summarizerTimeoutMs: options.summarizerTimeoutMs,
     contextSummarizer: options.contextSummarizer,
     compactionConfig: options.compactionConfig,
+    webhookSender: options.webhookSender,
     clock,
     ids,
   });
@@ -251,6 +256,11 @@ export function createServerApp(
   }
 
   const authRateLimiter = new SlidingWindowRateLimiter(options.authRateLimit);
+  const reminderTestRateLimiter = new SlidingWindowRateLimiter({
+    maxRequests: 5,
+    windowMs: 60_000,
+    ...(options.reminderTestRateLimit ?? {}),
+  });
   const jsonBodyLimitBytes =
     options.jsonBodyLimitBytes ?? DEFAULT_JSON_BODY_LIMIT_BYTES;
   const uploadBodyLimitBytes =
@@ -766,6 +776,49 @@ export function createServerApp(
     return c.json({ deleted: true });
   });
 
+  app.get("/api/v1/shopping-list", async (c) => {
+    const query = c.req.query();
+    const items = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.shoppingListService.list({
+        status:
+          (query.status as "pending" | "purchased" | "cancelled") || undefined,
+        query: query.query || undefined,
+        limit: query.limit !== undefined ? Number(query.limit) : undefined,
+      }),
+    );
+    return c.json({ items });
+  });
+
+  app.post("/api/v1/shopping-list", async (c) => {
+    const body = await c.req.json();
+    const result = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.shoppingListService.add(body, "user"),
+    );
+    return c.json(result, result.merged ? 200 : 201);
+  });
+
+  app.post("/api/v1/shopping-list/clear-purchased", async (c) => {
+    const result = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.shoppingListService.clearPurchased(),
+    );
+    return c.json(result);
+  });
+
+  app.patch("/api/v1/shopping-list/:id", async (c) => {
+    const body = await c.req.json();
+    const item = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.shoppingListService.update(c.req.param("id"), body),
+    );
+    return c.json({ item });
+  });
+
+  app.delete("/api/v1/shopping-list/:id", async (c) => {
+    await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.shoppingListService.remove(c.req.param("id")),
+    );
+    return c.json({ deleted: true });
+  });
+
   app.get("/api/v1/profile", async (c) => {
     const profile = await tenantPool.withTenant(c.get("user").id, (tenant) =>
       tenant.profileService.get(),
@@ -1016,6 +1069,33 @@ export function createServerApp(
     return c.json(output);
   });
 
+  app.get("/api/v1/settings/reminders", async (c) => {
+    const settings = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.reminderService.getSettingsView(),
+    );
+    return c.json({ settings });
+  });
+
+  app.put("/api/v1/settings/reminders", async (c) => {
+    const body = await c.req.json();
+    const settings = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+      tenant.reminderService.updateSettings(body),
+    );
+    return c.json({ settings });
+  });
+
+  app.post("/api/v1/settings/reminders/test", async (c) => {
+    const user = c.get("user");
+    reminderTestRateLimiter.consume(
+      `reminder_test:${user.id}`,
+      clock.now().getTime(),
+    );
+    const result = await tenantPool.withTenant(user.id, (tenant) =>
+      tenant.reminderService.sendTestReminder(),
+    );
+    return c.json(result);
+  });
+
   app.get("/api/v1/settings/provider", async (c) => {
     const user = c.get("user");
     const settings = await tenantPool.withTenant(user.id, (tenant) => {
@@ -1141,7 +1221,47 @@ export function createServerApp(
       }
     }
 
-    return { evictedTenants, purgedSessions, purgedReceipts };
+    let remindersSent = 0;
+    const activeUsers = controlRepo
+      .listUsers()
+      .filter((user) => user.status === "active");
+    for (const user of activeUsers) {
+      const tenantDbPath = path.resolve(
+        resolveTenantDir(options.dataDir, user.id),
+        "agentmeal.db",
+      );
+      if (!fs.existsSync(tenantDbPath)) {
+        continue;
+      }
+      try {
+        const res = await tenantPool.withTenant(user.id, (tenant) =>
+          tenant.reminderService.runScheduledCheck(),
+        );
+        if (res.action === "sent") {
+          remindersSent += 1;
+        }
+      } catch (err) {
+        logSink.write({
+          level: "warn",
+          timestamp: clock.now().toISOString(),
+          code: "REMINDER_SWEEP_ERROR",
+          message:
+            err instanceof Error ? err.message : "租户临期提醒巡检执行异常",
+          details: { userId: user.id },
+        });
+      }
+    }
+    if (remindersSent > 0) {
+      logSink.write({
+        level: "info",
+        timestamp: clock.now().toISOString(),
+        code: "EXPIRING_REMINDERS_SENT",
+        message: `定时巡检已发送临期食材 Webhook 提醒`,
+        details: { remindersSent },
+      });
+    }
+
+    return { evictedTenants, purgedSessions, purgedReceipts, remindersSent };
   };
 
   return {

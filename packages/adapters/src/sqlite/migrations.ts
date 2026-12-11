@@ -184,4 +184,41 @@ CREATE TABLE IF NOT EXISTS intake_draft_images (
 CREATE INDEX IF NOT EXISTS idx_intake_draft_images_receipt ON intake_draft_images(receipt_image_id);
 `,
   },
+  {
+    version: "0005_shopping_list_and_reminders",
+    sql: `
+CREATE TABLE IF NOT EXISTS shopping_list_items (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  normalized_name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  quantity REAL,
+  unit TEXT,
+  status TEXT NOT NULL,
+  source TEXT NOT NULL,
+  notes TEXT,
+  linked_draft_id TEXT REFERENCES intake_drafts(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  purchased_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shopping_list_status_updated ON shopping_list_items(status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_shopping_list_normalized ON shopping_list_items(normalized_name, status);
+CREATE INDEX IF NOT EXISTS idx_shopping_list_linked_draft ON shopping_list_items(linked_draft_id);
+
+CREATE TABLE IF NOT EXISTS reminder_settings (
+  id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  channel TEXT NOT NULL,
+  within_days INTEGER NOT NULL,
+  remind_hour INTEGER NOT NULL,
+  timezone TEXT NOT NULL,
+  last_sent_local_date TEXT,
+  last_attempt_at TEXT,
+  last_status TEXT NOT NULL,
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+`,
+  },
 ];

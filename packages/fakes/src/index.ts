@@ -7,17 +7,21 @@ import type {
   InventoryItem,
   ListConversationsQuery,
   ListInventoryQuery,
+  ListShoppingListQuery,
   MealLog,
   Message,
   PendingAction,
   PendingActionStatus,
   ReceiptImage,
   ReceiptSourceType,
+  ReminderSettings,
+  ShoppingListItem,
   UserProfile,
   WorkingContext,
 } from "@agent-meal/protocol";
 import {
   AppError,
+  validateWebhookUrlSyntax,
   type AuditRepository,
   type Clock,
   type ConversationRepository,
@@ -28,11 +32,18 @@ import {
   type MealLogRepository,
   type PendingActionRepository,
   type ProfileRepository,
+  type ReminderSettingsRepository,
   type SavedImageInfo,
   type SecretStore,
+  type ShoppingListRepository,
   type StoredProviderSettings,
+  type StoredWebhookSecrets,
   type TransactionManager,
   type VisionIntakeProvider,
+  type WebhookDispatchRequest,
+  type WebhookDispatchResult,
+  type WebhookSecretStore,
+  type WebhookSender,
 } from "@agent-meal/core";
 
 export class FakeClock implements Clock {
@@ -81,6 +92,8 @@ export class InMemoryDatabase implements TransactionManager {
   readonly workingContexts = new Map<string, WorkingContext>();
   readonly contextSummaries: ContextSummary[] = [];
   readonly pendingActions = new Map<string, PendingAction>();
+  readonly shoppingList = new Map<string, ShoppingListItem>();
+  reminderSettings: ReminderSettings | null = null;
   readonly auditEvents: AuditEvent[] = [];
 
   runInTransaction<T>(fn: () => T): T {
@@ -94,6 +107,8 @@ export class InMemoryDatabase implements TransactionManager {
     const wcSnap = structuredClone(this.workingContexts);
     const sumSnap = structuredClone(this.contextSummaries);
     const paSnap = structuredClone(this.pendingActions);
+    const shopSnap = structuredClone(this.shoppingList);
+    const remSnap = structuredClone(this.reminderSettings);
     const auditSnap = structuredClone(this.auditEvents);
     try {
       return fn();
@@ -117,6 +132,9 @@ export class InMemoryDatabase implements TransactionManager {
       this.contextSummaries.push(...sumSnap);
       this.pendingActions.clear();
       for (const [k, v] of paSnap) this.pendingActions.set(k, v);
+      this.shoppingList.clear();
+      for (const [k, v] of shopSnap) this.shoppingList.set(k, v);
+      this.reminderSettings = remSnap;
       this.auditEvents.length = 0;
       this.auditEvents.push(...auditSnap);
       throw err;
@@ -609,3 +627,123 @@ export const SAMPLE_JPEG_BYTES = Uint8Array.from([
 
 export * from "./receipt-fixtures.js";
 export * from "./control-fakes.js";
+
+export class InMemoryShoppingListRepository implements ShoppingListRepository {
+  constructor(private readonly db: InMemoryDatabase) {}
+
+  create(item: ShoppingListItem): ShoppingListItem {
+    const copy = structuredClone(item);
+    this.db.shoppingList.set(copy.id, copy);
+    return structuredClone(copy);
+  }
+
+  createMany(items: ShoppingListItem[]): ShoppingListItem[] {
+    return items.map((i) => this.create(i));
+  }
+
+  findById(id: string): ShoppingListItem | null {
+    const found = this.db.shoppingList.get(id);
+    return found ? structuredClone(found) : null;
+  }
+
+  findByLinkedDraftId(draftId: string): ShoppingListItem[] {
+    return [...this.db.shoppingList.values()]
+      .filter((i) => i.linkedDraftId === draftId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((i) => structuredClone(i));
+  }
+
+  list(query?: ListShoppingListQuery): ShoppingListItem[] {
+    let items = [...this.db.shoppingList.values()];
+    if (query?.status) {
+      items = items.filter((i) => i.status === query.status);
+    }
+    if (query?.query && query.query.trim()) {
+      const q = query.query.trim().toLowerCase();
+      items = items.filter(
+        (i) =>
+          i.name.toLowerCase().includes(q) ||
+          i.normalizedName.toLowerCase().includes(q) ||
+          (i.notes ?? "").toLowerCase().includes(q),
+      );
+    }
+    const rank = (s: ShoppingListItem["status"]) =>
+      s === "pending" ? 0 : s === "purchased" ? 1 : 2;
+    items.sort(
+      (a, b) =>
+        rank(a.status) - rank(b.status) ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
+    if (query?.limit) {
+      items = items.slice(0, query.limit);
+    }
+    return items.map((i) => structuredClone(i));
+  }
+
+  update(item: ShoppingListItem): ShoppingListItem {
+    const copy = structuredClone(item);
+    this.db.shoppingList.set(copy.id, copy);
+    return structuredClone(copy);
+  }
+
+  delete(id: string): boolean {
+    return this.db.shoppingList.delete(id);
+  }
+
+  deletePurchased(): number {
+    let count = 0;
+    for (const [id, item] of this.db.shoppingList.entries()) {
+      if (item.status === "purchased") {
+        this.db.shoppingList.delete(id);
+        count += 1;
+      }
+    }
+    return count;
+  }
+}
+
+export class InMemoryReminderSettingsRepository
+  implements ReminderSettingsRepository
+{
+  constructor(private readonly db: InMemoryDatabase) {}
+
+  get(): ReminderSettings | null {
+    return this.db.reminderSettings ? structuredClone(this.db.reminderSettings) : null;
+  }
+
+  save(settings: ReminderSettings): ReminderSettings {
+    this.db.reminderSettings = structuredClone(settings);
+    return structuredClone(settings);
+  }
+}
+
+export class InMemoryWebhookSecretStore implements WebhookSecretStore {
+  private secrets: StoredWebhookSecrets | null = null;
+
+  getWebhookSecrets(): StoredWebhookSecrets | null {
+    return this.secrets ? structuredClone(this.secrets) : null;
+  }
+
+  saveWebhookSecrets(secrets: StoredWebhookSecrets): void {
+    this.secrets = structuredClone(secrets);
+  }
+}
+
+export class FakeWebhookSender implements WebhookSender {
+  readonly sentRequests: WebhookDispatchRequest[] = [];
+  nextResult: WebhookDispatchResult = { ok: true, statusCode: 200 };
+  urlValidator?: (url: string) => Promise<void> | void;
+
+  async validateUrl(url: string): Promise<void> {
+    validateWebhookUrlSyntax(url);
+    if (this.urlValidator) {
+      await this.urlValidator(url);
+    }
+  }
+
+  async send(request: WebhookDispatchRequest): Promise<WebhookDispatchResult> {
+    await this.validateUrl(request.url);
+    this.sentRequests.push(structuredClone(request));
+    return { ...this.nextResult };
+  }
+}

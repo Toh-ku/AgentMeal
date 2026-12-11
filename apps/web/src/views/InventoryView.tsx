@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
+  Check,
   CheckCircle2,
   Clock,
   Loader2,
@@ -10,12 +11,14 @@ import {
   Plus,
   RotateCcw,
   Search,
+  ShoppingCart,
   Trash2,
 } from "lucide-react";
 import type {
   CreateInventoryItemInput,
   InventoryItem,
   InventoryStatus,
+  ShoppingListItem,
   StorageLocation,
   UpdateInventoryItemInput,
 } from "@agent-meal/protocol";
@@ -51,10 +54,20 @@ export function InventoryView({
   onAutoOpenReceiptConsumed,
 }: InventoryViewProps) {
   const [items, setItems] = useState<InventoryItem[]>([]);
+  const [shoppingItems, setShoppingItems] = useState<ShoppingListItem[]>([]);
+  const [activeTab, setActiveTab] = useState<"inventory" | "shopping">(
+    "inventory",
+  );
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [newShopName, setNewShopName] = useState("");
+  const [newShopQty, setNewShopQty] = useState("");
+  const [newShopUnit, setNewShopUnit] = useState("");
+  const [newShopNotes, setNewShopNotes] = useState("");
+  const [addingShop, setAddingShop] = useState(false);
 
   const [locationFilter, setLocationFilter] = useState<StorageLocation | "all">(
     "all",
@@ -73,8 +86,12 @@ export function InventoryView({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const list = await api.listInventory();
+      const [list, shopping] = await Promise.all([
+        api.listInventory(),
+        api.listShoppingList(),
+      ]);
       setItems(list);
+      setShoppingItems(shopping);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "加载库存失败。");
     } finally {
@@ -273,6 +290,126 @@ export function InventoryView({
     }
   }
 
+  async function handleAddInventoryToShopping(item: InventoryItem) {
+    setBusyId(item.id);
+    setErrorMsg(null);
+    try {
+      const res = await api.addShoppingListItem({
+        name: item.name,
+        category: item.category,
+        quantity: item.quantity > 0 ? item.quantity : null,
+        unit: item.unit || null,
+        source: "low_stock",
+      });
+      await loadInventory();
+      showToast(
+        res.merged
+          ? `「${item.name}」已在待买清单中，已更新数量`
+          : `已将「${item.name}」加入待买清单`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "加入待买清单失败。");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleManualAddShopping(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newShopName.trim();
+    if (!name) return;
+    setAddingShop(true);
+    setErrorMsg(null);
+    try {
+      const qtyNum = Number(newShopQty);
+      const res = await api.addShoppingListItem({
+        name,
+        category: "other",
+        quantity:
+          newShopQty.trim() && Number.isFinite(qtyNum) && qtyNum > 0
+            ? qtyNum
+            : null,
+        unit: newShopUnit.trim() || null,
+        source: "manual",
+        notes: newShopNotes.trim() || null,
+      });
+      setNewShopName("");
+      setNewShopQty("");
+      setNewShopUnit("");
+      setNewShopNotes("");
+      await loadInventory();
+      showToast(
+        res.merged
+          ? `已合并更新待买项「${res.item.name}」`
+          : `已添加「${res.item.name}」到待买清单`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "添加待买项失败。");
+    } finally {
+      setAddingShop(false);
+    }
+  }
+
+  async function handleToggleShoppingStatus(item: ShoppingListItem) {
+    setBusyId(item.id);
+    setErrorMsg(null);
+    try {
+      const nextStatus = item.status === "pending" ? "purchased" : "pending";
+      await api.updateShoppingListItem(item.id, { status: nextStatus });
+      await loadInventory();
+      showToast(
+        nextStatus === "purchased"
+          ? `已勾选「${item.name}」为已买`
+          : `已恢复「${item.name}」为待买`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "更新待买状态失败。");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteShoppingItem(item: ShoppingListItem) {
+    setBusyId(item.id);
+    setErrorMsg(null);
+    try {
+      await api.deleteShoppingListItem(item.id);
+      await loadInventory();
+      showToast(`已移除待买项「${item.name}」`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "删除待买项失败。");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleClearPurchased() {
+    setBusyId("clear_purchased");
+    setErrorMsg(null);
+    try {
+      const res = await api.clearPurchasedShoppingList();
+      await loadInventory();
+      showToast(
+        res.deletedCount > 0
+          ? `已清空 ${res.deletedCount} 项已购清单`
+          : "暂无已购记录可清空",
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "清空已购记录失败。");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const pendingShoppingItems = useMemo(
+    () => shoppingItems.filter((i) => i.status === "pending"),
+    [shoppingItems],
+  );
+  const purchasedShoppingItems = useMemo(
+    () => shoppingItems.filter((i) => i.status === "purchased"),
+    [shoppingItems],
+  );
+
   return (
     <div className="relative h-full overflow-y-auto bg-canvas">
       <div className="page pb-24 md:pb-10">
@@ -307,6 +444,48 @@ export function InventoryView({
           </div>
         </div>
 
+        {/* Sub-view tabs: Inventory vs Shopping List */}
+        <div className="mb-5 flex items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="库存与待买清单切换"
+            className="inline-flex items-center rounded-full bg-muted p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "inventory"}
+              onClick={() => setActiveTab("inventory")}
+              className={`h-8 cursor-pointer rounded-full px-4 text-xs transition-colors ${
+                activeTab === "inventory"
+                  ? "bg-canvas font-semibold text-ink shadow-2xs"
+                  : "text-ink-2 hover:text-ink"
+              }`}
+            >
+              冰箱库存
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "shopping"}
+              onClick={() => setActiveTab("shopping")}
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-4 text-xs transition-colors ${
+                activeTab === "shopping"
+                  ? "bg-canvas font-semibold text-ink shadow-2xs"
+                  : "text-ink-2 hover:text-ink"
+              }`}
+            >
+              <ShoppingCart className="h-3.5 w-3.5" />
+              待买清单
+              {pendingShoppingItems.length > 0 ? (
+                <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent tabular-nums">
+                  {pendingShoppingItems.length}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        </div>
+
         {/* Toast (with 5s Undo for quick depletion) */}
         {toast ? (
           <div className="notice notice-ok mb-5 items-center justify-between gap-2 text-xs font-medium">
@@ -328,6 +507,223 @@ export function InventoryView({
           </div>
         ) : null}
 
+        {activeTab === "shopping" ? (
+          <div className="space-y-5">
+            {errorMsg ? (
+              <div className="notice notice-danger text-xs">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            ) : null}
+
+            {/* Quick add shopping item form */}
+            <form
+              onSubmit={(e) => void handleManualAddShopping(e)}
+              className="card card-pad space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">
+                    添加到待买清单
+                  </h3>
+                  <p className="mt-0.5 text-xs text-ink-3">
+                    下次买菜拍小票确认入库时，已买到的清单项会自动核销划掉。
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-12">
+                <input
+                  type="text"
+                  value={newShopName}
+                  onChange={(e) => setNewShopName(e.target.value)}
+                  placeholder="食材名称（如：西红柿、牛奶）"
+                  className="input h-9 text-sm sm:col-span-5"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={newShopQty}
+                  onChange={(e) => setNewShopQty(e.target.value)}
+                  placeholder="数量（可选）"
+                  className="input h-9 text-sm tabular-nums sm:col-span-2"
+                />
+                <input
+                  type="text"
+                  value={newShopUnit}
+                  onChange={(e) => setNewShopUnit(e.target.value)}
+                  placeholder="单位（如 盒/g）"
+                  className="input h-9 text-sm sm:col-span-2"
+                />
+                <input
+                  type="text"
+                  value={newShopNotes}
+                  onChange={(e) => setNewShopNotes(e.target.value)}
+                  placeholder="备注（可选）"
+                  className="input h-9 text-sm sm:col-span-3"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={addingShop || !newShopName.trim()}
+                  className="btn btn-primary btn-sm"
+                >
+                  {addingShop ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  加入待买清单
+                </button>
+              </div>
+            </form>
+
+            {/* Pending shopping items */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-ink-2">
+                  待购买（{pendingShoppingItems.length}）
+                </h3>
+              </div>
+              {pendingShoppingItems.length === 0 ? (
+                <div className="empty">
+                  <p className="font-medium text-ink-2">待买清单是空的</p>
+                  <p className="text-xs text-ink-3">
+                    可在上方手动记下想买的食材，或在库存页点击「加入待买」、对话中让助手提议加购。
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {pendingShoppingItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="card flex items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          aria-label={`勾选 ${item.name} 为已买`}
+                          onClick={() => void handleToggleShoppingStatus(item)}
+                          className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line-strong bg-canvas text-transparent transition-colors hover:border-accent"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-sm font-medium text-ink">
+                              {item.name}
+                            </span>
+                            {item.quantity !== null ? (
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-ink-2 tabular-nums">
+                                {item.quantity}
+                                {item.unit ?? ""}
+                              </span>
+                            ) : item.unit ? (
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-ink-2">
+                                {item.unit}
+                              </span>
+                            ) : null}
+                            {item.source === "agent_proposal" ? (
+                              <span className="badge text-[10px]">
+                                对话加购
+                              </span>
+                            ) : item.source === "low_stock" ? (
+                              <span className="badge badge-warn text-[10px]">
+                                库存补货
+                              </span>
+                            ) : null}
+                          </div>
+                          {item.notes ? (
+                            <p className="mt-0.5 text-xs text-ink-3">
+                              {item.notes}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === item.id}
+                        aria-label={`删除待买项 ${item.name}`}
+                        onClick={() => void handleDeleteShoppingItem(item)}
+                        className="btn btn-ghost btn-sm h-8 px-2 text-ink-3 hover:bg-danger-soft hover:text-danger-strong"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Purchased / reconciled shopping items */}
+            {purchasedShoppingItems.length > 0 ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold text-ink-3">
+                    已购买 / 已核销（{purchasedShoppingItems.length}）
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={busyId === "clear_purchased"}
+                    onClick={() => void handleClearPurchased()}
+                    className="btn btn-ghost btn-sm h-7 px-2.5 text-xs text-ink-3 hover:text-ink"
+                  >
+                    清空已购
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {purchasedShoppingItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-line bg-subtle/70 px-4 py-2.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent text-white">
+                          <Check className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-sm text-ink-3 line-through">
+                              {item.name}
+                            </span>
+                            {item.linkedDraftId ? (
+                              <span className="badge badge-ok text-[10px]">
+                                已由小票自动核销
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={() => void handleToggleShoppingStatus(item)}
+                          className="btn btn-ghost btn-sm h-7 px-2 text-xs text-ink-2"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          恢复待买
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          aria-label={`删除已购项 ${item.name}`}
+                          onClick={() => void handleDeleteShoppingItem(item)}
+                          className="btn btn-ghost btn-sm h-7 px-2 text-ink-3 hover:text-danger-strong"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <>
         {/* Expiring / expired summary banner */}
         {expiredItems.length > 0 || expiringSoonItems.length > 0 ? (
           <div className="mb-5 grid gap-3 sm:grid-cols-2">
@@ -534,6 +930,16 @@ export function InventoryView({
                       <button
                         type="button"
                         disabled={busyId === item.id}
+                        aria-label={`将 ${item.name} 加入待买清单`}
+                        onClick={() => void handleAddInventoryToShopping(item)}
+                        className="btn btn-ghost btn-sm h-8 px-2.5 text-ink-2 hover:text-ink"
+                      >
+                        <ShoppingCart className="h-3 w-3" />
+                        待买
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === item.id}
                         onClick={() => {
                           setEditingItem(item);
                           setShowManualModal(true);
@@ -558,6 +964,8 @@ export function InventoryView({
               );
             })}
           </div>
+        )}
+          </>
         )}
       </div>
 
@@ -586,10 +994,14 @@ export function InventoryView({
       {showReceiptModal ? (
         <ReceiptIntakeModal
           onClose={() => setShowReceiptModal(false)}
-          onConfirmed={(count) => {
+          onConfirmed={(count, reconciledCount = 0) => {
             void loadInventory();
             onDataMutated();
-            showToast(`已确认入库 ${count} 项食材`);
+            showToast(
+              reconciledCount > 0
+                ? `已确认入库 ${count} 项食材，并同步划掉 ${reconciledCount} 项待买清单`
+                : `已确认入库 ${count} 项食材`,
+            );
           }}
           onSwitchToManual={() => {
             setEditingItem(null);

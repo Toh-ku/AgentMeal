@@ -5,14 +5,14 @@
 **拍小票管库存，聊两句定三餐——懂你冰箱和口味的饮食决策 Agent。**
 
 [![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-339933)](package.json) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)](package.json) [![SQLite](https://img.shields.io/badge/storage-node%3Asqlite-003b57)](docs/spec/02-architecture.md) [![PWA](https://img.shields.io/badge/client-Web%20%2F%20PWA-111)](docs/spec/02-architecture.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
-[![Version: v0.3.1](https://img.shields.io/badge/version-v0.3.1-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Model: DeepSeek](https://img.shields.io/badge/model-DeepSeek-444)](docs/spec/02-architecture.md)
+[![Version: v0.4.0](https://img.shields.io/badge/version-v0.4.0-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Model: DeepSeek](https://img.shields.io/badge/model-DeepSeek-444)](docs/spec/02-architecture.md)
 <img src="assets/agentmeal-promo-loop.gif" alt="AgentMeal 30s Demo" width="100%">
 
 [一个例子](#一个例子) · [能做什么](#能做什么) · [模型与配额](#模型与配额) · [开始使用](#开始使用) · [文档](#文档)
 
 </div>
 
-> **状态：** `v0.3.1`（M0–M9 已完成，自托管可用）
+> **状态：** `v0.4.0`（M0–M10 已完成，自托管可用）
 
 AgentMeal 是一个可部署在个人服务器上的自托管食材管理与饮食决策 Agent。亲友打开手机或电脑浏览器，凭邀请码注册登录即可使用，无需在本地安装任何环境。
 
@@ -32,6 +32,8 @@ AgentMeal 是一个可部署在个人服务器上的自托管食材管理与饮�
 - **拍照/截图草稿入库（支持预压缩与超长小票多图合并）。** 上传超市小票或生鲜 App 订单截图，手机端自动本地预压缩提速，超长小票可一次多选或逐张续拍最多 4 张合并去重识别为同一份草稿；你勾一勾、改一改再入库，按采购批次独立记录，方便优先消耗临期食材。
 - **没小票也能直接说。** 对话里随口说「刚买了两斤排骨放冷冻」或「半盒牛奶坏了扔了」，Agent 会生成待确认的加菜/盘点卡片，点一下就落库。
 - **库存页一键快核销。** 冰箱里顺手用掉或扔掉的食材，在库存页直接点 `-1`、「用完」或「扔了」，5 秒内随时可撤销。
+- **采购待买清单与小票自动核销。** 支持从缺货/低库存食材一键加入「待买清单」，或在对话中由 Agent 生成加购待确认卡片（同受过敏原拦截）；买菜回来拍小票确认入库时，同一次数据库事务自动按名称归一化划掉已买清单项（支持一键恢复待买）。
+- **临期食材可选 Webhook 轻提醒。** 设置页支持按需配置飞书、企业微信、Bark、ntfy 或通用 JSON Webhook，仅在存在临期食材时每日主动提醒 1 次（零后台模型消耗，URL/Secret 静态隔离加密存储并启用严格出站 SSRF 防护）。
 - **原图隐私可控。** 设置页支持一键物理清理已确认小票的原图文件，也可按留存天数自动清理，已入库的食材与审计记录完整保留。
 
 ### 懂你冰箱和口味的饮食 Agent

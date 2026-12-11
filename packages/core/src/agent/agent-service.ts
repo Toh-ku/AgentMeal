@@ -23,6 +23,7 @@ import type {
 import type { ProfileService } from "../profile/profile-service.js";
 import { checkAllergensInReplyText } from "../security/allergen-guard.js";
 import { redact, redactString } from "../security/redact.js";
+import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 import { createAgentTools } from "./tool-handlers.js";
 
 const DEFAULT_MAX_TOOL_ROUNDS = 6;
@@ -51,6 +52,7 @@ export class AgentService {
     private readonly audit: AuditRepository,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly shoppingListService?: ShoppingListService,
   ) {}
 
   isConversationBusy(conversationId: string): boolean {
@@ -119,6 +121,7 @@ export class AgentService {
         profileService: this.profileService,
         conversationService: this.conversationService,
         pendingActionService: this.pendingActionService,
+        shoppingListService: this.shoppingListService,
       });
 
       const turnResult = await this.runtime.runTurn({

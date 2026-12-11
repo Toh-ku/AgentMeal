@@ -13,11 +13,17 @@ import {
   ConfirmIntakeDraftInputSchema,
   ContextCompactionResultSchema,
   CreateInviteInputSchema,
+  CreateShoppingListItemInputSchema,
   DecidePendingActionInputSchema,
   InventoryItemSchema,
   ProviderSettingsViewSchema,
   QuotaStatusViewSchema,
+  ReminderSettingsViewSchema,
+  ShoppingListItemSchema,
+  ShoppingListProposeAddInputSchema,
+  TestReminderOutputSchema,
   UpdateProviderSettingsInputSchema,
+  UpdateReminderSettingsInputSchema,
   VlmReceiptExtractionSchema,
 } from "../src/index.js";
 
@@ -124,8 +130,8 @@ describe("@agent-meal/protocol schemas", () => {
     expect(confirm.items[0]?.selected).toBe(true);
   });
 
-  it("exposes all 11 canonical agent tool names matching ^[a-zA-Z0-9_-]+$ and unified error schema", () => {
-    expect(AGENT_TOOL_NAMES).toHaveLength(11);
+  it("exposes all 13 canonical agent tool names matching ^[a-zA-Z0-9_-]+$ and unified error schema", () => {
+    expect(AGENT_TOOL_NAMES).toHaveLength(13);
     for (const name of AGENT_TOOL_NAMES) {
       expect(name).toMatch(/^[a-zA-Z0-9_-]+$/);
     }
@@ -268,6 +274,8 @@ describe("@agent-meal/protocol schemas", () => {
     for (const code of [
       "CONVERSATION_BUSY",
       "MODEL_TIMEOUT",
+      "SSRF_BLOCKED",
+      "WEBHOOK_DELIVERY_FAILED",
       "SERVICE_UNAVAILABLE",
     ] as const) {
       const err = ApiErrorSchema.parse({
@@ -275,5 +283,73 @@ describe("@agent-meal/protocol schemas", () => {
       });
       expect(err.error.code).toBe(code);
     }
+  });
+
+  it("validates shopping list and expiring webhook reminder schemas", () => {
+    const shoppingInput = CreateShoppingListItemInputSchema.parse({
+      name: "西红柿",
+      quantity: 500,
+      unit: "g",
+    });
+    expect(shoppingInput.source).toBe("manual");
+
+    const shoppingItem = ShoppingListItemSchema.parse({
+      id: "shop_1",
+      name: "西红柿",
+      normalizedName: "番茄",
+      category: "vegetable",
+      quantity: 500,
+      unit: "g",
+      status: "pending",
+      source: "agent_proposal",
+      notes: "做番茄滑蛋用",
+      linkedDraftId: null,
+      createdAt: "2026-12-11T00:00:00.000Z",
+      updatedAt: "2026-12-11T00:00:00.000Z",
+      purchasedAt: null,
+    });
+    expect(shoppingItem.status).toBe("pending");
+
+    const proposal = ShoppingListProposeAddInputSchema.parse({
+      items: [{ name: "鲜牛奶", quantity: 1, unit: "盒" }],
+      reason: "牛奶已用完",
+    });
+    expect(proposal.items).toHaveLength(1);
+
+    const reminderUpdate = UpdateReminderSettingsInputSchema.parse({
+      enabled: true,
+      channel: "feishu",
+      withinDays: 3,
+      remindHour: 18,
+      timezone: "Asia/Shanghai",
+      webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/secret-token",
+    });
+    expect(reminderUpdate.channel).toBe("feishu");
+
+    const reminderView = ReminderSettingsViewSchema.parse({
+      enabled: true,
+      channel: "feishu",
+      withinDays: 3,
+      remindHour: 18,
+      timezone: "Asia/Shanghai",
+      webhookUrlConfigured: true,
+      webhookUrlMasked: "https://open.feishu.cn/…",
+      authSecretConfigured: false,
+      lastSentLocalDate: null,
+      lastAttemptAt: null,
+      lastStatus: "never",
+      lastError: null,
+      updatedAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect("webhookUrl" in reminderView).toBe(false);
+
+    const testOut = TestReminderOutputSchema.parse({
+      delivered: true,
+      channel: "feishu",
+      expiringCount: 2,
+      message: "测试提醒已发送",
+      settings: reminderView,
+    });
+    expect(testOut.delivered).toBe(true);
   });
 });

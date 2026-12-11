@@ -3,6 +3,7 @@ import type {
   MealSlot,
   PendingActionStatus,
   PendingActionType,
+  ReminderChannel,
   StorageLocation,
 } from "@agent-meal/protocol";
 
@@ -32,6 +33,7 @@ export const TOOL_LABELS: Record<string, string> = {
   inventory_list_expiring: "查询临期食材",
   meal_log_recent: "查阅近期餐史",
   profile_get: "读取饮食画像",
+  shopping_list_get: "查阅待买清单",
   working_context_patch: "更新当餐约束",
   inventory_propose_add: "起草食材入库",
   inventory_propose_adjust: "起草库存盘点",
@@ -39,6 +41,7 @@ export const TOOL_LABELS: Record<string, string> = {
   meal_log_propose_record: "起草餐食记录",
   meal_propose_adopt: "起草采纳与库存扣减",
   profile_propose_update: "起草画像变更",
+  shopping_list_propose_add: "起草加入待买清单",
 };
 
 export const PENDING_ACTION_TYPE_LABELS: Record<PendingActionType, string> = {
@@ -48,6 +51,15 @@ export const PENDING_ACTION_TYPE_LABELS: Record<PendingActionType, string> = {
   meal_log_record: "餐食记录建议",
   meal_adopt: "采纳菜品并更新库存",
   profile_update: "饮食画像变更建议",
+  shopping_list_add: "加入待买清单建议",
+};
+
+export const REMINDER_CHANNEL_LABELS: Record<ReminderChannel, string> = {
+  generic_json: "通用 Webhook (JSON)",
+  feishu: "飞书机器人",
+  wecom: "企业微信机器人",
+  bark: "Bark (iOS)",
+  ntfy: "ntfy",
 };
 
 export const PENDING_ACTION_STATUS_LABELS: Record<PendingActionStatus, string> = {

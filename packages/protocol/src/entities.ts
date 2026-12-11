@@ -205,6 +205,7 @@ export const PendingActionTypeSchema = z.enum([
   "meal_log_record",
   "meal_adopt",
   "profile_update",
+  "shopping_list_add",
 ]);
 export type PendingActionType = z.infer<typeof PendingActionTypeSchema>;
 
@@ -271,3 +272,69 @@ export const InviteCodeSchema = z.object({
   createdAt: IsoDateStringSchema,
 });
 export type InviteCode = z.infer<typeof InviteCodeSchema>;
+
+export const ShoppingListStatusSchema = z.enum([
+  "pending",
+  "purchased",
+  "cancelled",
+]);
+export type ShoppingListStatus = z.infer<typeof ShoppingListStatusSchema>;
+
+export const ShoppingListSourceSchema = z.enum([
+  "manual",
+  "agent_proposal",
+  "low_stock",
+]);
+export type ShoppingListSource = z.infer<typeof ShoppingListSourceSchema>;
+
+export const ShoppingListItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  normalizedName: z.string().min(1).max(120),
+  category: z.string().min(1).max(60).default("other"),
+  quantity: z.number().finite().positive().nullable(),
+  unit: z.string().min(1).max(32).nullable(),
+  status: ShoppingListStatusSchema,
+  source: ShoppingListSourceSchema,
+  notes: z.string().max(500).nullable(),
+  linkedDraftId: z.string().min(1).nullable(),
+  createdAt: IsoDateStringSchema,
+  updatedAt: IsoDateStringSchema,
+  purchasedAt: IsoDateStringSchema.nullable(),
+});
+export type ShoppingListItem = z.infer<typeof ShoppingListItemSchema>;
+
+export const ReminderChannelSchema = z.enum([
+  "generic_json",
+  "feishu",
+  "wecom",
+  "bark",
+  "ntfy",
+]);
+export type ReminderChannel = z.infer<typeof ReminderChannelSchema>;
+
+export const ReminderDeliveryStatusSchema = z.enum([
+  "never",
+  "sent",
+  "failed",
+  "skipped_empty",
+]);
+export type ReminderDeliveryStatus = z.infer<typeof ReminderDeliveryStatusSchema>;
+
+export const ReminderSettingsSchema = z.object({
+  id: z.string().min(1),
+  enabled: z.boolean(),
+  channel: ReminderChannelSchema,
+  withinDays: z.number().int().min(1).max(14),
+  remindHour: z.number().int().min(0).max(23),
+  timezone: z.string().min(1).max(64),
+  lastSentLocalDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+  lastAttemptAt: IsoDateStringSchema.nullable(),
+  lastStatus: ReminderDeliveryStatusSchema,
+  lastError: z.string().max(500).nullable(),
+  updatedAt: IsoDateStringSchema,
+});
+export type ReminderSettings = z.infer<typeof ReminderSettingsSchema>;

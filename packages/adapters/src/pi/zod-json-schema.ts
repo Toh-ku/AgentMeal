@@ -10,6 +10,8 @@ import {
   MealProposeAdoptInputSchema,
   ProfileGetInputSchema,
   ProfileProposeUpdateInputSchema,
+  ShoppingListGetInputSchema,
+  ShoppingListProposeAddInputSchema,
   WorkingContextPatchInputSchema,
   type AgentToolName,
 } from "@agent-meal/protocol";
@@ -109,6 +111,7 @@ export const AGENT_TOOL_ZOD_SCHEMAS: Record<AgentToolName, z.ZodTypeAny> = {
   inventory_list_expiring: InventoryListExpiringInputSchema,
   meal_log_recent: MealLogRecentInputSchema,
   profile_get: ProfileGetInputSchema,
+  shopping_list_get: ShoppingListGetInputSchema,
   working_context_patch: WorkingContextPatchInputSchema,
   inventory_propose_add: InventoryProposeAddInputSchema,
   inventory_propose_adjust: InventoryProposeAdjustInputSchema,
@@ -116,6 +119,7 @@ export const AGENT_TOOL_ZOD_SCHEMAS: Record<AgentToolName, z.ZodTypeAny> = {
   meal_log_propose_record: MealLogProposeRecordInputSchema,
   meal_propose_adopt: MealProposeAdoptInputSchema,
   profile_propose_update: ProfileProposeUpdateInputSchema,
+  shopping_list_propose_add: ShoppingListProposeAddInputSchema,
 };
 
 export const AGENT_TOOL_JSON_SCHEMAS: Record<
@@ -126,6 +130,7 @@ export const AGENT_TOOL_JSON_SCHEMAS: Record<
   inventory_list_expiring: zodToJsonSchema(InventoryListExpiringInputSchema),
   meal_log_recent: zodToJsonSchema(MealLogRecentInputSchema),
   profile_get: zodToJsonSchema(ProfileGetInputSchema),
+  shopping_list_get: zodToJsonSchema(ShoppingListGetInputSchema),
   working_context_patch: zodToJsonSchema(WorkingContextPatchInputSchema),
   inventory_propose_add: zodToJsonSchema(InventoryProposeAddInputSchema),
   inventory_propose_adjust: zodToJsonSchema(InventoryProposeAdjustInputSchema),
@@ -135,4 +140,5 @@ export const AGENT_TOOL_JSON_SCHEMAS: Record<
   meal_log_propose_record: zodToJsonSchema(MealLogProposeRecordInputSchema),
   meal_propose_adopt: zodToJsonSchema(MealProposeAdoptInputSchema),
   profile_propose_update: zodToJsonSchema(ProfileProposeUpdateInputSchema),
+  shopping_list_propose_add: zodToJsonSchema(ShoppingListProposeAddInputSchema),
 };

@@ -8,6 +8,7 @@ import {
   type AuthLoginInput,
   type AuthRegisterInput,
   type AuthStatusView,
+  type ClearPurchasedShoppingListOutput,
   type ConfirmIntakeDraftInput,
   type ConfirmIntakeDraftOutput,
   type ContextSummary,
@@ -15,6 +16,7 @@ import {
   type CreateInventoryItemInput,
   type CreateInviteInput,
   type CreateMealLogInput,
+  type CreateShoppingListItemInput,
   type DecidePendingActionInput,
   type DecidePendingActionOutput,
   type ErrorCode,
@@ -23,6 +25,7 @@ import {
   type InviteCode,
   type ListConversationsQuery,
   type ListInventoryQuery,
+  type ListShoppingListQuery,
   type MealLog,
   type Message,
   type PatchWorkingContextInput,
@@ -32,9 +35,14 @@ import {
   type PurgeReceiptsOutput,
   type ReceiptSourceType,
   type ReceiptStorageStats,
+  type ReminderSettingsView,
+  type ShoppingListItem,
+  type TestReminderOutput,
   type UpdateConversationInput,
   type UpdateInventoryItemInput,
   type UpdateProviderSettingsInput,
+  type UpdateReminderSettingsInput,
+  type UpdateShoppingListItemInput,
   type UpdateUserProfileInput,
   type UserProfile,
   type WorkingContext,
@@ -590,6 +598,89 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
+    });
+  },
+
+  async listShoppingList(
+    query: ListShoppingListQuery = {},
+  ): Promise<ShoppingListItem[]> {
+    const params = new URLSearchParams();
+    if (query.status) params.set("status", query.status);
+    if (query.query) params.set("query", query.query);
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    const qs = params.toString();
+    const res = await requestJson<{ items: ShoppingListItem[] }>(
+      `/api/v1/shopping-list${qs ? `?${qs}` : ""}`,
+    );
+    return res.items;
+  },
+
+  addShoppingListItem(
+    input: CreateShoppingListItemInput,
+  ): Promise<{ item: ShoppingListItem; merged: boolean }> {
+    return requestJson<{ item: ShoppingListItem; merged: boolean }>(
+      "/api/v1/shopping-list",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  async updateShoppingListItem(
+    id: string,
+    input: UpdateShoppingListItemInput,
+  ): Promise<ShoppingListItem> {
+    const res = await requestJson<{ item: ShoppingListItem }>(
+      `/api/v1/shopping-list/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    return res.item;
+  },
+
+  async deleteShoppingListItem(id: string): Promise<void> {
+    await requestJson<{ deleted: boolean }>(
+      `/api/v1/shopping-list/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  clearPurchasedShoppingList(): Promise<ClearPurchasedShoppingListOutput> {
+    return requestJson<ClearPurchasedShoppingListOutput>(
+      "/api/v1/shopping-list/clear-purchased",
+      { method: "POST" },
+    );
+  },
+
+  async getReminderSettings(): Promise<ReminderSettingsView> {
+    const res = await requestJson<{ settings: ReminderSettingsView }>(
+      "/api/v1/settings/reminders",
+    );
+    return res.settings;
+  },
+
+  async updateReminderSettings(
+    input: UpdateReminderSettingsInput,
+  ): Promise<ReminderSettingsView> {
+    const res = await requestJson<{ settings: ReminderSettingsView }>(
+      "/api/v1/settings/reminders",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    return res.settings;
+  },
+
+  sendTestReminder(): Promise<TestReminderOutput> {
+    return requestJson<TestReminderOutput>("/api/v1/settings/reminders/test", {
+      method: "POST",
     });
   },
 };
