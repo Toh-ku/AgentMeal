@@ -1,6 +1,6 @@
 # 02. 架构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)。
 
 ## 1. 系统分层与数据流
 
@@ -50,7 +50,7 @@ flowchart TB
 1. `apps/web` 选择单张或分段多张（最多 4 张）小票/订单截图后，优先经浏览器原生 `createImageBitmap` / `<canvas>` 执行本地预压缩（长边上限 `2048px`、JPEG `0.85`，失败透明回退原图），再上传至 `apps/server`（服务端依然执行逐张魔数校验、总大小 `<= 10MB` 与请求体 `11MB` 上限）。
 2. `packages/core/intake` 对全部上传原图逐张计算 SHA-256 哈希检查疑似重复上传，经 `ImageStore` 保存并经 `intake_draft_images` 关联表全部绑定到同一草稿，由 `VisionIntakeProvider.extractReceipt()` 将全部图片按序传入同一轮多模态请求联合识别并去除衔接处重复项。
 3. VLM 输出经 `packages/protocol` Zod Schema 严格校验与字段标准化（去噪非食品项、补全默认存储位置与预估保质期建议），生成状态为 `pending_review` 的 `IntakeDraft`。解析失败时标记为 `failed` 并允许人工手动录入，绝不静默写库。
-4. 用户在 Web 界面勾选、修改数量/名称/保质期后提交确认；`intake` 在单次 SQLite 事务内按**购买批次独立新增** `InventoryItem`（每条保留自身 `purchasedAt`、`expiresAt` 与来源草稿 ID，不做跨批次静默合并，以便按先到期先吃 FEFO 精准追踪临期）、更新草稿状态为 `confirmed` 并写入 `AuditEvent`。
+4. 用户在 Web 界面勾选、修改数量/名称/保质期后提交确认；`intake` 在单次 SQLite 事务内按**购买批次独立新增** `InventoryItem`（每条保留自身 `purchasedAt`、`expiresAt` 与来源草稿 ID，不做跨批次静默合并，以便按先到期先吃 FEFO 精准追踪临期）、按确定性标准化名称匹配并自动核销当前状态为 `pending` 的 `ShoppingListItem`（标为 `purchased` 并关联 `linkedDraftId`）、更新草稿状态为 `confirmed` 并写入 `AuditEvent`。
 
 ### 核心主路径 B：Agent 对话推荐与上下文闭环
 
@@ -75,7 +75,7 @@ flowchart LR
 ```
 
 - **模型凭据与配额解析顺序：** 租户发起对话或小票识别前，优先读取 `<DATA_DIR>/users/<userId>/secrets.json`（若用户配置了个人 BYOK Key，直接走个人 Key 且不扣共享配额）；否则在完成本地前置校验（会话锁、图片大小/魔数与有效 Key）后，先经 `control.db` 按配置时区（默认 `Asia/Shanghai`）原子预留当日 `chat` 或 `vision` 配额；若上游模型失败/超时且未产出有效结果则自动补偿回滚。
-- **租户池引用计数与优雅停机：** `TenantRuntimePool` 为每笔在途请求签发租约（`inFlight` 引用计数），被 LRU 挤出、空闲回收或管理员禁用时延迟关闭活跃 SQLite 连接，待在途请求归零后释放；`apps/server` 收到 `SIGINT` / `SIGTERM` 后拒绝新业务请求（`503 SERVICE_UNAVAILABLE`）、中止活跃 SSE 并排空在途租约后再安全关库，同时由后台定时器每 5 分钟清理空闲租户、过期会话及（按可选 `AGENTMEAL_RECEIPT_RETENTION_DAYS`）超期已确认/已取消小票原图。
+- **租户池引用计数与优雅停机：** `TenantRuntimePool` 为每笔在途请求签发租约（`inFlight` 引用计数），被 LRU 挤出、空闲回收或管理员禁用时延迟关闭活跃 SQLite 连接，待在途请求归零后释放；`apps/server` 收到 `SIGINT` / `SIGTERM` 后拒绝新业务请求（`503 SERVICE_UNAVAILABLE`）、中止活跃 SSE 并排空在途租约后再安全关库，同时由后台定时器每 5 分钟清理空闲租户、过期会话、（按可选 `AGENTMEAL_RECEIPT_RETENTION_DAYS`）超期已确认/已取消小票原图，并为启用临期推送的租户执行每日一次幂等的本地临期 Webhook 巡检（不调用外部模型）。
 - **首位管理员初始化：** 通过环境变量（`AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD`）或初始化命令创建首位管理员账号，管理员登录即可使用全部饮食功能并进入管理后台签发邀请码。
 
 ## 2. 进程与运行单元
@@ -122,6 +122,8 @@ packages/
 | `GET /api/v1/intake-drafts/:id` | 获取草稿详情与解析明细 | 返回原始识别字段、置信度与标准化建议 |
 | `POST /api/v1/intake-drafts/:id/confirm` | 提交用户勾选/修改后的草稿并确认入库 | 单事务写入库存并标记 `confirmed`，幂等 |
 | `GET / POST / PATCH / DELETE /api/v1/inventory` | 食材库存列表、筛选、手动新增、编辑与核销 | 支持按存储位置、状态与临期天数过滤 |
+| `GET / POST / PATCH / DELETE /api/v1/shopping-list`、`POST /api/v1/shopping-list/clear-purchased` | 采购待买清单管理、勾选/恢复与清理已购项 | 租户隔离；支持与小票确认入库单事务自动核销联动 |
+| `GET / PUT /api/v1/settings/reminders`、`POST /api/v1/settings/reminders/test` | 配置当前用户的临期 Webhook 轻推送并触发测试发送 | Webhook URL/Secret 存租户 `secrets.json` 永不明文回传；强制 SSRF 校验与测试防刷限流 |
 | `GET / PUT /api/v1/profile` | 读取与更新用户画像（过敏原、忌口、厨具、常备调料与首次新手引导状态） | 过敏原变更与首次引导完成写入审计事件；支持通过 `completeOnboarding` 幂等完成或重置引导 |
 | `GET / POST / DELETE /api/v1/meal-logs` | 查询、手动补录或撤销近期餐食记录 | 供近期去重与历史复盘 |
 | `GET / POST /api/v1/conversations`、`PATCH / DELETE /api/v1/conversations/:id` | 创建、列出（支持过滤归档）、重命名、归档/取消归档与删除对话会话 | 自动初始化空 `WorkingContext`；首轮发送消息后按对话内容自动回写默认标题；删除时级联清理消息、工作记忆、摘要与待确认动作 |
@@ -141,9 +143,9 @@ packages/
 | 路径 / 存储介质 | 存放内容 | 生命周期与权限 |
 | --- | --- | --- |
 | `<DATA_DIR>/control.db` | 控制面表：`users`、`sessions`、`invite_codes`、`quota_usage_daily`、`admin_audit_events` | 版本化单向 SQL 迁移；密码仅存 `scrypt` 盐哈希，会话仅存 `SHA-256` 哈希 |
-| `<DATA_DIR>/users/<userId>/agentmeal.db` | 该用户独占的 12 张业务主表：`inventory_items`、`receipt_images`、`intake_drafts`、`intake_draft_items`、`user_profiles`、`meal_logs`、`conversations`、`messages`、`working_contexts`、`context_summaries`、`pending_actions`、`audit_events` | Node 22+ 内置 `node:sqlite`（WAL + 外键）；由 `TenantRuntimePool` 按 LRU 懒加载并空闲关闭 |
+| `<DATA_DIR>/users/<userId>/agentmeal.db` | 该用户独占的 14 张业务主表：`inventory_items`、`receipt_images`、`intake_drafts`、`intake_draft_items`、`intake_draft_images`、`user_profiles`、`meal_logs`、`conversations`、`messages`、`working_contexts`、`context_summaries`、`pending_actions`、`shopping_list_items`、`reminder_settings`、`audit_events` | Node 22+ 内置 `node:sqlite`（WAL + 外键）；由 `TenantRuntimePool` 按 LRU 懒加载并空闲关闭 |
 | `<DATA_DIR>/users/<userId>/receipts/<yyyy-mm>/<id>.<ext>` | 该用户上传的小票/订单截图原图 | 仅服务端按归一化白名单路径读写；支持一键或按天数清理已确认原图而不影响库存 |
-| `<DATA_DIR>/secrets.json` 与 `<DATA_DIR>/users/<userId>/secrets.json` | 管理员共享模型 API Key / 用户个人 BYOK Key | 独立于 SQLite 与普通配置（POSIX `0600`），采用临时文件 + `fsync` + 原子 `rename` 写入，支持可选 `AGENTMEAL_SECRETS_MASTER_KEY`（AES-256-GCM 静态加密），严禁写入数据库或前端存储 |
+| `<DATA_DIR>/secrets.json` 与 `<DATA_DIR>/users/<userId>/secrets.json` | 管理员共享模型 API Key / 用户个人 BYOK Key 与可选临期 Webhook URL/Secret | 独立于 SQLite 与普通配置（POSIX `0600`），采用临时文件 + `fsync` + 原子 `rename` 写入，支持可选 `AGENTMEAL_SECRETS_MASTER_KEY`（AES-256-GCM 静态加密），严禁写入数据库或前端存储 |
 | `<DATA_DIR>/logs/server.log*` | 脱敏 JSONL 运行日志 | 统一经 `redact()` 写入，单文件 10MB、最多保留 5 份轮转 |
 
 ## 6. 性能、成本与资源约束

@@ -1,6 +1,6 @@
 # 05. Agent 编排与上下文管理规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0011](../adr/0011-llm-context-summarizer-with-deterministic-fallback.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0011](../adr/0011-llm-context-summarizer-with-deterministic-fallback.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)。
 
 AgentMeal 的核心不是把用户提问直接透传给大模型的纯问答外壳，而是一个**拥有显式状态、分层记忆、受控工具调用与写前确认门禁的饮食决策 Agent**。本规范定义上下文拼装、工具契约、推理循环与上下文压缩的精确行为。
 
@@ -70,7 +70,9 @@ flowchart LR
 | `inventory_list_expiring` | Read | 查询指定天数内临期或已过期食材 | `{ withinDays: number, includeExpired?: boolean }` | 无副作用，直接执行 |
 | `meal_log_recent` | Read | 查询近 N 天餐食记录（含菜名、食材、反馈） | `{ days: number, limit?: number }` | 无副作用，直接执行 |
 | `profile_get` | Read | 读取完整用户画像（含全部常备调料与厨具） | `{}` | 无副作用，直接执行 |
+| `shopping_list_get` | Read | 查询当前用户的采购待买清单（默认 `pending`） | `{ status?, limit? }` | 无副作用，直接执行 |
 | `working_context_patch` | SessionWrite | 增量更新当前会话的当餐约束与候选菜品状态 | `{ mealSlot?, maxPrepMinutes?, addExclusions?, removeExclusions?, upsertCandidates?, ... }` | 仅修改当前会话 `WorkingContext`，可直接在 UI 撤销，无需二次弹窗 |
+| `shopping_list_propose_add` | MutateProposal | 对话中缺少配料或低库存需补货时，提议批量加入采购待买清单 | `{ items: Array<{ name, category?, quantity?, unit?, notes? }>, reason? }` | **不直接写清单**；生成 `shopping_list_add` `PendingAction`，受过敏原硬拦截保护，确认后去重入表 |
 | `inventory_propose_add` | MutateProposal | 用户口述无小票买菜或冷启动批量补录食材时，提议按批次新增库存 | `{ items: Array<{ name, category?, quantity, unit, location?, estimatedShelfLifeDays?, expiresAt?, notes? }>, reason? }` | **不直接写库存**；生成 `inventory_add` `PendingAction`，支持确认前微调后单事务入库 |
 | `inventory_propose_adjust` | MutateProposal | 用户盘点剩余量、标为偏少/用完或报损丢弃时，针对已核实 `itemId` 提议调整库存 | `{ items: Array<{ itemId, itemName?, setQuantity?, status?, notes?, reason }>, summary? }` | **不直接写库存**；生成 `inventory_adjust` `PendingAction`，目标不存在时安全跳过 |
 | `inventory_propose_consume` | MutateProposal | 在用户决定做某道菜后，提议扣减对应食材数量或标记已用完 | `{ items: Array<{ itemId, deltaQty?, markConsumed?, reason }>, mealTitle? }` | **不直接写库存**；生成 `PendingAction`，待用户点确认后事务扣减 |

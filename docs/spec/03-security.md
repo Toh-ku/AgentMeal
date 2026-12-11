@@ -1,6 +1,6 @@
 # 03. 安全与信任边界
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)。
 
 AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收货地址、手机号、支付尾号等隐私信息）、外部大模型 API Key 以及直接关联饮食安全的过敏原信息，同时允许 Agent 通过 Tool 提出状态变更。因此必须在入口、模型输出、文件系统与外部副作用之间划定不可绕过的硬边界。
 
@@ -14,6 +14,7 @@ AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收
 | 外部 VLM / LLM 返回 → `packages/core` | 外部模型返回（包括小票 JSON、Tool Call 参数、摘要 JSON 与自然语言回复）**一律视为不可信输入**，必须经 Zod Schema 严格校验；VLM 小票识别结果只落为 `IntakeDraft`，模型发起的持久写操作只落为 `PendingAction`；解析失败或触发过敏原红线时走安全降级，绝不自动放行。 |
 | `packages/core` → 本地文件系统 / SQLite | 图片存储路径使用服务生成的 UUID 与白名单扩展名（`.jpg`/`.png`/`.webp`），禁止拼接用户输入文件名，执行路径归一化防目录穿越；所有状态变更在 SQLite 事务内完成，使用参数化查询杜绝 SQL 注入。 |
 | 小票/订单截图隐私 → 数据库 / 日志 / Prompt | VLM 提取 Prompt 明确指令**丢弃**收货人姓名、手机号、详细地址、支付账号与商户流水号，仅提取食品条目与购买日期；业务表不设个人隐私字段；支持在 `IntakeDraft` 确认后一键或按策略自动清理原图文件。 |
+| `apps/server` → 用户自定义外部 Webhook | 强制经 `WebhookUrlGuard` 执行保存前与发信前双重 SSRF 校验：默认仅允许 `https://`、禁止内嵌凭证与本地域名、强制解析目标全部 IPv4/IPv6 并拦截回环/私网/链路本地/云元数据段、禁用 3xx 重定向（`redirect: "error"`）、硬超时 `8s`；Webhook URL 与可选鉴权 Secret 隔离存入 `<DATA_DIR>/users/<userId>/secrets.json`，绝不写入 SQLite/日志或明文回传前端；推送正文仅含脱敏临期食材摘要。 |
 
 ## 2. 密钥与敏感数据
 
@@ -34,6 +35,7 @@ AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收
 | `apps/server` 在流式对话或确认动作途中异常退出 | SQLite 事务保证原子性，未提交事务自动回滚；草稿与 `PendingAction` 状态在重启后仍保持一致；重启后前端重发确认请求受幂等键保护不重复扣减库存。 |
 | 外部模型网络断开、超时、配额耗尽或超出用户每日共享配额 | 对话与视觉调用均受服务端硬超时保护（默认 `90s` / `60s`，超时返回 `MODEL_TIMEOUT` / `VLM_TIMEOUT`）；未产出有效结果的上游失败自动回滚本次预留的共享配额；超配额时清晰引导按配置时区次日重置或填写个人 BYOK Key；本地库存、手动入库、画像与餐史保持 100% 可用。 |
 | 管理员禁用某用户账号或会话过期 | 立即吊销该用户所有活跃会话并释放其租户句柄，后续请求统一返回 `401 UNAUTHORIZED` 或 `403 FORBIDDEN`，其独立目录数据保留待管理员按需导出或清理。 |
+| 临期 Webhook 目标命中私网/重定向或外网不可达 | 命中 SSRF 规则时直接阻断返回 `SSRF_BLOCKED` 且绝不发出内网请求；外网超时/失败仅将脱敏错误摘要写入 `reminder_settings.last_error` 与审计事件，不影响当日主服务与其他租户巡检。 |
 
 ## 4. 审计与日志
 

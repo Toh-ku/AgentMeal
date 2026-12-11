@@ -1,8 +1,8 @@
 # 00. 基线（Baseline）
 
-- 基线版本：0.3.1
-- 状态：已冻结（Frozen）。已于 2026-12-09 经维护者演进至 0.3.1（累计完成 M0–M9）；任何对已冻结决策或默认铁律的修改，必须先新增 ADR 并递增基线版本号。
-- 日期：2026-12-09
+- 基线版本：0.4.0
+- 状态：已冻结（Frozen）。已于 2026-12-11 经维护者演进至 0.4.0（接受 ADR 0019–0020，启动 M10）；任何对已冻结决策或默认铁律的修改，必须先新增 ADR 并递增基线版本号。
+- 日期：2026-12-11
 
 ## 什么是基线
 
@@ -27,7 +27,7 @@
 在没有新 ADR 推翻之前，以下默认约束始终成立：
 
 1. **运行形态与统一部署边界：** 统一为 **单进程多用户自托管架构**（正式移除 v0.1.0 的单机免登录模式与 `--lan` 局域网口令模式）：单进程 `apps/server` 始终绑定本机回环 `127.0.0.1:3000`，由 Cloudflare Tunnel 接管自有域名与公网 HTTPS 终止；通过中心控制面 `control.db` 管理账号、会话、邀请码与共享配额，每位用户独占物理隔离目录 `<DATA_DIR>/users/<userId>/`（见 [ADR 0006](../adr/0006-single-process-tenant-per-directory-multi-user.md) 与 [03-security.md](03-security.md)）。
-2. **安全失败与人工确认门禁：** 外部 VLM / LLM 输出一律视为不可信数据，必须经过严格 Schema 校验；小票/截图识别结果先落为「入库草稿（`IntakeDraft`）」，Agent 发起的库存增补/盘点/扣减、餐食记录、单事务采纳（`meal_adopt`）与画像修改先落为「待确认动作（`PendingAction`）」，未经用户显式确认绝不静默写入正式状态（见 [ADR 0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[ADR 0004](../adr/0004-four-layer-context-and-tool-gate.md)、[ADR 0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md) 与 [ADR 0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)）。
+2. **安全失败与人工确认门禁：** 外部 VLM / LLM 输出一律视为不可信数据，必须经过严格 Schema 校验；小票/截图识别结果先落为「入库草稿（`IntakeDraft`）」，Agent 发起的库存增补/盘点/扣减、餐食记录、单事务采纳（`meal_adopt`）、采购清单加购（`shopping_list_add`）与画像修改先落为「待确认动作（`PendingAction`）」，未经用户显式确认绝不静默写入正式状态（见 [ADR 0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[ADR 0004](../adr/0004-four-layer-context-and-tool-gate.md)、[ADR 0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[ADR 0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md) 与 [ADR 0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)）。
 3. **技术栈与运行环境：** 采用 TypeScript 全栈 Monorepo（Node.js >= 22 LTS、pnpm workspace、严格类型模式 `strict: true`），前后端共享 `packages/protocol` 契约与 Zod Schema，主存储使用 SQLite（见 [ADR 0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)）。
 4. **核心架构边界：** `packages/core` 核心领域层与上下文管理引擎不依赖任何 Web UI、HTTP 框架、具体 SQLite 驱动或特定厂商模型 SDK，必须可脱离浏览器与真实外网 API 独立运行测试；Agent Loop 与多厂商模型运行时默认基于 Pi SDK（`@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`）封装在 `packages/adapters/pi` 中（见 [ADR 0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)）。
 5. **上下文驱动而非纯问答：** Agent 必须通过四层上下文管理（静态红线、持久化记忆摘要、当餐工作记忆、滑动窗口 + 滚动压缩 + 按需 Tool 取数）运作，严禁将全量数据库内容硬塞入 Prompt（见 [05-agent-context.md](05-agent-context.md)）。
@@ -47,3 +47,4 @@
 | 0.2.2 | 2026-12-07 | M7（P1 质量与运维治理） | 接受 0011–0013 |
 | 0.3.0 | 2026-12-08 | M8（饮食闭环体验升级） | 接受 0015–0016；拒绝 0014 |
 | 0.3.1 | 2026-12-09 | M9（新手引导与多图入库） | 接受 0017–0018 |
+| 0.4.0 | 2026-12-11 | M10（采购清单核销联动与临期 Webhook 轻推送） | 接受 0019–0020 |

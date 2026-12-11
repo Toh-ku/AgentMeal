@@ -26,3 +26,5 @@
 | [0016](0016-adopt-atomic-meal-adopt-composite-action.md) | 采纳菜品并扣库存采用单事务复合动作 meal_adopt | 03, 05 | Accepted |
 | [0017](0017-first-run-user-onboarding-in-profile.md) | 首次使用新手引导采用租户画像持久化与非阻塞三步内联向导 | 01, 02, 03 | Accepted |
 | [0018](0018-client-receipt-precompression-and-multi-image-merge.md) | 客户端小票预压缩与服务端多图合并入库草稿 | 01, 02, 03 | Accepted |
+| [0019](0019-shopping-list-and-receipt-reconciliation.md) | 采购清单与小票入库自动核销联动 | 01, 02, 03, 05 | Accepted |
+| [0020](0020-expiring-webhook-reminder-and-ssrf-guard.md) | 临期食材可选 Webhook 轻推送与出站 SSRF 防护 | 01, 02, 03 | Accepted |

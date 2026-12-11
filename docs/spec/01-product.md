@@ -1,6 +1,6 @@
 # 01. 产品规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)。
 
 ## 1. 要解决的问题
 
@@ -34,6 +34,7 @@ AgentMeal 是一款**本地优先（Local-first）的食材管理与饮食决策
 | G6 | v2 | **终端免部署 Web/PWA 客户端：** 受邀用户打开域名链接（可添加到手机主屏），凭邀请码自助注册登录后即可直接使用，零本地环境安装；首次进入提供非阻塞、可跳过的 3 步新手引导，帮助快速完成过敏原/厨具/常备调料冷启动建档并理解入库与确认门禁。 |
 | G7 | v2 | **物理隔离的多用户数据与共享配额：** 每位用户数据独立隔离互不可见；普通用户默认使用管理员共享模型额度（有每日限额保护），亦可在设置页填写个人 API Key（BYOK）解除共享配额限制。 |
 | G8 | v2 | **管理员轻运维面板：** 管理员在 Web 后台一键生成/吊销邀请码、查看用户列表与磁盘占用、启停账号、调整单人每日配额与配置共享模型 Key。 |
+| G9 | v0.4 | **采购核销与临期主动触达闭环：** 支持从低库存或对话待确认提案加入「待买清单」，拍小票确认入库时自动划掉已购待买项（可一键恢复）；支持用户按需配置轻量 Webhook（飞书/企微/Bark/ntfy/通用 JSON），仅在有临期食材时每日主动提醒一次。 |
 
 ## 5. 非目标（Non-goals）
 
