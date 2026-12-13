@@ -318,6 +318,19 @@ export class InMemoryIntakeDraftRepository implements IntakeDraftRepository {
     return structuredClone(updated);
   }
 
+  deleteReceiptImage(id: string): boolean {
+    return this.db.receiptImages.delete(id);
+  }
+
+  listOrphanReceiptImages(olderThanIso: string): ReceiptImage[] {
+    return this.listReceiptImages().filter(
+      (img) =>
+        img.purgedAt === null &&
+        img.createdAt <= olderThanIso &&
+        !this.findLatestDraftByReceiptImageId(img.id),
+    );
+  }
+
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null {
     const matches = [...this.db.intakeDrafts.values()]
       .filter(

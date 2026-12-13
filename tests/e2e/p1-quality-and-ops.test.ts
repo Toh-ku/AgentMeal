@@ -376,4 +376,209 @@ describe("P1 Quality & Ops Governance E2E (ADR 0011-0013)", () => {
     );
     expect(purgeAudit?.actor).toBe("system");
   });
+
+  it("E2E-ORPHAN-RECEIPT-AND-STORAGE-QUOTA: enforces per-user receipt quota, rolls back partial multi-image failures, cleans >24h orphans + empty month dirs, expires pending_actions, and prunes old audits", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-e2e-orphan-"));
+    const clock = new FakeClock("2026-12-13T10:00:00.000Z");
+
+    const ctx = await createAuthenticatedServer({
+      dataDir: dir,
+      maxUserReceiptBytes: 50, // tightly bounded for deterministic quota test
+      auditRetentionDays: 30,
+      visionProvider: new FakeVisionIntakeProvider(),
+      clock,
+      ids: new SequentialIdGenerator(),
+    });
+    cleanups.push(() => {
+      ctx.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    // 1. Partial multi-image failure (2nd file invalid) rolls back 1st image completely
+    const badForm = new FormData();
+    const validImg = new Uint8Array(SAMPLE_JPEG_BYTES);
+    const badImg = new Uint8Array([0x00, 0x01, 0x02, 0x03]); // invalid magic bytes
+    badForm.append("files", new File([validImg], "p1.jpg", { type: "image/jpeg" }));
+    badForm.append("files", new File([badImg], "p2.jpg", { type: "image/jpeg" }));
+    const badRes = await ctx.request("/api/v1/intake-drafts/from-image", {
+      method: "POST",
+      body: badForm,
+    });
+    expect(badRes.status).toBe(415);
+
+    const afterRollbackCount = ctx.ctx.sqlite
+      .prepareCached("SELECT COUNT(*) AS c FROM receipt_images WHERE user_id = ?")
+      .get(ctx.user.id) as { c: number };
+    expect(afterRollbackCount.c).toBe(0);
+    const filesOnDiskAfterRollback = await ctx.ctx.tenantScope
+      .getImageStore()
+      .listStoredImages();
+    expect(filesOnDiskAfterRollback).toHaveLength(0);
+
+    // 2. Per-user receipt storage quota: upload 30-byte JPEG -> succeeds; second 30-byte JPEG -> 413 PAYLOAD_TOO_LARGE
+    const makeUniqueJpeg = (tag: string) => {
+      const tagBytes = new TextEncoder().encode(tag);
+      const out = new Uint8Array(SAMPLE_JPEG_BYTES.length + tagBytes.length);
+      out.set(SAMPLE_JPEG_BYTES, 0);
+      out.set(tagBytes, SAMPLE_JPEG_BYTES.length);
+      return out;
+    };
+
+    const form1 = new FormData();
+    form1.append(
+      "file",
+      new File([makeUniqueJpeg("quota-one-1234567")], "q1.jpg", {
+        type: "image/jpeg",
+      }),
+    );
+    const up1 = await ctx.request("/api/v1/intake-drafts/from-image", {
+      method: "POST",
+      body: form1,
+    });
+    expect(up1.status).toBe(201);
+    const { draft: draft1 } = (await up1.json()) as { draft: IntakeDraft };
+
+    const form2 = new FormData();
+    form2.append(
+      "file",
+      new File([makeUniqueJpeg("quota-two-1234567")], "q2.jpg", {
+        type: "image/jpeg",
+      }),
+    );
+    const up2 = await ctx.request("/api/v1/intake-drafts/from-image", {
+      method: "POST",
+      body: form2,
+    });
+    expect(up2.status).toBe(413);
+    const err2 = (await up2.json()) as { error: { code: string } };
+    expect(err2.error.code).toBe("PAYLOAD_TOO_LARGE");
+
+    // Confirm draft1 and purge -> frees quota -> second upload now succeeds!
+    const confirmRes = await ctx.request(`/api/v1/intake-drafts/${draft1.id}/confirm`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        items: draft1.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          quantity: item.quantity,
+          unit: item.unit,
+          location: item.location,
+          expiresAt: item.expiresAt,
+          selected: item.isFood,
+        })),
+      }),
+    });
+    expect(confirmRes.status).toBe(200);
+    const purgeRes = await ctx.request("/api/v1/privacy/receipts/purge", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(purgeRes.status).toBe(200);
+
+    const form3 = new FormData();
+    form3.append(
+      "file",
+      new File([makeUniqueJpeg("quota-three-12345")], "q3.jpg", {
+        type: "image/jpeg",
+      }),
+    );
+    const up3 = await ctx.request("/api/v1/intake-drafts/from-image", {
+      method: "POST",
+      body: form3,
+    });
+    expect(up3.status).toBe(201);
+
+    // 3. Orphan cleanup (>24h DB orphan + >24h disk orphan cleaned & empty month dir removed; <24h orphan protected)
+    const oldMonthDir = path.join(dir, "receipts", "2026-10");
+    fs.mkdirSync(oldMonthDir, { recursive: true });
+    const oldDbOrphanPath = path.join(oldMonthDir, "img_db_orphan_old.jpg");
+    fs.writeFileSync(oldDbOrphanPath, SAMPLE_JPEG_BYTES);
+    const oldDiskOrphanPath = path.join(oldMonthDir, "img_disk_orphan_old.jpg");
+    fs.writeFileSync(oldDiskOrphanPath, SAMPLE_JPEG_BYTES);
+    const oldMtime = new Date("2026-12-10T00:00:00.000Z");
+    fs.utimesSync(oldDiskOrphanPath, oldMtime, oldMtime);
+
+    const freshMonthDir = path.join(dir, "receipts", "2026-12");
+    fs.mkdirSync(freshMonthDir, { recursive: true });
+    const freshDbOrphanPath = path.join(freshMonthDir, "img_db_orphan_fresh.jpg");
+    fs.writeFileSync(freshDbOrphanPath, SAMPLE_JPEG_BYTES);
+
+    ctx.ctx.sqlite
+      .prepareCached(
+        `INSERT INTO receipt_images (id, user_id, sha256, source_type, mime_type, size_bytes, relative_path, created_at, purged_at)
+         VALUES (?, ?, ?, 'receipt_photo', 'image/jpeg', ?, ?, ?, NULL)`,
+      )
+      .run(
+        "img_db_orphan_old",
+        ctx.user.id,
+        "1".repeat(64),
+        SAMPLE_JPEG_BYTES.byteLength,
+        "2026-10/img_db_orphan_old.jpg",
+        "2026-12-10T00:00:00.000Z",
+      );
+    ctx.ctx.sqlite
+      .prepareCached(
+        `INSERT INTO receipt_images (id, user_id, sha256, source_type, mime_type, size_bytes, relative_path, created_at, purged_at)
+         VALUES (?, ?, ?, 'receipt_photo', 'image/jpeg', ?, ?, ?, NULL)`,
+      )
+      .run(
+        "img_db_orphan_fresh",
+        ctx.user.id,
+        "2".repeat(64),
+        SAMPLE_JPEG_BYTES.byteLength,
+        "2026-12/img_db_orphan_fresh.jpg",
+        "2026-12-13T05:00:00.000Z",
+      );
+
+    // 4. Seed expired pending_action + old audit_events + old admin_audit_events + old quota_usage_daily
+    const { conversation: conv } = ctx.tenant.conversationService.createConversation({
+      title: "清理测试",
+    });
+    ctx.ctx.sqlite
+      .prepareCached(
+        `INSERT INTO pending_actions (id, user_id, conversation_id, action_type, status, title, payload_json, result_json, created_at, expires_at, decided_at)
+         VALUES ('pa_stale', ?, ?, 'inventory_add', 'pending', 'stale', '{}', NULL, '2026-12-10T00:00:00.000Z', '2026-12-11T00:00:00.000Z', NULL)`,
+      )
+      .run(ctx.user.id, conv.id);
+    ctx.ctx.sqlite
+      .prepareCached(
+        `INSERT INTO audit_events (id, user_id, event_type, actor, entity_type, entity_id, payload_json, created_at)
+         VALUES ('aud_ancient', ?, 'test.old', 'system', 'Test', NULL, '{}', '2026-10-01T00:00:00.000Z')`,
+      )
+      .run(ctx.user.id);
+    ctx.ctx.sqlite
+      .prepareCached(
+        `INSERT INTO admin_audit_events (id, event_type, actor, entity_type, entity_id, payload_json, created_at)
+         VALUES ('aaud_ancient', 'admin.old', 'user', 'Test', NULL, '{}', '2026-10-01T00:00:00.000Z')`,
+      )
+      .run();
+    ctx.ctx.sqlite
+      .prepareCached(
+        `INSERT INTO quota_usage_daily (user_id, usage_date, chat_count, vision_count)
+         VALUES (?, '2026-10-01', 5, 2)`,
+      )
+      .run(ctx.user.id);
+
+    const sweep = await ctx.ctx.runMaintenanceSweep();
+    expect(sweep.purgedOrphanReceipts).toBe(2);
+    expect(sweep.expiredPendingActions).toBe(1);
+    expect(sweep.prunedAuditEvents).toBeGreaterThanOrEqual(1);
+    expect(sweep.prunedAdminAudits).toBeGreaterThanOrEqual(1);
+    expect(sweep.prunedQuotaRows).toBe(1);
+
+    // >24h orphans & empty 2026-10 dir removed; <24h orphan strictly protected!
+    expect(fs.existsSync(oldDbOrphanPath)).toBe(false);
+    expect(fs.existsSync(oldDiskOrphanPath)).toBe(false);
+    expect(fs.existsSync(oldMonthDir)).toBe(false);
+    expect(fs.existsSync(freshDbOrphanPath)).toBe(true);
+
+    const stalePa = ctx.ctx.sqlite
+      .prepareCached("SELECT status, decided_at FROM pending_actions WHERE id = 'pa_stale'")
+      .get() as { status: string; decided_at: string | null };
+    expect(stalePa.status).toBe("expired");
+    expect(stalePa.decided_at).toBe("2026-12-13T10:00:00.000Z");
+  });
 });

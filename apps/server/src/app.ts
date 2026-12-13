@@ -86,6 +86,8 @@ export interface CreateServerAppOptions {
   jsonBodyLimitBytes?: number;
   uploadBodyLimitBytes?: number;
   receiptRetentionDays?: number | null;
+  maxUserReceiptBytes?: number;
+  auditRetentionDays?: number | null;
   secretsMasterKey?: string | null;
   previousSecretsMasterKeys?: string | string[] | null;
   authRateLimit?: Partial<RateLimitConfig>;
@@ -118,7 +120,12 @@ export interface ServerAppContext {
   runMaintenanceSweep: () => Promise<{
     skippedReentry: boolean;
     purgedSessions: number;
+    expiredPendingActions: number;
     purgedReceipts: number;
+    purgedOrphanReceipts: number;
+    prunedAuditEvents: number;
+    prunedAdminAudits: number;
+    prunedQuotaRows: number;
     remindersSent: number;
   }>;
   beginShutdown: (graceMs?: number) => Promise<void>;
@@ -210,6 +217,17 @@ export function createServerApp(
     sqlite,
   );
 
+  const envMaxReceiptBytesRaw =
+    process.env.AGENTMEAL_MAX_USER_RECEIPT_BYTES?.trim();
+  const envMaxReceiptBytes =
+    envMaxReceiptBytesRaw &&
+    Number.isFinite(Number(envMaxReceiptBytesRaw)) &&
+    Number(envMaxReceiptBytesRaw) > 0
+      ? Math.floor(Number(envMaxReceiptBytesRaw))
+      : undefined;
+  const maxUserReceiptBytes =
+    options.maxUserReceiptBytes ?? envMaxReceiptBytes;
+
   const tenantScope = new TenantScopeManager({
     dataDir: options.dataDir,
     sqlite,
@@ -231,6 +249,7 @@ export function createServerApp(
     contextSummarizer: options.contextSummarizer,
     compactionConfig: options.compactionConfig,
     webhookSender: options.webhookSender,
+    maxUserReceiptBytes,
     clock,
     ids,
   });
@@ -1165,7 +1184,12 @@ export function createServerApp(
   let sweepInFlight: Promise<{
     skippedReentry: boolean;
     purgedSessions: number;
+    expiredPendingActions: number;
     purgedReceipts: number;
+    purgedOrphanReceipts: number;
+    prunedAuditEvents: number;
+    prunedAdminAudits: number;
+    prunedQuotaRows: number;
     remindersSent: number;
   }> | null = null;
 
@@ -1206,12 +1230,32 @@ export function createServerApp(
       ? options.receiptRetentionDays
       : envRetentionDays;
 
+  const envAuditRetentionRaw =
+    process.env.AGENTMEAL_AUDIT_RETENTION_DAYS?.trim();
+  const envAuditRetentionDays =
+    envAuditRetentionRaw !== undefined &&
+    envAuditRetentionRaw !== "" &&
+    Number.isFinite(Number(envAuditRetentionRaw))
+      ? Math.max(0, Math.floor(Number(envAuditRetentionRaw)))
+      : 180;
+  const auditRetentionDays =
+    options.auditRetentionDays !== undefined
+      ? options.auditRetentionDays === null
+        ? 0
+        : Math.max(0, Math.floor(options.auditRetentionDays))
+      : envAuditRetentionDays;
+
   const runMaintenanceSweep = async () => {
     if (draining || closed || sweepInFlight) {
       return {
         skippedReentry: true,
         purgedSessions: 0,
+        expiredPendingActions: 0,
         purgedReceipts: 0,
+        purgedOrphanReceipts: 0,
+        prunedAuditEvents: 0,
+        prunedAdminAudits: 0,
+        prunedQuotaRows: 0,
         remindersSent: 0,
       };
     }
@@ -1222,7 +1266,9 @@ export function createServerApp(
       const nowIso = now.toISOString();
       const cutoffIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
       const purgedSessions = controlRepo.deleteExpiredSessions(cutoffIso);
+      const expiredPendingActions = controlRepo.expirePendingActions(nowIso);
       let purgedReceipts = 0;
+      let purgedOrphanReceipts = 0;
 
       if (receiptRetentionDays && receiptRetentionDays > 0) {
         const olderThanIso = new Date(
@@ -1250,6 +1296,43 @@ export function createServerApp(
             code: "RECEIPT_RETENTION_PURGED",
             message: `后台保留策略已自动清理超期小票原图`,
             details: { purgedReceipts, retentionDays: receiptRetentionDays },
+          });
+        }
+      }
+
+      // 24h-grace orphan receipt cleanup (DB rows without drafts + unreferenced disk files)
+      const orphanUserIds = controlRepo.listUsersWithOrphanReceipts(cutoffIso);
+      for (const userId of orphanUserIds) {
+        if (draining || closed) break;
+        const res = await tenantScope.withTenant(userId, (tenant) =>
+          tenant.intakeService.purgeOrphanReceiptImages(24),
+        );
+        purgedOrphanReceipts += res.purgedCount;
+      }
+
+      if (!draining && !closed) {
+        const imageStore = tenantScope.getImageStore();
+        const activePaths = controlRepo.listActiveReceiptRelativePaths();
+        const diskFiles = await imageStore.listStoredImages();
+        const orphanDiskCutoffMs = nowMs - 24 * 60 * 60 * 1000;
+        let purgedDiskOrphans = 0;
+        for (const file of diskFiles) {
+          if (draining || closed) break;
+          if (activePaths.has(file.relativePath)) continue;
+          if (file.mtimeMs > orphanDiskCutoffMs) continue;
+          await imageStore.purgeImage(file.relativePath);
+          purgedDiskOrphans += 1;
+        }
+        purgedOrphanReceipts += purgedDiskOrphans;
+        await imageStore.removeEmptyMonthDirs();
+
+        if (purgedOrphanReceipts > 0) {
+          logSink.write({
+            level: "info",
+            timestamp: clock.now().toISOString(),
+            code: "ORPHAN_RECEIPTS_PURGED",
+            message: `后台巡检已清理超过 24 小时的孤儿小票原图`,
+            details: { purgedOrphanReceipts, purgedDiskOrphans },
           });
         }
       }
@@ -1288,7 +1371,31 @@ export function createServerApp(
         });
       }
 
-      if (!draining && !closed && (purgedSessions > 0 || purgedReceipts > 0)) {
+      let prunedAuditEvents = 0;
+      let prunedAdminAudits = 0;
+      let prunedQuotaRows = 0;
+      if (!draining && !closed && auditRetentionDays > 0) {
+        const auditCutoffIso = new Date(
+          nowMs - auditRetentionDays * 24 * 60 * 60 * 1000,
+        ).toISOString();
+        const auditCutoffDate = auditCutoffIso.slice(0, 10);
+        const pruned = controlRepo.pruneOldRetentionRecords({
+          cutoffIso: auditCutoffIso,
+          cutoffDate: auditCutoffDate,
+        });
+        prunedAuditEvents = pruned.deletedAudits;
+        prunedAdminAudits = pruned.deletedAdminAudits;
+        prunedQuotaRows = pruned.deletedQuotaRows;
+      }
+
+      const totalDeleted =
+        purgedSessions +
+        purgedReceipts +
+        purgedOrphanReceipts +
+        prunedAuditEvents +
+        prunedAdminAudits +
+        prunedQuotaRows;
+      if (!draining && !closed && totalDeleted > 0) {
         try {
           sqlite.runIncrementalVacuum(64);
         } catch {
@@ -1299,7 +1406,12 @@ export function createServerApp(
       return {
         skippedReentry: false,
         purgedSessions,
+        expiredPendingActions,
         purgedReceipts,
+        purgedOrphanReceipts,
+        prunedAuditEvents,
+        prunedAdminAudits,
+        prunedQuotaRows,
         remindersSent,
       };
     })();

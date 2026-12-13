@@ -4,10 +4,12 @@ import {
   AppError,
   type ImageStore,
   type SavedImageInfo,
+  type StoredImageFileEntry,
 } from "@agent-meal/core";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const MONTH_DIR_PATTERN = /^\d{4}-\d{2}$/;
 
 export function detectImageMimeFromMagicBytes(
   bytes: Uint8Array,
@@ -108,6 +110,71 @@ export class LocalImageStore implements ImageStore {
   async purgeImage(relativePath: string): Promise<void> {
     const fullPath = this.resolveSafePath(relativePath);
     await fs.rm(fullPath, { force: true });
+  }
+
+  async listStoredImages(): Promise<StoredImageFileEntry[]> {
+    let entries;
+    try {
+      entries = await fs.readdir(this.rootDir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+
+    const out: StoredImageFileEntry[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !MONTH_DIR_PATTERN.test(entry.name)) {
+        continue;
+      }
+      const monthPath = path.join(this.rootDir, entry.name);
+      let files;
+      try {
+        files = await fs.readdir(monthPath, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const file of files) {
+        if (!file.isFile()) continue;
+        const fullFile = path.join(monthPath, file.name);
+        try {
+          const stat = await fs.stat(fullFile);
+          out.push({
+            relativePath: `${entry.name}/${file.name}`,
+            mtimeMs: stat.mtimeMs,
+            sizeBytes: stat.size,
+          });
+        } catch {
+          // Ignore races where file disappeared mid-scan
+        }
+      }
+    }
+    return out;
+  }
+
+  async removeEmptyMonthDirs(): Promise<number> {
+    let entries;
+    try {
+      entries = await fs.readdir(this.rootDir, { withFileTypes: true });
+    } catch {
+      return 0;
+    }
+
+    let removed = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !MONTH_DIR_PATTERN.test(entry.name)) {
+        continue;
+      }
+      const monthPath = path.join(this.rootDir, entry.name);
+      try {
+        const remaining = await fs.readdir(monthPath);
+        if (remaining.length === 0) {
+          await fs.rmdir(monthPath);
+          removed += 1;
+        }
+      } catch {
+        // Non-empty or already removed
+      }
+    }
+    return removed;
   }
 
   resolveSafePath(relativePath: string): string {

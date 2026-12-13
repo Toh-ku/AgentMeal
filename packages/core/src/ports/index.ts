@@ -69,6 +69,8 @@ export interface IntakeDraftRepository {
     includeCancelled: boolean;
   }): ReceiptImage[];
   markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null;
+  deleteReceiptImage(id: string): boolean;
+  listOrphanReceiptImages(olderThanIso: string): ReceiptImage[];
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null;
   createDraft(draft: IntakeDraft): IntakeDraft;
   findDraftById(id: string): IntakeDraft | null;
@@ -91,6 +93,12 @@ export interface SavedImageInfo {
   sizeBytes: number;
 }
 
+export interface StoredImageFileEntry {
+  relativePath: string;
+  mtimeMs: number;
+  sizeBytes: number;
+}
+
 export interface ImageStore {
   saveImage(input: {
     id: string;
@@ -99,6 +107,8 @@ export interface ImageStore {
     createdAt: Date;
   }): Promise<SavedImageInfo>;
   purgeImage(relativePath: string): Promise<void>;
+  listStoredImages?(): Promise<StoredImageFileEntry[]>;
+  removeEmptyMonthDirs?(): Promise<number>;
 }
 
 export interface StoredProviderSettings {
@@ -360,6 +370,17 @@ export interface ControlRepository {
   listDueReminderUserIds?(nowIso: string): string[];
   listUsersWithOldReceipts?(olderThanIso: string): string[];
   listReceiptStorageBytesByUser?(): Map<string, number>;
+  expirePendingActions?(nowIso: string): number;
+  listUsersWithOrphanReceipts?(olderThanIso: string): string[];
+  listActiveReceiptRelativePaths?(): Set<string>;
+  pruneOldRetentionRecords?(params: {
+    cutoffIso: string;
+    cutoffDate: string;
+  }): {
+    deletedAudits: number;
+    deletedAdminAudits: number;
+    deletedQuotaRows: number;
+  };
 }
 
 export interface PasswordHasher {

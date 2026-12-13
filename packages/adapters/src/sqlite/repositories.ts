@@ -465,6 +465,37 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
     return this.findReceiptImageById(id);
   }
 
+  deleteReceiptImage(id: string): boolean {
+    const res = this.sqlite
+      .prepareCached("DELETE FROM receipt_images WHERE user_id = ? AND id = ?")
+      .run(this.userId, id);
+    return Number(res.changes) > 0;
+  }
+
+  listOrphanReceiptImages(olderThanIso: string): ReceiptImage[] {
+    const rows = this.sqlite
+      .prepareCached(
+        `SELECT ri.*
+         FROM receipt_images ri
+         WHERE ri.user_id = ?
+           AND ri.purged_at IS NULL
+           AND ri.created_at <= ?
+           AND NOT EXISTS (
+             SELECT 1 FROM intake_drafts d
+             WHERE d.user_id = ri.user_id
+               AND d.receipt_image_id = ri.id
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM intake_draft_images idi
+             WHERE idi.user_id = ri.user_id
+               AND idi.receipt_image_id = ri.id
+           )
+         ORDER BY ri.created_at ASC, ri.id ASC`,
+      )
+      .all(this.userId, olderThanIso) as unknown as ReceiptImageRow[];
+    return rows.map(mapReceiptImageRow);
+  }
+
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null {
     const row = this.sqlite
       .prepareCached(

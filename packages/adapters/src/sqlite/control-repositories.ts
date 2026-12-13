@@ -454,4 +454,75 @@ export class SqliteControlRepository implements ControlRepository {
     }
     return map;
   }
+
+  expirePendingActions(nowIso: string): number {
+    const res = this.sqlite
+      .prepareCached(
+        `UPDATE pending_actions
+         SET status = 'expired', decided_at = ?
+         WHERE status = 'pending' AND expires_at < ?`,
+      )
+      .run(nowIso, nowIso);
+    return Number(res.changes);
+  }
+
+  listUsersWithOrphanReceipts(olderThanIso: string): string[] {
+    const rows = this.sqlite
+      .prepareCached(
+        `SELECT DISTINCT ri.user_id
+         FROM receipt_images ri
+         WHERE ri.purged_at IS NULL
+           AND ri.created_at <= ?
+           AND NOT EXISTS (
+             SELECT 1 FROM intake_drafts d
+             WHERE d.user_id = ri.user_id
+               AND d.receipt_image_id = ri.id
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM intake_draft_images idi
+             WHERE idi.user_id = ri.user_id
+               AND idi.receipt_image_id = ri.id
+           )
+         ORDER BY ri.user_id ASC`,
+      )
+      .all(olderThanIso) as Array<{ user_id: string }>;
+    return rows.map((r) => r.user_id);
+  }
+
+  listActiveReceiptRelativePaths(): Set<string> {
+    const rows = this.sqlite
+      .prepareCached(
+        `SELECT relative_path
+         FROM receipt_images
+         WHERE purged_at IS NULL`,
+      )
+      .all() as Array<{ relative_path: string }>;
+    return new Set(rows.map((r) => r.relative_path));
+  }
+
+  pruneOldRetentionRecords(params: {
+    cutoffIso: string;
+    cutoffDate: string;
+  }): {
+    deletedAudits: number;
+    deletedAdminAudits: number;
+    deletedQuotaRows: number;
+  } {
+    return this.sqlite.runInTransaction(() => {
+      const audits = this.sqlite
+        .prepareCached("DELETE FROM audit_events WHERE created_at < ?")
+        .run(params.cutoffIso);
+      const adminAudits = this.sqlite
+        .prepareCached("DELETE FROM admin_audit_events WHERE created_at < ?")
+        .run(params.cutoffIso);
+      const quotas = this.sqlite
+        .prepareCached("DELETE FROM quota_usage_daily WHERE usage_date < ?")
+        .run(params.cutoffDate);
+      return {
+        deletedAudits: Number(audits.changes),
+        deletedAdminAudits: Number(adminAudits.changes),
+        deletedQuotaRows: Number(quotas.changes),
+      };
+    });
+  }
 }

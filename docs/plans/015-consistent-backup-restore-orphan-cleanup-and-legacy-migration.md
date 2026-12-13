@@ -20,7 +20,7 @@
 
 1. **完整一致灾备与可验证恢复（[ADR 0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)）：** `pnpm backup` 对唯一 `agentmeal.db` 执行单次 `VACUUM INTO` + `PRAGMA integrity_check` 并按快照记录清单同步归档 `receipts/` 原图、写入 SHA-256 校验清单与自动轮转清理旧备份；新增 `pnpm restore` 在停服下校验并原子恢复数据目录。
 2. **磁盘空间防撑爆与数据留存治理（[ADR 0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)）：** 修复多图上传中途失败产生的孤儿原图永久泄漏（写路径即时补偿 + 后台 24h 宽限期兜底清理）；新增单用户未清理原图体积配额（默认 `200MB`）；后台定期翻转过期 `pending_actions` 并按可配置保留天数裁剪高增长审计/配额表配合 `incremental_vacuum` 回收磁盘。
-3. **平滑存量升级工具（[ADR 0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md) & [ADR 0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)）：** 提供一次性离线迁移脚本 `scripts/migrate-v04-to-v05.mjs`，将旧版分目录数据无损合并进单一 `agentmeal.db`（含密文密钥入库与原图扁平化）并自动核对行数、外键与哈希一致性。
+3. **v0.4 遗留库与缓存清理工具（经维护者确认替代存量合库迁移）：** 维护者明确无需保留 v0.4 分目录旧库合库迁移，改为提供安全可控的离线清理脚本 `scripts/clean-v04-data.mjs`（`pnpm clean:v04`），默认只读预览（dry-run），传 `--yes` 仅删除旧版 `control.db*`、`users/`、`secrets.json`、`secrets/`（可选 `--include-legacy-backups` 清理 v1 备份），严格保护 v0.5 的 `agentmeal.db`、`receipts/`、`logs/` 与 v2 备份。
 
 实现覆盖 [02-architecture.md](../spec/02-architecture.md)、[03-security.md](../spec/03-security.md)、[04-delivery.md](../spec/04-delivery.md) 与 [README.md](../../README.md)。
 
@@ -48,9 +48,9 @@
   - 重写 `scripts/backup-data.mjs`：对单一 `agentmeal.db` 执行 `VACUUM INTO` + `PRAGMA integrity_check`；读取快照内 `receipt_images WHERE purged_at IS NULL` 同步复制对应 `receipts/` 文件至备份包（支持 `--without-receipts` 跳过）；计算数据库与每个原图文件的 SHA-256 写入 `manifest.json`（`version: 2`）；支持 `--keep-last <N>`（默认 `7`）自动清理超额历史备份目录；
   - 新增 `scripts/restore-data.mjs` 并在 `package.json` 注册 `restore` 脚本：校验 `manifest.json`、快照 `integrity_check` 与全部原图 SHA-256，校验通过后把现有目标目录移为时间戳安全回退副本再原子切换恢复；
   - 补齐 `apps/server/test/backup-data.test.ts` 覆盖“单库热备 → 含原图完整性校验 → 破坏/篡改目标目录 → 离线恢复 → 业务数据/密文密钥/原图全量还原”与 `--keep-last` 轮转测试。
-- 存量 v0.4.0 → v0.5.0 离线合库迁移脚本：
-  - 新增 `scripts/migrate-v04-to-v05.mjs` 并在 `package.json` 注册 `migrate:v04-to-v05`：读取旧 `<legacyDataDir>` 的 `control.db`、全部 `users/<userId>/agentmeal.db`、共享/个人 `secrets.json`（兼容明文及旧加密格式）与 `users/<userId>/receipts/`，在全新输出目录构建 `agentmeal.db`（新 23 表完整约束 + 主密钥重加密入 `system_secrets`/`user_secrets`）与扁平 `receipts/<yyyy-mm>/`，最后自动校验每张表行数、`PRAGMA foreign_key_check`、`PRAGMA integrity_check` 与全部原图 SHA-256，输出迁移报告；
-  - 编写迁移测试夹具与自动化测试验证无损迁移。
+- v0.4 遗留数据与缓存清理脚本（经维护者指示替代 v0.4→v0.5 合库迁移）：
+  - 新增 `scripts/clean-v04-data.mjs` 并在 `package.json` 注册 `clean:v04`：默认以 dry-run 模式列出旧版 `control.db*`、`users/`、`secrets.json`、`secrets/`（及可选 `--include-legacy-backups` 仅匹配 v1 清单的旧备份）文件数与字节数；传入 `--yes` 后执行删除，严禁触碰 v0.5 `agentmeal.db*`、`receipts/`、`logs/` 与 v2 备份；
+  - 新增 `apps/server/test/clean-v04-data.test.ts` 验证预览、安全清理与幂等性。
 - 文档、交付规范与里程碑收口：
   - 更新 [04-delivery.md](../spec/04-delivery.md) 登记本计划新增 E2E 场景；
   - 更新 [README.md](../../README.md) 版本徽章与运维章节（单库架构说明、`AGENTMEAL_SECRETS_MASTER_KEY` 必填指引、热备/恢复、`secrets:rotate` 与 v0.4 升级命令）至 `v0.5.0`；
@@ -75,7 +75,7 @@ pnpm exec vitest run apps/server/test/backup-data.test.ts tests/e2e/p1-quality-a
 # 命令行脚本冒烟
 pnpm backup -- --data-dir <dir> --keep-last 7
 pnpm restore -- --from <backupDir> --data-dir <targetDir>
-pnpm migrate:v04-to-v05 -- --from <oldDataDir> --to <newDataDir>
+pnpm clean:v04 -- --data-dir <dataDir> --yes
 
 # 全量验收
 pnpm verify:all
@@ -112,19 +112,14 @@ pnpm verify:all
 
 **Verify:** `pnpm exec vitest run apps/server/test/backup-data.test.ts` → 全部通过。
 
-### Step 3: 实现存量 v0.4.0 → v0.5.0 无损离线迁移脚本与自动化验证
+### Step 3: 实现 v0.4 遗留库与缓存清理脚本（`scripts/clean-v04-data.mjs`）与自动化验证
 
-- 新增 `scripts/migrate-v04-to-v05.mjs` 并在 `package.json` 添加 `"migrate:v04-to-v05": "node scripts/migrate-v04-to-v05.mjs"`：
-  - 强校验 `AGENTMEAL_SECRETS_MASTER_KEY` 已配置（支持经 `--legacy-master-key` 读取旧版加密 `secrets.json`）；
-  - 只读打开旧 `<from>/control.db` 与所有合法 `users/<userId>/agentmeal.db`，在新目录 `<to>/agentmeal.db` 初始化最新统一 Schema 后，按依赖顺序事务导入：
-    1. 控制面 5 表（规范化日期格式）；
-    2. 按每个用户依次导入全部 15 张业务表并注入 `user_id`、转换单行配置主键与扁平化 `receipt_images.relative_path`；
-    3. 复制全部未清理原图至 `<to>/receipts/<yyyy-mm>/<id>.<ext>` 并校验 SHA-256；
-    4. 读取旧根目录 `secrets.json`（共享模型配置）与各用户 `secrets.json` 中的 `webhook` 凭据（按 [ADR 0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md) 安全忽略已废弃的个人 BYOK 模型字段并在迁移报告中提示），使用 `AGENTMEAL_SECRETS_MASTER_KEY` 以新 `AES-256-GCM + AAD + key_id` 加密导入 `system_secrets` 与 `user_secrets`；
-  - 迁移结尾强制运行全表行数比对、`PRAGMA foreign_key_check`、`PRAGMA integrity_check` 与原图存在性核验，任一项不通过则立即报错退出且不污染源目录。
-- 新增 `apps/server/test/migrate-v04-to-v05.test.ts`：构造包含多用户、多图草稿、采购清单、提醒配置、旧明文与旧加密 `secrets.json` 的真实 v0.4.0 目录夹具，执行迁移后直接以 v0.5.0 `createServerApp()` 启动服务并验证所有业务 API 与解密凭据完全一致。
+- 按维护者最新指示（无需存量合库迁移，直接清理 v0.4 遗留库与缓存），新增 `scripts/clean-v04-data.mjs` 并在 `package.json` 添加 `"clean:v04": "node scripts/clean-v04-data.mjs"`：
+  - 默认 dry-run 预览模式输出目标清单、文件数与可释放字节数，传入 `--yes` 才真正执行删除；
+  - 仅针对旧版遗留目录/文件（`control.db`、`control.db-wal`、`control.db-shm`、`users/`、`secrets.json`、`secrets/`，以及可选 `--include-legacy-backups` 下的 `version: 1` 旧备份），严格保护 v0.5 的 `agentmeal.db*`、`receipts/`、`logs/` 与 `version: 2` 备份。
+- 新增 `apps/server/test/clean-v04-data.test.ts` 验证 dry-run 零破坏、执行清理、v0.5 文件 100% 完好与二次运行幂等。
 
-**Verify:** `pnpm exec vitest run apps/server/test/migrate-v04-to-v05.test.ts` → 全部通过。
+**Verify:** `pnpm exec vitest run apps/server/test/clean-v04-data.test.ts` → 全部通过。
 
 ### Step 4: 更新交付规范、`README.md`、`docs/plans/README.md` 与全量验收
 
@@ -141,17 +136,17 @@ pnpm verify:all
 
 | 场景 ID | 验证内容 | 测试文件 |
 | --- | --- | --- |
-| `E2E-BACKUP-RESTORE-AND-V04-MIGRATION` | ① 单库 `agentmeal.db` + 密文密钥 + 原图执行 `backup-data.mjs`（含 `--keep-last` 轮转）→ 篡改并清空数据目录 → 执行 `restore-data.mjs` → 服务重启后业务数据、密文凭据与原图 100% 还原；② 构造 v0.4.0 分目录夹具运行 `migrate-v04-to-v05.mjs` → 无损升级并由 v0.5.0 服务端验证全量数据与密钥可用 | `apps/server/test/backup-data.test.ts`（及 `apps/server/test/migrate-v04-to-v05.test.ts`） |
+| `E2E-BACKUP-RESTORE` | 单库 `agentmeal.db` + 密文密钥 + 原图执行 `backup-data.mjs`（含 `--keep-last` 轮转与 `--without-receipts`）→ 篡改校验拒恢 → `--force` 离线恢复自动生成 `.pre-restore-*` 回退副本 → 服务重启后业务数据、密文凭据与原图 100% 还原 | `apps/server/test/backup-data.test.ts` |
 | `E2E-ORPHAN-RECEIPT-AND-STORAGE-QUOTA` | ① 多图上传第 2 张失败时第 1 张已落盘原图立即回滚不留孤儿；② 构造超过 24h 宽限期无草稿关联的孤儿原图 → 维护巡检安全清理并删除空月目录（24h 内新图受保护）；③ 单用户未清理原图达到 `maxUserReceiptBytes` 上限时拒绝新上传返回 `413`，手动清理后恢复上传；④ 超期 `pending_actions` 自动翻为 `expired` 且超期审计按配置裁剪 | `tests/e2e/p1-quality-and-ops.test.ts` |
 
-单元测试：`packages/core/test/intake.test.ts`、`apps/server/test/backup-data.test.ts`、`apps/server/test/migrate-v04-to-v05.test.ts`。
+单元测试与脚本测试：`packages/core/test/intake.test.ts`、`apps/server/test/backup-data.test.ts`、`apps/server/test/clean-v04-data.test.ts`。
 
 ## 完成标准（Done criteria）
 
-- [ ] `pnpm verify:all` 全部实际运行并通过
-- [ ] `pnpm backup`、`pnpm restore` 与 `pnpm migrate:v04-to-v05` 均有端到端自动化校验且通过
-- [ ] 单租户原图配额、多图失败即时补偿、24h 孤儿原图清理、过期动作翻转与审计裁剪均通过测试验证
-- [ ] [04-delivery.md](../spec/04-delivery.md)、[README.md](../../README.md) 与 [docs/plans/README.md](README.md) 已更新，里程碑 `M11` 与 `Plan 015` 标记为 `DONE`
+- [x] `pnpm verify:all` 全部实际运行并通过
+- [x] `pnpm backup`、`pnpm restore` 与 `pnpm clean:v04` 均有端到端自动化校验且通过
+- [x] 单租户原图配额、多图失败即时补偿、24h 孤儿原图清理、过期动作翻转与审计裁剪均通过测试验证
+- [x] [04-delivery.md](../spec/04-delivery.md)、[README.md](../../README.md) 与 [docs/plans/README.md](README.md) 已更新，里程碑 `M11` 与 `Plan 015` 标记为 `DONE`
 
 ## STOP 条件
 

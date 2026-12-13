@@ -75,6 +75,7 @@ export interface TenantScopeManagerOptions {
   contextSummarizer?: ContextSummarizer;
   compactionConfig?: Partial<CompactionConfig>;
   webhookSender?: WebhookSender;
+  maxUserReceiptBytes?: number;
   clock: Clock;
   ids: IdGenerator;
 }
@@ -96,6 +97,10 @@ export class TenantScopeManager {
 
   getInFlightCount(): number {
     return this.inFlightRequests;
+  }
+
+  getImageStore(): LocalImageStore {
+    return this.imageStore;
   }
 
   createScope(userId: string): TenantScope {
@@ -161,6 +166,7 @@ export class TenantScopeManager {
       clock,
       ids,
       shoppingListService,
+      { maxUserReceiptBytes: this.options.maxUserReceiptBytes },
     );
     const conversationService = new ConversationService(
       repos.conversations,

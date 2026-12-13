@@ -32,6 +32,8 @@ import { redact, redactString } from "../security/redact.js";
 import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MS_PER_HOUR = 60 * 60 * 1000;
+export const DEFAULT_MAX_USER_RECEIPT_BYTES = 200 * 1024 * 1024; // 200MB
 
 function computeExpiresAt(
   baseIso: string,
@@ -54,7 +56,13 @@ function normalizePurchasedAt(
   return normalizeUtcIso(rawPurchasedAt, fallbackIso);
 }
 
+export interface IntakeServiceOptions {
+  maxUserReceiptBytes?: number;
+}
+
 export class IntakeService {
+  private readonly maxUserReceiptBytes: number;
+
   constructor(
     private readonly drafts: IntakeDraftRepository,
     private readonly inventory: InventoryRepository,
@@ -65,7 +73,14 @@ export class IntakeService {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly shoppingListService?: ShoppingListService,
-  ) {}
+    options?: IntakeServiceOptions,
+  ) {
+    const rawLimit = options?.maxUserReceiptBytes;
+    this.maxUserReceiptBytes =
+      typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.floor(rawLimit)
+        : DEFAULT_MAX_USER_RECEIPT_BYTES;
+  }
 
   async createDraftFromImage(params: {
     bytes: Uint8Array;
@@ -108,55 +123,98 @@ export class IntakeService {
       });
     }
 
+    const incomingTotalBytes = params.images.reduce(
+      (sum, img) => sum + img.bytes.byteLength,
+      0,
+    );
+    const currentStorage = this.drafts.getReceiptStorageStats();
+    if (
+      currentStorage.unpurgedBytes + incomingTotalBytes >
+      this.maxUserReceiptBytes
+    ) {
+      throw new AppError({
+        code: "PAYLOAD_TOO_LARGE",
+        message:
+          "小票原图存储已达配额上限，请先前往「画像与设置」一键清理已确认或失败原图后再上传。",
+        statusCode: 413,
+        retryable: false,
+        details: {
+          unpurgedBytes: currentStorage.unpurgedBytes,
+          incomingBytes: incomingTotalBytes,
+          maxUserReceiptBytes: this.maxUserReceiptBytes,
+        },
+      });
+    }
+
     const now = this.clock.now();
     const nowIso = now.toISOString();
 
     let duplicateDraftId: string | null = null;
     const savedReceiptImages: ReceiptImage[] = [];
+    const savedRelativePaths: string[] = [];
     const visionImages: Array<{
       bytes: Uint8Array;
       mimeType: "image/jpeg" | "image/png" | "image/webp";
     }> = [];
 
-    for (const item of params.images) {
-      const sha256 = crypto
-        .createHash("sha256")
-        .update(item.bytes)
-        .digest("hex");
+    try {
+      for (const item of params.images) {
+        const sha256 = crypto
+          .createHash("sha256")
+          .update(item.bytes)
+          .digest("hex");
 
-      if (!duplicateDraftId) {
-        const existingImage = this.drafts.findReceiptImageBySha256(sha256);
-        const duplicateDraft = existingImage
-          ? this.drafts.findLatestDraftByReceiptImageId(existingImage.id)
-          : null;
-        if (duplicateDraft) {
-          duplicateDraftId = duplicateDraft.id;
+        if (!duplicateDraftId) {
+          const existingImage = this.drafts.findReceiptImageBySha256(sha256);
+          const duplicateDraft = existingImage
+            ? this.drafts.findLatestDraftByReceiptImageId(existingImage.id)
+            : null;
+          if (duplicateDraft) {
+            duplicateDraftId = duplicateDraft.id;
+          }
+        }
+
+        const imageId = this.ids.nextId("img");
+        const saved = await this.imageStore.saveImage({
+          id: imageId,
+          bytes: item.bytes,
+          declaredMimeType: item.declaredMimeType,
+          createdAt: now,
+        });
+        savedRelativePaths.push(saved.relativePath);
+
+        const receiptImage: ReceiptImage = this.drafts.createReceiptImage({
+          id: imageId,
+          sha256,
+          sourceType: params.sourceType,
+          mimeType: saved.mimeType,
+          sizeBytes: saved.sizeBytes,
+          relativePath: saved.relativePath,
+          createdAt: nowIso,
+          purgedAt: null,
+        });
+        savedReceiptImages.push(receiptImage);
+        visionImages.push({
+          bytes: item.bytes,
+          mimeType: saved.mimeType,
+        });
+      }
+    } catch (err) {
+      for (const img of savedReceiptImages) {
+        try {
+          this.drafts.deleteReceiptImage(img.id);
+        } catch {
+          // Best-effort rollback of partial receipt_images rows
         }
       }
-
-      const imageId = this.ids.nextId("img");
-      const saved = await this.imageStore.saveImage({
-        id: imageId,
-        bytes: item.bytes,
-        declaredMimeType: item.declaredMimeType,
-        createdAt: now,
-      });
-
-      const receiptImage: ReceiptImage = this.drafts.createReceiptImage({
-        id: imageId,
-        sha256,
-        sourceType: params.sourceType,
-        mimeType: saved.mimeType,
-        sizeBytes: saved.sizeBytes,
-        relativePath: saved.relativePath,
-        createdAt: nowIso,
-        purgedAt: null,
-      });
-      savedReceiptImages.push(receiptImage);
-      visionImages.push({
-        bytes: item.bytes,
-        mimeType: saved.mimeType,
-      });
+      for (const relPath of savedRelativePaths) {
+        try {
+          await this.imageStore.purgeImage(relPath);
+        } catch {
+          // Best-effort rollback of partial disk files
+        }
+      }
+      throw err;
     }
 
     const primaryImage = savedReceiptImages[0]!;
@@ -507,10 +565,64 @@ export class IntakeService {
 
     const remainingCount = this.drafts.getReceiptStorageStats().unpurgedCount;
 
+    if (purgedImages.length > 0) {
+      await this.imageStore.removeEmptyMonthDirs?.();
+    }
+
     return {
       purgedCount,
       freedBytes,
       remainingCount,
     };
+  }
+
+  async purgeOrphanReceiptImages(
+    graceHours = 24,
+  ): Promise<{ purgedCount: number; freedBytes: number }> {
+    const safeGraceHours = Math.max(1, graceHours);
+    const now = this.clock.now();
+    const nowIso = now.toISOString();
+    const olderThanIso = new Date(
+      now.getTime() - safeGraceHours * MS_PER_HOUR,
+    ).toISOString();
+
+    const orphans = this.drafts.listOrphanReceiptImages(olderThanIso);
+    if (orphans.length === 0) {
+      return { purgedCount: 0, freedBytes: 0 };
+    }
+
+    for (const img of orphans) {
+      await this.imageStore.purgeImage(img.relativePath);
+    }
+
+    let purgedCount = 0;
+    let freedBytes = 0;
+    this.tx.runInTransaction(() => {
+      for (const img of orphans) {
+        if (this.drafts.deleteReceiptImage(img.id)) {
+          purgedCount += 1;
+          freedBytes += img.sizeBytes;
+        }
+      }
+      if (purgedCount > 0) {
+        this.audit.append({
+          id: this.ids.nextId("aud"),
+          eventType: "receipt_images.orphans_purged",
+          actor: "system",
+          entityType: "ReceiptImage",
+          entityId: null,
+          payload: redact({
+            purgedCount,
+            freedBytes,
+            graceHours: safeGraceHours,
+          }),
+          createdAt: nowIso,
+        });
+      }
+    });
+
+    await this.imageStore.removeEmptyMonthDirs?.();
+
+    return { purgedCount, freedBytes };
   }
 }

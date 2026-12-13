@@ -31,7 +31,7 @@
 | **M8** | 饮食闭环体验升级（v0.3.0） | 落地 ADR 0015–0016：对话式加菜/盘点提案（`inventory_propose_add` / `inventory_propose_adjust`）、库存一键 `-1`/用完/扔了与 5 秒撤销、单事务复合确认动作 `meal_adopt`（`meal_propose_adopt`）与多卡批量确认 | 010, 011 | 对话管库存、组合确认卡原子事务与全量单元/E2E/Playwright 回归全绿 | DONE |
 | **M9** | 新手引导、多图入库与 Docker 部署（v0.3.1） | 落地 ADR 0017–0018 与 Docker 一键部署：租户画像持久化 3 步新手引导、客户端小票预压缩与多图合并草稿、Docker Compose + 可选 Tunnel 容器部署 | 未走计划，直接实现 | 新增 4 项新手引导与多图入库 E2E（含 Playwright）与 Docker 冒烟检查全绿 | DONE |
 | **M10** | 采购清单核销联动与临期 Webhook 轻推送（v0.4.0） | 落地 ADR 0019–0020：采购清单 CRUD、对话加购 `PendingAction` 门禁（含过敏原拦截）、小票入库单事务自动核销、可选临期 Webhook 每日轻推送与出站 SSRF 防护 | 012 | 新增 4 项采购清单核销、临期推送、SSRF 拦截与浏览器 E2E 场景及 `pnpm verify:all` 全绿 | DONE |
-| **M11** | 单库 SQLite 重构、统一共享模型、密文密钥入库与灾备治理（v0.5.1） | 落地 ADR 0021–0025：取消 `users/<userId>/` 目录与 `TenantRuntimePool` 合并为单一 `agentmeal.db` + 扁平 `receipts/`；复合外键 + 作用域仓储防串户；取消普通用户 BYOK 统一使用管理员共享模型与配额；`system_secrets`/`user_secrets` 强制信封加密入库与主密钥轮换；全表约束、查询下推、事务边界修复与异步 `scrypt`；一致热备（含原图）+ `restore` + 孤儿清理/配额 + v0.4 存量合库脚本 | 013, 014, 015 | 新增单库越权隔离、事务/查询加固、统一共享模型、密文密钥轮换、热备恢复/升级与孤儿配额 E2E 及 `pnpm verify:all` 全绿 | IN PROGRESS |
+| **M11** | 单库 SQLite 重构、统一共享模型、密文密钥入库与灾备治理（v0.5.1） | 落地 ADR 0021–0025：取消 `users/<userId>/` 目录与 `TenantRuntimePool` 合并为单一 `agentmeal.db` + 扁平 `receipts/`；复合外键 + 作用域仓储防串户；取消普通用户 BYOK 统一使用管理员共享模型与配额；`system_secrets`/`user_secrets` 强制信封加密入库与主密钥轮换；全表约束、查询下推、事务边界修复与异步 `scrypt`；一致热备（含原图）+ `restore` + 孤儿清理/配额 + v0.4 遗留数据清理脚本 `pnpm clean:v04` | 013, 014, 015 | 新增单库越权隔离、事务/查询加固、统一共享模型、密文密钥轮换、热备恢复与孤儿配额 E2E 及 `pnpm verify:all` 全绿 | DONE |
 
 ## 计划总表
 
@@ -51,4 +51,4 @@
 | [012](012-shopping-list-reconciliation-and-expiring-webhook.md) | 落地采购清单自动核销联动与临期 Webhook 轻推送（含 SSRF 防护） | M10 | L | ADR 0019, ADR 0020, 基线 0.4.0 | DONE |
 | [013](013-single-sqlite-database-flat-storage-and-schema-hardening.md) | 落地单一 SQLite 数据库、扁平化附件存储与约束/查询/认证加固 | M11 | L | ADR 0021, ADR 0023, 基线 0.5.0 | DONE |
 | [014](014-encrypted-secret-tables-and-master-key-rotation.md) | 移除普通用户 BYOK 并落地敏感密钥强制信封加密入库与主密钥轮换 | M11 | M | ADR 0022, ADR 0025, 基线 0.5.1, plan 013 | DONE |
-| [015](015-consistent-backup-restore-orphan-cleanup-and-legacy-migration.md) | 落地一致性热备恢复、孤儿原图/配额治理与 v0.4 存量合库升级 | M11 | M | ADR 0024, plan 013, plan 014 | TODO |
+| [015](015-consistent-backup-restore-orphan-cleanup-and-legacy-migration.md) | 落地一致性热备恢复、孤儿原图/配额治理与 v0.4 遗留数据清理脚本 | M11 | M | ADR 0024, plan 013, plan 014 | DONE |
