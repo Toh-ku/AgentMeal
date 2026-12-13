@@ -10,6 +10,8 @@ import type {
   MealLogRepository,
   PendingActionRepository,
   ProfileRepository,
+  ReminderSettingsRepository,
+  ShoppingListRepository,
   TransactionManager,
 } from "@agent-meal/core";
 import {
@@ -21,17 +23,36 @@ import {
   InMemoryMealLogRepository,
   InMemoryPendingActionRepository,
   InMemoryProfileRepository,
+  InMemoryReminderSettingsRepository,
+  InMemoryShoppingListRepository,
 } from "@agent-meal/fakes";
 import {
-  SqliteAuditRepository,
-  SqliteConversationRepository,
+  createTenantRepositories,
+  SqliteControlRepository,
   SqliteDatabase,
-  SqliteIntakeDraftRepository,
-  SqliteInventoryRepository,
-  SqliteMealLogRepository,
-  SqlitePendingActionRepository,
-  SqliteProfileRepository,
 } from "../src/index.js";
+
+const USER_A = "usr_aaaaaaaaaaaaaaaa";
+const USER_B = "usr_bbbbbbbbbbbbbbbb";
+
+function seedUser(
+  sqlite: SqliteDatabase,
+  userId: string,
+  username: string,
+): void {
+  const control = new SqliteControlRepository(sqlite);
+  control.createUser({
+    id: userId,
+    username,
+    passwordHash: "scrypt$00000000000000000000000000000000$00",
+    role: "user",
+    status: "active",
+    dailyChatQuota: 30,
+    dailyVisionQuota: 10,
+    createdAt: "2026-12-06T00:00:00.000Z",
+    updatedAt: "2026-12-06T00:00:00.000Z",
+  });
+}
 
 interface ContractFixture {
   tx: TransactionManager;
@@ -41,6 +62,8 @@ interface ContractFixture {
   mealLogs: MealLogRepository;
   conversations: ConversationRepository;
   pendingActions: PendingActionRepository;
+  shoppingList: ShoppingListRepository;
+  reminderSettings: ReminderSettingsRepository;
   audit: AuditRepository;
   cleanup: () => void;
 }
@@ -63,6 +86,8 @@ function createInMemoryFixture(): ContractFixture {
     mealLogs: new InMemoryMealLogRepository(db),
     conversations: new InMemoryConversationRepository(db),
     pendingActions: new InMemoryPendingActionRepository(db),
+    shoppingList: new InMemoryShoppingListRepository(db),
+    reminderSettings: new InMemoryReminderSettingsRepository(db),
     audit: new InMemoryAuditRepository(db),
     cleanup: () => {},
   };
@@ -71,15 +96,19 @@ function createInMemoryFixture(): ContractFixture {
 function createSqliteFixture(): ContractFixture {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-db-"));
   const sqlite = new SqliteDatabase(path.join(dir, "agentmeal.db"));
+  seedUser(sqlite, USER_A, "alice");
+  const repos = createTenantRepositories(sqlite, USER_A);
   return {
     tx: sqlite,
-    inventory: new SqliteInventoryRepository(sqlite),
-    drafts: new SqliteIntakeDraftRepository(sqlite),
-    profile: new SqliteProfileRepository(sqlite),
-    mealLogs: new SqliteMealLogRepository(sqlite),
-    conversations: new SqliteConversationRepository(sqlite),
-    pendingActions: new SqlitePendingActionRepository(sqlite),
-    audit: new SqliteAuditRepository(sqlite),
+    inventory: repos.inventory,
+    drafts: repos.drafts,
+    profile: repos.profile,
+    mealLogs: repos.mealLogs,
+    conversations: repos.conversations,
+    pendingActions: repos.pendingActions,
+    shoppingList: repos.shoppingList,
+    reminderSettings: repos.reminderSettings,
+    audit: repos.audit,
     cleanup: () => {
       sqlite.close();
       fs.rmSync(dir, { recursive: true, force: true });
@@ -92,7 +121,7 @@ for (const [label, factory] of [
   ["SQLite", createSqliteFixture],
 ] as const) {
   describe(`Repository contract (${label})`, () => {
-    it("persists inventory batches, drafts, profiles, and redacted audit events with rollback support", () => {
+    it("persists all tenant domain entities, supports SQL pushdown queries, and rolls back failed transactions", () => {
       const fx = factory();
       cleanups.push(fx.cleanup);
 
@@ -106,17 +135,15 @@ for (const [label, factory] of [
         createdAt: "2026-12-06T08:00:00.000Z",
         purgedAt: null,
       });
-      expect(fx.drafts.findReceiptImageBySha256("a".repeat(64))?.id).toBe(img.id);
-      expect(fx.drafts.listReceiptImages()).toHaveLength(1);
-      const purged = fx.drafts.markReceiptImagePurged(
+      expect(fx.drafts.findReceiptImageBySha256("a".repeat(64))?.id).toBe(
         img.id,
-        "2026-12-06T12:00:00.000Z",
       );
-      expect(purged?.purgedAt).toBe("2026-12-06T12:00:00.000Z");
+      expect(fx.drafts.listReceiptImages()).toHaveLength(1);
 
       const draft = fx.drafts.createDraft({
         id: "draft_1",
         receiptImageId: img.id,
+        receiptImageIds: [img.id],
         status: "pending_review",
         duplicateOfDraftId: null,
         purchasedAt: "2026-12-06T07:30:00.000Z",
@@ -141,6 +168,41 @@ for (const [label, factory] of [
         confirmedAt: null,
       });
       expect(fx.drafts.findDraftById(draft.id)?.items).toHaveLength(1);
+      // Pending review draft -> image is unpurged and NOT purgeable
+      expect(fx.drafts.getReceiptStorageStats()).toEqual({
+        unpurgedCount: 1,
+        unpurgedBytes: 128,
+        purgedCount: 0,
+        purgeableCount: 0,
+        purgeableBytes: 0,
+      });
+
+      // Confirm draft -> image becomes purgeable
+      fx.drafts.updateDraft({
+        ...draft,
+        status: "confirmed",
+        confirmedAt: "2026-12-06T08:05:00.000Z",
+      });
+      expect(fx.drafts.getReceiptStorageStats().purgeableCount).toBe(1);
+      expect(
+        fx.drafts.listPurgeableReceiptImages({
+          includeFailed: false,
+          includeCancelled: false,
+        }),
+      ).toHaveLength(1);
+
+      const purged = fx.drafts.markReceiptImagePurged(
+        img.id,
+        "2026-12-06T12:00:00.000Z",
+      );
+      expect(purged?.purgedAt).toBe("2026-12-06T12:00:00.000Z");
+      expect(fx.drafts.getReceiptStorageStats()).toEqual({
+        unpurgedCount: 0,
+        unpurgedBytes: 0,
+        purgedCount: 1,
+        purgeableCount: 0,
+        purgeableBytes: 0,
+      });
 
       fx.inventory.create({
         id: "inv_1",
@@ -150,14 +212,39 @@ for (const [label, factory] of [
         unit: "L",
         location: "fridge",
         purchasedAt: "2026-12-06T07:30:00.000Z",
-        expiresAt: "2026-12-10T00:00:00.000Z",
+        expiresAt: "2026-12-08T00:00:00.000Z",
         sourceDraftId: draft.id,
         status: "active",
         notes: null,
         createdAt: "2026-12-06T08:01:00.000Z",
         updatedAt: "2026-12-06T08:01:00.000Z",
       });
+      fx.inventory.create({
+        id: "inv_expired",
+        name: "过期酸奶",
+        category: "egg_dairy",
+        quantity: 1,
+        unit: "杯",
+        location: "fridge",
+        purchasedAt: "2026-12-01T07:30:00.000Z",
+        expiresAt: "2026-12-05T00:00:00.000Z",
+        sourceDraftId: null,
+        status: "active",
+        notes: null,
+        createdAt: "2026-12-01T08:01:00.000Z",
+        updatedAt: "2026-12-01T08:01:00.000Z",
+      });
       expect(fx.inventory.findBySourceDraftId(draft.id)).toHaveLength(1);
+      expect(
+        fx.inventory
+          .listExpiring({
+            maxExpiresAtIso: "2026-12-09T23:59:59.999Z",
+            includeExpired: false,
+            minExpiresAtIso: "2026-12-06T00:00:00.000Z",
+            limit: 10,
+          })
+          .map((i) => i.id),
+      ).toEqual(["inv_1"]);
 
       expect(() => {
         fx.tx.runInTransaction(() => {
@@ -212,14 +299,14 @@ for (const [label, factory] of [
 
       fx.mealLogs.create({
         id: "meal_1",
-        mealDate: "2026-12-05T18:00:00.000Z",
+        mealDate: "2026-12-05",
         mealSlot: "dinner",
         title: "番茄炒蛋",
         usedItems: [{ itemId: "inv_1", name: "鸡蛋", quantity: 2, unit: "个" }],
         notes: "好吃",
         createdAt: "2026-12-05T19:00:00.000Z",
       });
-      expect(fx.mealLogs.listRecent({ limit: 5 })).toHaveLength(1);
+      expect(fx.mealLogs.listRecent({ sinceIso: "2026-12-05", limit: 5 })).toHaveLength(1);
 
       fx.conversations.createConversation({
         id: "conv_1",
@@ -238,7 +325,20 @@ for (const [label, factory] of [
         metadata: null,
         createdAt: "2026-12-06T09:00:01.000Z",
       });
-      expect(fx.conversations.listMessages("conv_1")).toHaveLength(1);
+      fx.conversations.appendMessage({
+        id: "msg_2",
+        conversationId: "conv_1",
+        role: "assistant",
+        content: "推荐番茄炒蛋。",
+        toolName: null,
+        toolCallId: null,
+        metadata: null,
+        createdAt: "2026-12-06T09:00:01.000Z",
+      });
+      expect(fx.conversations.listMessages("conv_1")).toHaveLength(2);
+      expect(
+        fx.conversations.listMessagesAfter("conv_1", "msg_1").map((m) => m.id),
+      ).toEqual(["msg_2"]);
 
       fx.conversations.saveWorkingContext({
         conversationId: "conv_1",
@@ -251,7 +351,9 @@ for (const [label, factory] of [
         candidates: [],
         updatedAt: "2026-12-06T09:00:02.000Z",
       });
-      expect(fx.conversations.getWorkingContext("conv_1")?.maxPrepMinutes).toBe(20);
+      expect(fx.conversations.getWorkingContext("conv_1")?.maxPrepMinutes).toBe(
+        20,
+      );
 
       fx.conversations.saveContextSummary({
         id: "sum_1",
@@ -263,7 +365,9 @@ for (const [label, factory] of [
         coveredUntilMessageId: "msg_1",
         createdAt: "2026-12-06T09:05:00.000Z",
       });
-      expect(fx.conversations.getLatestContextSummary("conv_1")?.rejectedOptions).toEqual(["宫保鸡丁"]);
+      expect(
+        fx.conversations.getLatestContextSummary("conv_1")?.rejectedOptions,
+      ).toEqual(["宫保鸡丁"]);
 
       fx.pendingActions.create({
         id: "pa_1",
@@ -278,6 +382,57 @@ for (const [label, factory] of [
         decidedAt: null,
       });
       expect(fx.pendingActions.listByConversation("conv_1", "pending")).toHaveLength(1);
+
+      // Shopping list & reminder settings contracts
+      fx.shoppingList.createMany([
+        {
+          id: "shop_1",
+          name: "生抽",
+          normalizedName: "生抽",
+          category: "condiment",
+          quantity: 1,
+          unit: "瓶",
+          status: "pending",
+          source: "manual",
+          notes: null,
+          linkedDraftId: null,
+          createdAt: "2026-12-06T09:10:00.000Z",
+          updatedAt: "2026-12-06T09:10:00.000Z",
+          purchasedAt: null,
+        },
+      ]);
+      expect(fx.shoppingList.findPendingByNormalizedName("生抽")?.id).toBe(
+        "shop_1",
+      );
+
+      fx.reminderSettings.save({
+        id: "default",
+        enabled: true,
+        channel: "feishu",
+        withinDays: 3,
+        remindHour: 18,
+        timezone: "Asia/Shanghai",
+        lastSentLocalDate: null,
+        lastAttemptAt: null,
+        lastStatus: "never",
+        lastError: null,
+        nextRetryAt: null,
+        dailyFailCount: 0,
+        updatedAt: "2026-12-06T09:15:00.000Z",
+      });
+      const afterOutcome = fx.reminderSettings.recordDeliveryOutcome({
+        lastSentLocalDate: "2026-12-06",
+        lastAttemptAt: "2026-12-06T10:00:00.000Z",
+        lastStatus: "sent",
+        lastError: null,
+        nextRetryAt: null,
+        dailyFailCount: 0,
+        updatedAt: "2026-12-06T10:00:00.000Z",
+      });
+      expect(afterOutcome.enabled).toBe(true);
+      expect(afterOutcome.channel).toBe("feishu");
+      expect(afterOutcome.lastStatus).toBe("sent");
+      expect(afterOutcome.lastSentLocalDate).toBe("2026-12-06");
 
       // Archive filtering and cascade delete contract
       fx.conversations.updateConversation({
@@ -305,3 +460,589 @@ for (const [label, factory] of [
     });
   });
 }
+
+describe("Single-DB SQLite multi-tenant isolation, PRAGMAs, and schema hardening", () => {
+  it("configures required PRAGMAs, creates all 21 unified tables, and executes incremental vacuum safely", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-pragma-"));
+    const sqlite = new SqliteDatabase(path.join(dir, "agentmeal.db"));
+    cleanups.push(() => {
+      sqlite.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const autoVacuum = sqlite.db.prepare("PRAGMA auto_vacuum;").get() as {
+      auto_vacuum: number;
+    };
+    const journalMode = sqlite.db.prepare("PRAGMA journal_mode;").get() as {
+      journal_mode: string;
+    };
+    const foreignKeys = sqlite.db.prepare("PRAGMA foreign_keys;").get() as {
+      foreign_keys: number;
+    };
+    const busyTimeout = sqlite.db.prepare("PRAGMA busy_timeout;").get() as {
+      timeout: number;
+    };
+    const synchronous = sqlite.db.prepare("PRAGMA synchronous;").get() as {
+      synchronous: number;
+    };
+    const journalSizeLimit = sqlite.db
+      .prepare("PRAGMA journal_size_limit;")
+      .get() as { journal_size_limit: number };
+
+    expect(autoVacuum.auto_vacuum).toBe(2); // INCREMENTAL
+    expect(journalMode.journal_mode.toLowerCase()).toBe("wal");
+    expect(foreignKeys.foreign_keys).toBe(1);
+    expect(busyTimeout.timeout).toBe(5000);
+    expect(synchronous.synchronous).toBe(1); // NORMAL
+    expect(journalSizeLimit.journal_size_limit).toBe(67108864);
+
+    const tables = (
+      sqlite.db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC",
+        )
+        .all() as Array<{ name: string }>
+    ).map((r) => r.name);
+
+    expect(tables).toEqual([
+      "admin_audit_events",
+      "audit_events",
+      "context_summaries",
+      "conversations",
+      "intake_draft_images",
+      "intake_draft_items",
+      "intake_drafts",
+      "inventory_items",
+      "invite_codes",
+      "meal_logs",
+      "messages",
+      "pending_actions",
+      "quota_usage_daily",
+      "receipt_images",
+      "reminder_settings",
+      "schema_migrations",
+      "sessions",
+      "shopping_list_items",
+      "user_profiles",
+      "users",
+      "working_contexts",
+    ]);
+    expect(tables).toHaveLength(21);
+
+    expect(() => sqlite.runIncrementalVacuum(16)).not.toThrow();
+  });
+
+  it("isolates all 15 tenant tables across users and enforces composite FKs & triggers at the SQLite layer", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-iso-"));
+    const sqlite = new SqliteDatabase(path.join(dir, "agentmeal.db"));
+    cleanups.push(() => {
+      sqlite.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    seedUser(sqlite, USER_A, "alice");
+    seedUser(sqlite, USER_B, "bob");
+
+    const repoA = createTenantRepositories(sqlite, USER_A);
+    const repoB = createTenantRepositories(sqlite, USER_B);
+
+    // Populate ALL 15 tenant tables for User A
+    repoA.drafts.createReceiptImage({
+      id: "img_a1",
+      sha256: "1".repeat(64),
+      sourceType: "receipt_photo",
+      mimeType: "image/png",
+      sizeBytes: 512,
+      relativePath: "2026-12/img_a1.png",
+      createdAt: "2026-12-06T08:00:00.000Z",
+      purgedAt: null,
+    });
+    repoA.drafts.createDraft({
+      id: "draft_a1",
+      receiptImageId: "img_a1",
+      receiptImageIds: ["img_a1"],
+      status: "confirmed",
+      duplicateOfDraftId: null,
+      purchasedAt: "2026-12-06T08:00:00.000Z",
+      errorSummary: null,
+      items: [
+        {
+          id: "ditem_a1",
+          rawText: "番茄 500g",
+          name: "番茄",
+          category: "vegetable",
+          quantity: 500,
+          unit: "g",
+          location: "fridge",
+          expiresAt: "2026-12-10T00:00:00.000Z",
+          confidence: 0.95,
+          selected: true,
+          isFood: true,
+        },
+      ],
+      createdAt: "2026-12-06T08:01:00.000Z",
+      updatedAt: "2026-12-06T08:02:00.000Z",
+      confirmedAt: "2026-12-06T08:02:00.000Z",
+    });
+    repoA.inventory.create({
+      id: "inv_a1",
+      name: "番茄",
+      category: "vegetable",
+      quantity: 500,
+      unit: "g",
+      location: "fridge",
+      purchasedAt: "2026-12-06T08:00:00.000Z",
+      expiresAt: "2026-12-08T00:00:00.000Z",
+      sourceDraftId: "draft_a1",
+      status: "active",
+      notes: "Alice private note",
+      createdAt: "2026-12-06T08:03:00.000Z",
+      updatedAt: "2026-12-06T08:03:00.000Z",
+    });
+    repoA.profile.save({
+      id: "default",
+      allergens: ["花生"],
+      dislikes: ["香菜"],
+      tastes: ["清淡"],
+      defaultServings: 2,
+      appliances: ["炒锅"],
+      pantryStaples: [],
+      defaultMaxPrepMinutes: 20,
+      onboardingCompletedAt: "2026-12-06T08:00:00.000Z",
+      updatedAt: "2026-12-06T08:00:00.000Z",
+    });
+    repoA.mealLogs.create({
+      id: "meal_a1",
+      mealDate: "2026-12-06",
+      mealSlot: "dinner",
+      title: "番茄炒蛋",
+      usedItems: [],
+      notes: null,
+      createdAt: "2026-12-06T12:00:00.000Z",
+    });
+    repoA.conversations.createConversation({
+      id: "conv_a1",
+      title: "Alice 晚餐规划",
+      archivedAt: null,
+      createdAt: "2026-12-06T09:00:00.000Z",
+      updatedAt: "2026-12-06T09:00:00.000Z",
+    });
+    repoA.conversations.appendMessage({
+      id: "msg_a1",
+      conversationId: "conv_a1",
+      role: "user",
+      content: "Alice 私有消息",
+      toolName: null,
+      toolCallId: null,
+      metadata: null,
+      createdAt: "2026-12-06T09:01:00.000Z",
+    });
+    repoA.conversations.saveWorkingContext({
+      conversationId: "conv_a1",
+      mealSlot: "dinner",
+      servings: 2,
+      maxPrepMinutes: 25,
+      cravings: ["汤面"],
+      exclusions: [],
+      prioritizeIngredients: [],
+      candidates: [],
+      updatedAt: "2026-12-06T09:01:00.000Z",
+    });
+    repoA.conversations.saveContextSummary({
+      id: "sum_a1",
+      conversationId: "conv_a1",
+      confirmedDecisions: ["番茄汤面"],
+      rejectedOptions: [],
+      mentionedFacts: [],
+      openQuestions: [],
+      coveredUntilMessageId: "msg_a1",
+      createdAt: "2026-12-06T09:02:00.000Z",
+    });
+    repoA.pendingActions.create({
+      id: "pa_a1",
+      conversationId: "conv_a1",
+      actionType: "meal_log_record",
+      status: "pending",
+      title: "记录番茄汤面",
+      payload: { title: "番茄汤面" },
+      result: null,
+      createdAt: "2026-12-06T09:03:00.000Z",
+      expiresAt: "2026-12-07T09:03:00.000Z",
+      decidedAt: null,
+    });
+    repoA.shoppingList.create({
+      id: "shop_a1",
+      name: "生抽",
+      normalizedName: "生抽",
+      category: "condiment",
+      quantity: 1,
+      unit: "瓶",
+      status: "pending",
+      source: "manual",
+      notes: null,
+      linkedDraftId: "draft_a1",
+      createdAt: "2026-12-06T09:04:00.000Z",
+      updatedAt: "2026-12-06T09:04:00.000Z",
+      purchasedAt: null,
+    });
+    repoA.reminderSettings.save({
+      id: "default",
+      enabled: true,
+      channel: "feishu",
+      withinDays: 3,
+      remindHour: 18,
+      timezone: "Asia/Shanghai",
+      lastSentLocalDate: null,
+      lastAttemptAt: null,
+      lastStatus: "never",
+      lastError: null,
+      nextRetryAt: null,
+      dailyFailCount: 0,
+      updatedAt: "2026-12-06T09:05:00.000Z",
+    });
+    repoA.audit.append({
+      id: "aud_a1",
+      eventType: "alice.action",
+      actor: "user",
+      entityType: "InventoryItem",
+      entityId: "inv_a1",
+      payload: { secret: "alice" },
+      createdAt: "2026-12-06T09:06:00.000Z",
+    });
+
+    // User B cannot READ, LIST, UPDATE, PURGE, or DELETE any of User A's records across all 15 tables
+    expect(repoB.drafts.findReceiptImageById("img_a1")).toBeNull();
+    expect(repoB.drafts.findReceiptImageBySha256("1".repeat(64))).toBeNull();
+    expect(repoB.drafts.listReceiptImages()).toHaveLength(0);
+    expect(repoB.drafts.getReceiptStorageStats().unpurgedCount).toBe(0);
+    expect(
+      repoB.drafts.listPurgeableReceiptImages({
+        includeFailed: true,
+        includeCancelled: true,
+      }),
+    ).toHaveLength(0);
+    expect(
+      repoB.drafts.markReceiptImagePurged("img_a1", "2026-12-07T00:00:00.000Z"),
+    ).toBeNull();
+    expect(repoB.drafts.findDraftById("draft_a1")).toBeNull();
+    expect(repoB.drafts.findLatestDraftByReceiptImageId("img_a1")).toBeNull();
+
+    // Update draft attempt by B does not mutate A's draft or draft items
+    repoB.drafts.updateDraft({
+      id: "draft_a1",
+      receiptImageId: "img_a1",
+      receiptImageIds: ["img_a1"],
+      status: "cancelled",
+      duplicateOfDraftId: null,
+      purchasedAt: null,
+      errorSummary: "hijacked",
+      items: [],
+      createdAt: "2026-12-06T08:01:00.000Z",
+      updatedAt: "2026-12-07T00:00:00.000Z",
+      confirmedAt: null,
+    });
+    expect(repoA.drafts.findDraftById("draft_a1")?.status).toBe("confirmed");
+    expect(repoA.drafts.findDraftById("draft_a1")?.items).toHaveLength(1);
+
+    expect(repoB.inventory.findById("inv_a1")).toBeNull();
+    expect(repoB.inventory.findBySourceDraftId("draft_a1")).toHaveLength(0);
+    expect(repoB.inventory.list()).toHaveLength(0);
+    expect(
+      repoB.inventory.listExpiring({
+        maxExpiresAtIso: "2026-12-30T00:00:00.000Z",
+        includeExpired: true,
+        limit: 10,
+      }),
+    ).toHaveLength(0);
+    expect(repoB.inventory.delete("inv_a1")).toBe(false);
+    repoB.inventory.update({
+      ...repoA.inventory.findById("inv_a1")!,
+      name: "篡改食材",
+    });
+    expect(repoA.inventory.findById("inv_a1")?.name).toBe("番茄");
+
+    expect(repoB.profile.get()).toBeNull();
+    expect(repoB.mealLogs.findById("meal_a1")).toBeNull();
+    expect(repoB.mealLogs.listRecent()).toHaveLength(0);
+    expect(repoB.mealLogs.delete("meal_a1")).toBe(false);
+
+    expect(repoB.conversations.findConversationById("conv_a1")).toBeNull();
+    expect(
+      repoB.conversations.listConversations({ includeArchived: true }),
+    ).toHaveLength(0);
+    expect(repoB.conversations.deleteConversation("conv_a1")).toBe(false);
+    expect(repoB.conversations.listMessages("conv_a1")).toHaveLength(0);
+    expect(
+      repoB.conversations.listMessagesAfter("conv_a1", null),
+    ).toHaveLength(0);
+    expect(repoB.conversations.getWorkingContext("conv_a1")).toBeNull();
+    expect(repoB.conversations.getLatestContextSummary("conv_a1")).toBeNull();
+
+    expect(repoB.pendingActions.findById("pa_a1")).toBeNull();
+    expect(repoB.pendingActions.listByConversation("conv_a1")).toHaveLength(0);
+    repoB.pendingActions.update({
+      ...repoA.pendingActions.findById("pa_a1")!,
+      status: "rejected",
+    });
+    expect(repoA.pendingActions.findById("pa_a1")?.status).toBe("pending");
+
+    expect(repoB.shoppingList.findById("shop_a1")).toBeNull();
+    expect(repoB.shoppingList.findPendingByNormalizedName("生抽")).toBeNull();
+    expect(repoB.shoppingList.findByLinkedDraftId("draft_a1")).toHaveLength(0);
+    expect(repoB.shoppingList.list()).toHaveLength(0);
+    expect(repoB.shoppingList.delete("shop_a1")).toBe(false);
+
+    expect(repoB.reminderSettings.get()).toBeNull();
+    expect(repoB.audit.listRecent(10)).toHaveLength(0);
+
+    // Composite FKs & cross-tenant triggers reject cross-user child writes even in raw SQL
+    expect(() =>
+      sqlite.db
+        .prepare(
+          `INSERT INTO intake_drafts (id, user_id, receipt_image_id, status, created_at, updated_at)
+           VALUES ('draft_evil', ?, 'img_a1', 'pending_review', '2026-12-06T09:00:00.000Z', '2026-12-06T09:00:00.000Z')`,
+        )
+        .run(USER_B),
+    ).toThrow(/FOREIGN KEY/i);
+
+    expect(() =>
+      sqlite.db
+        .prepare(
+          `INSERT INTO intake_draft_items (id, user_id, draft_id, sort_order, raw_text, name, category, quantity, unit, location, confidence, selected, is_food)
+           VALUES ('ditem_evil', ?, 'draft_a1', 0, 'x', 'x', 'other', 1, '个', 'fridge', 1, 1, 1)`,
+        )
+        .run(USER_B),
+    ).toThrow(/FOREIGN KEY/i);
+
+    expect(() =>
+      sqlite.db
+        .prepare(
+          `INSERT INTO intake_draft_images (user_id, draft_id, receipt_image_id, sort_order)
+           VALUES (?, 'draft_a1', 'img_a1', 0)`,
+        )
+        .run(USER_B),
+    ).toThrow(/FOREIGN KEY/i);
+
+    expect(() =>
+      sqlite.db
+        .prepare(
+          `INSERT INTO inventory_items (id, user_id, name, category, quantity, unit, location, purchased_at, source_draft_id, status, created_at, updated_at)
+           VALUES ('inv_evil', ?, 'x', 'other', 1, '个', 'fridge', '2026-12-06T00:00:00.000Z', 'draft_a1', 'active', '2026-12-06T00:00:00.000Z', '2026-12-06T00:00:00.000Z')`,
+        )
+        .run(USER_B),
+    ).toThrow(/FOREIGN KEY/i);
+
+    expect(() =>
+      sqlite.db
+        .prepare(
+          `INSERT INTO shopping_list_items (id, user_id, name, normalized_name, category, status, source, linked_draft_id, created_at, updated_at)
+           VALUES ('shop_evil', ?, '盐', '盐', 'condiment', 'pending', 'manual', 'draft_a1', '2026-12-06T00:00:00.000Z', '2026-12-06T00:00:00.000Z')`,
+        )
+        .run(USER_B),
+    ).toThrow(/FOREIGN KEY/i);
+
+    expect(() =>
+      repoB.conversations.appendMessage({
+        id: "msg_evil",
+        conversationId: "conv_a1",
+        role: "user",
+        content: "evil",
+        toolName: null,
+        toolCallId: null,
+        metadata: null,
+        createdAt: "2026-12-06T09:10:00.000Z",
+      }),
+    ).toThrow(/FOREIGN KEY/i);
+
+    expect(() =>
+      repoB.conversations.saveWorkingContext({
+        conversationId: "conv_a1",
+        mealSlot: "lunch",
+        servings: 9,
+        maxPrepMinutes: 5,
+        cravings: ["hijack"],
+        exclusions: [],
+        prioritizeIngredients: [],
+        candidates: [],
+        updatedAt: "2026-12-06T09:10:00.000Z",
+      }),
+    ).toThrow(/FOREIGN KEY/i);
+    // Verify Alice's WorkingContext was NOT overwritten
+    expect(repoA.conversations.getWorkingContext("conv_a1")?.cravings).toEqual([
+      "汤面",
+    ]);
+
+    expect(() =>
+      repoB.conversations.saveContextSummary({
+        id: "sum_evil",
+        conversationId: "conv_a1",
+        confirmedDecisions: [],
+        rejectedOptions: [],
+        mentionedFacts: [],
+        openQuestions: [],
+        coveredUntilMessageId: "msg_a1",
+        createdAt: "2026-12-06T09:10:00.000Z",
+      }),
+    ).toThrow(/FOREIGN KEY/i);
+
+    expect(() =>
+      repoB.pendingActions.create({
+        id: "pa_evil",
+        conversationId: "conv_a1",
+        actionType: "meal_log_record",
+        status: "pending",
+        title: "evil",
+        payload: {},
+        result: null,
+        createdAt: "2026-12-06T09:10:00.000Z",
+        expiresAt: "2026-12-07T09:10:00.000Z",
+        decidedAt: null,
+      }),
+    ).toThrow(/FOREIGN KEY/i);
+
+    // User A's records remain completely untouched
+    expect(repoA.drafts.findReceiptImageById("img_a1")?.purgedAt).toBeNull();
+    expect(repoA.inventory.findById("inv_a1")?.name).toBe("番茄");
+    expect(repoA.conversations.listMessages("conv_a1")).toHaveLength(1);
+  });
+
+  it("enforces CHECK constraints, partial unique shopping index, ON DELETE SET NULL, and resilient JSON parsing", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-check-"));
+    const sqlite = new SqliteDatabase(path.join(dir, "agentmeal.db"));
+    cleanups.push(() => {
+      sqlite.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    seedUser(sqlite, USER_A, "alice");
+    seedUser(sqlite, USER_B, "bob");
+    const repoA = createTenantRepositories(sqlite, USER_A);
+    const repoB = createTenantRepositories(sqlite, USER_B);
+
+    // 1. CHECK constraints reject invalid enums, invalid remind_hour, and non-YYYY-MM-DD meal_date
+    expect(() =>
+      sqlite.db
+        .prepare(
+          `INSERT INTO inventory_items (id, user_id, name, category, quantity, unit, location, purchased_at, status, created_at, updated_at)
+           VALUES ('inv_bad', ?, '蛋', 'egg_dairy', 1, '个', 'fridge', '2026-12-06T00:00:00.000Z', 'invalid_status', '2026-12-06T00:00:00.000Z', '2026-12-06T00:00:00.000Z')`,
+        )
+        .run(USER_A),
+    ).toThrow(/CHECK/i);
+
+    expect(() =>
+      sqlite.db
+        .prepare(
+          `INSERT INTO meal_logs (id, user_id, meal_date, meal_slot, title, used_items_json, created_at)
+           VALUES ('meal_bad', ?, '2026-12-06T18:00:00.000Z', 'dinner', 'bad', '[]', '2026-12-06T18:00:00.000Z')`,
+        )
+        .run(USER_A),
+    ).toThrow(/CHECK/i);
+
+    expect(() =>
+      sqlite.db
+        .prepare(
+          `INSERT INTO reminder_settings (user_id, enabled, channel, within_days, remind_hour, timezone, last_status, updated_at)
+           VALUES (?, 1, 'feishu', 3, 24, 'Asia/Shanghai', 'never', '2026-12-06T00:00:00.000Z')`,
+        )
+        .run(USER_A),
+    ).toThrow(/CHECK/i);
+
+    // 2. Partial unique index on shopping_list_items(user_id, normalized_name) WHERE status = 'pending'
+    const baseItem = {
+      name: "鸡蛋",
+      normalizedName: "鸡蛋",
+      category: "egg_dairy",
+      quantity: 12,
+      unit: "个",
+      status: "pending" as const,
+      source: "manual" as const,
+      notes: null,
+      linkedDraftId: null,
+      createdAt: "2026-12-06T08:00:00.000Z",
+      updatedAt: "2026-12-06T08:00:00.000Z",
+      purchasedAt: null,
+    };
+    repoA.shoppingList.create({ id: "shop_1", ...baseItem });
+    // Duplicate pending for same user rejected by partial unique index
+    expect(() =>
+      repoA.shoppingList.create({ id: "shop_2", ...baseItem }),
+    ).toThrow(/UNIQUE/i);
+    // Same item for User B is allowed
+    expect(() =>
+      repoB.shoppingList.create({ id: "shop_b1", ...baseItem }),
+    ).not.toThrow();
+    // Once User A's item is purchased, User A can add a new pending item with the same name
+    repoA.shoppingList.update({
+      id: "shop_1",
+      ...baseItem,
+      status: "purchased",
+      purchasedAt: "2026-12-06T09:00:00.000Z",
+    });
+    expect(() =>
+      repoA.shoppingList.create({ id: "shop_3", ...baseItem }),
+    ).not.toThrow();
+
+    // 3. ON DELETE SET NULL clears source_draft_id / linked_draft_id cleanly without violating user_id NOT NULL
+    repoA.drafts.createReceiptImage({
+      id: "img_del",
+      sha256: "2".repeat(64),
+      sourceType: "receipt_photo",
+      mimeType: "image/jpeg",
+      sizeBytes: 64,
+      relativePath: "2026-12/img_del.jpg",
+      createdAt: "2026-12-06T08:00:00.000Z",
+      purgedAt: null,
+    });
+    repoA.drafts.createDraft({
+      id: "draft_del",
+      receiptImageId: "img_del",
+      receiptImageIds: ["img_del"],
+      status: "confirmed",
+      duplicateOfDraftId: null,
+      purchasedAt: "2026-12-06T08:00:00.000Z",
+      errorSummary: null,
+      items: [],
+      createdAt: "2026-12-06T08:00:00.000Z",
+      updatedAt: "2026-12-06T08:00:00.000Z",
+      confirmedAt: "2026-12-06T08:00:00.000Z",
+    });
+    repoA.inventory.create({
+      id: "inv_linked",
+      name: "测试菜",
+      category: "vegetable",
+      quantity: 1,
+      unit: "把",
+      location: "fridge",
+      purchasedAt: "2026-12-06T08:00:00.000Z",
+      expiresAt: null,
+      sourceDraftId: "draft_del",
+      status: "active",
+      notes: null,
+      createdAt: "2026-12-06T08:00:00.000Z",
+      updatedAt: "2026-12-06T08:00:00.000Z",
+    });
+    sqlite.db.prepare("DELETE FROM intake_drafts WHERE id = ?").run("draft_del");
+    expect(repoA.inventory.findById("inv_linked")?.sourceDraftId).toBeNull();
+
+    // 4. Malformed JSON in audit_events degrades gracefully instead of crashing
+    sqlite.db
+      .prepare(
+        `INSERT INTO audit_events (id, user_id, event_type, actor, entity_type, entity_id, payload_json, created_at)
+         VALUES ('aud_corrupt', ?, 'corrupt.test', 'system', NULL, NULL, '{broken-json', '2026-12-06T10:00:00.000Z')`,
+      )
+      .run(USER_A);
+    const audits = repoA.audit.listRecent(5);
+    expect(audits[0]?.id).toBe("aud_corrupt");
+    expect(audits[0]?.payload).toEqual({});
+
+    // 5. runInTransaction preserves original error even if SQLite already rolled back
+    expect(() =>
+      sqlite.runInTransaction(() => {
+        sqlite.db.exec("ROLLBACK");
+        throw new Error("original-domain-error");
+      }),
+    ).toThrow("original-domain-error");
+    // Transaction depth stays balanced (subsequent transaction works cleanly)
+    expect(sqlite.runInTransaction(() => 42)).toBe(42);
+  });
+});

@@ -159,7 +159,20 @@ export class ConversationService {
   }
 
   getWorkingContext(conversationId: string): WorkingContext {
-    return this.getConversationDetail(conversationId).workingContext;
+    const conversation = this.conversations.findConversationById(conversationId);
+    if (!conversation) {
+      throw new AppError({
+        code: "NOT_FOUND",
+        message: `未找到对话会话: ${conversationId}`,
+        statusCode: 404,
+      });
+    }
+    return (
+      this.conversations.getWorkingContext(conversationId) ??
+      this.conversations.saveWorkingContext(
+        createEmptyWorkingContext(conversationId, this.clock.now().toISOString()),
+      )
+    );
   }
 
   patchWorkingContext(

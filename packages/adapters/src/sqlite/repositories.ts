@@ -6,6 +6,7 @@ import type {
   ListInventoryQuery,
   PantryStaple,
   ReceiptImage,
+  ReceiptStorageStats,
   UserProfile,
 } from "@agent-meal/protocol";
 import {
@@ -15,10 +16,15 @@ import {
   type InventoryRepository,
   type ProfileRepository,
 } from "@agent-meal/core";
-import type { SqliteDatabase } from "./database.js";
+import {
+  assertSafeUserId,
+  parseJsonColumn,
+  type SqliteDatabase,
+} from "./database.js";
 
 interface InventoryRow {
   id: string;
+  user_id: string;
   name: string;
   category: string;
   quantity: number;
@@ -52,19 +58,25 @@ function mapInventoryRow(row: InventoryRow): InventoryItem {
 }
 
 export class SqliteInventoryRepository implements InventoryRepository {
-  constructor(private readonly sqlite: SqliteDatabase) {}
+  constructor(
+    private readonly sqlite: SqliteDatabase,
+    private readonly userId: string,
+  ) {
+    assertSafeUserId(userId);
+  }
 
   create(item: InventoryItem): InventoryItem {
-    this.sqlite.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO inventory_items (
-          id, name, category, quantity, unit, location,
+          id, user_id, name, category, quantity, unit, location,
           purchased_at, expires_at, source_draft_id, status, notes,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         item.id,
+        this.userId,
         item.name,
         item.category,
         item.quantity,
@@ -88,24 +100,26 @@ export class SqliteInventoryRepository implements InventoryRepository {
   }
 
   findById(id: string): InventoryItem | null {
-    const row = this.sqlite.db
-      .prepare("SELECT * FROM inventory_items WHERE id = ?")
-      .get(id) as InventoryRow | undefined;
+    const row = this.sqlite
+      .prepareCached(
+        "SELECT * FROM inventory_items WHERE user_id = ? AND id = ?",
+      )
+      .get(this.userId, id) as InventoryRow | undefined;
     return row ? mapInventoryRow(row) : null;
   }
 
   findBySourceDraftId(draftId: string): InventoryItem[] {
-    const rows = this.sqlite.db
-      .prepare(
-        "SELECT * FROM inventory_items WHERE source_draft_id = ? ORDER BY created_at ASC, id ASC",
+    const rows = this.sqlite
+      .prepareCached(
+        "SELECT * FROM inventory_items WHERE user_id = ? AND source_draft_id = ? ORDER BY created_at ASC, id ASC",
       )
-      .all(draftId) as unknown as InventoryRow[];
+      .all(this.userId, draftId) as unknown as InventoryRow[];
     return rows.map(mapInventoryRow);
   }
 
   list(query: ListInventoryQuery = {}): InventoryItem[] {
-    const clauses: string[] = [];
-    const params: Array<string | number> = [];
+    const clauses: string[] = ["user_id = ?"];
+    const params: Array<string | number> = [this.userId];
 
     if (query.query) {
       clauses.push("LOWER(name) LIKE ?");
@@ -124,7 +138,7 @@ export class SqliteInventoryRepository implements InventoryRepository {
       params.push(query.status);
     }
 
-    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const where = `WHERE ${clauses.join(" AND ")}`;
     const rows = this.sqlite.db
       .prepare(
         `SELECT * FROM inventory_items ${where} ORDER BY created_at ASC, id ASC`,
@@ -134,13 +148,59 @@ export class SqliteInventoryRepository implements InventoryRepository {
     return rows.map(mapInventoryRow);
   }
 
+  listExpiring(params: {
+    maxExpiresAtIso: string;
+    includeExpired: boolean;
+    minExpiresAtIso?: string;
+    limit: number;
+  }): InventoryItem[] {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(params.limit)));
+    if (!params.includeExpired && params.minExpiresAtIso) {
+      const rows = this.sqlite
+        .prepareCached(
+          `SELECT * FROM inventory_items
+           WHERE user_id = ?
+             AND status IN ('active', 'low')
+             AND expires_at IS NOT NULL
+             AND expires_at >= ?
+             AND expires_at <= ?
+           ORDER BY expires_at ASC, id ASC
+           LIMIT ?`,
+        )
+        .all(
+          this.userId,
+          params.minExpiresAtIso,
+          params.maxExpiresAtIso,
+          safeLimit,
+        ) as unknown as InventoryRow[];
+      return rows.map(mapInventoryRow);
+    }
+
+    const rows = this.sqlite
+      .prepareCached(
+        `SELECT * FROM inventory_items
+         WHERE user_id = ?
+           AND status IN ('active', 'low')
+           AND expires_at IS NOT NULL
+           AND expires_at <= ?
+         ORDER BY expires_at ASC, id ASC
+         LIMIT ?`,
+      )
+      .all(
+        this.userId,
+        params.maxExpiresAtIso,
+        safeLimit,
+      ) as unknown as InventoryRow[];
+    return rows.map(mapInventoryRow);
+  }
+
   update(item: InventoryItem): InventoryItem {
-    this.sqlite.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `UPDATE inventory_items
          SET name = ?, category = ?, quantity = ?, unit = ?, location = ?,
              expires_at = ?, status = ?, notes = ?, updated_at = ?
-         WHERE id = ?`,
+         WHERE user_id = ? AND id = ?`,
       )
       .run(
         item.name,
@@ -152,21 +212,23 @@ export class SqliteInventoryRepository implements InventoryRepository {
         item.status,
         item.notes,
         item.updatedAt,
+        this.userId,
         item.id,
       );
     return structuredClone(item);
   }
 
   delete(id: string): boolean {
-    const res = this.sqlite.db
-      .prepare("DELETE FROM inventory_items WHERE id = ?")
-      .run(id);
+    const res = this.sqlite
+      .prepareCached("DELETE FROM inventory_items WHERE user_id = ? AND id = ?")
+      .run(this.userId, id);
     return Number(res.changes) > 0;
   }
 }
 
 interface ReceiptImageRow {
   id: string;
+  user_id: string;
   sha256: string;
   source_type: ReceiptImage["sourceType"];
   mime_type: ReceiptImage["mimeType"];
@@ -178,6 +240,7 @@ interface ReceiptImageRow {
 
 interface IntakeDraftRow {
   id: string;
+  user_id: string;
   receipt_image_id: string;
   status: IntakeDraft["status"];
   duplicate_of_draft_id: string | null;
@@ -190,6 +253,7 @@ interface IntakeDraftRow {
 
 interface IntakeDraftItemRow {
   id: string;
+  user_id: string;
   draft_id: string;
   sort_order: number;
   raw_text: string;
@@ -204,13 +268,21 @@ interface IntakeDraftItemRow {
   is_food: number;
 }
 
+interface ReceiptStatsRow {
+  unpurged_count: number;
+  unpurged_bytes: number;
+  purged_count: number;
+  purgeable_count: number;
+  purgeable_bytes: number;
+}
+
 function mapReceiptImageRow(row: ReceiptImageRow): ReceiptImage {
   return {
     id: row.id,
     sha256: row.sha256,
     sourceType: row.source_type,
     mimeType: row.mime_type,
-    sizeBytes: row.size_bytes,
+    sizeBytes: Number(row.size_bytes),
     relativePath: row.relative_path,
     createdAt: row.created_at,
     purgedAt: row.purged_at,
@@ -234,17 +306,23 @@ function mapDraftItemRow(row: IntakeDraftItemRow): IntakeDraftItem {
 }
 
 export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
-  constructor(private readonly sqlite: SqliteDatabase) {}
+  constructor(
+    private readonly sqlite: SqliteDatabase,
+    private readonly userId: string,
+  ) {
+    assertSafeUserId(userId);
+  }
 
   createReceiptImage(image: ReceiptImage): ReceiptImage {
-    this.sqlite.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO receipt_images (
-          id, sha256, source_type, mime_type, size_bytes, relative_path, created_at, purged_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, user_id, sha256, source_type, mime_type, size_bytes, relative_path, created_at, purged_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         image.id,
+        this.userId,
         image.sha256,
         image.sourceType,
         image.mimeType,
@@ -257,32 +335,130 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
   }
 
   findReceiptImageById(id: string): ReceiptImage | null {
-    const row = this.sqlite.db
-      .prepare("SELECT * FROM receipt_images WHERE id = ?")
-      .get(id) as ReceiptImageRow | undefined;
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM receipt_images WHERE user_id = ? AND id = ?")
+      .get(this.userId, id) as ReceiptImageRow | undefined;
     return row ? mapReceiptImageRow(row) : null;
   }
 
   findReceiptImageBySha256(sha256: string): ReceiptImage | null {
-    const row = this.sqlite.db
-      .prepare(
-        "SELECT * FROM receipt_images WHERE sha256 = ? ORDER BY created_at ASC LIMIT 1",
+    const row = this.sqlite
+      .prepareCached(
+        "SELECT * FROM receipt_images WHERE user_id = ? AND sha256 = ? ORDER BY created_at ASC, id ASC LIMIT 1",
       )
-      .get(sha256) as ReceiptImageRow | undefined;
+      .get(this.userId, sha256) as ReceiptImageRow | undefined;
     return row ? mapReceiptImageRow(row) : null;
   }
 
   listReceiptImages(): ReceiptImage[] {
-    const rows = this.sqlite.db
-      .prepare("SELECT * FROM receipt_images ORDER BY created_at ASC, id ASC")
-      .all() as unknown as ReceiptImageRow[];
+    const rows = this.sqlite
+      .prepareCached(
+        "SELECT * FROM receipt_images WHERE user_id = ? ORDER BY created_at ASC, id ASC",
+      )
+      .all(this.userId) as unknown as ReceiptImageRow[];
+    return rows.map(mapReceiptImageRow);
+  }
+
+  getReceiptStorageStats(): ReceiptStorageStats {
+    const row = this.sqlite
+      .prepareCached(
+        `WITH latest_draft AS (
+          SELECT
+            ri.id AS image_id,
+            ri.size_bytes AS size_bytes,
+            ri.purged_at AS purged_at,
+            (
+              SELECT d.status
+              FROM intake_drafts d
+              WHERE d.user_id = ri.user_id
+                AND (
+                  d.receipt_image_id = ri.id
+                  OR EXISTS (
+                    SELECT 1 FROM intake_draft_images idi
+                    WHERE idi.user_id = ri.user_id
+                      AND idi.draft_id = d.id
+                      AND idi.receipt_image_id = ri.id
+                  )
+                )
+              ORDER BY d.created_at DESC, d.rowid DESC
+              LIMIT 1
+            ) AS latest_status
+          FROM receipt_images ri
+          WHERE ri.user_id = ?
+        )
+        SELECT
+          COALESCE(SUM(CASE WHEN purged_at IS NULL THEN 1 ELSE 0 END), 0) AS unpurged_count,
+          COALESCE(SUM(CASE WHEN purged_at IS NULL THEN size_bytes ELSE 0 END), 0) AS unpurged_bytes,
+          COALESCE(SUM(CASE WHEN purged_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS purged_count,
+          COALESCE(SUM(CASE WHEN purged_at IS NULL AND latest_status IS NOT NULL AND latest_status != 'pending_review' THEN 1 ELSE 0 END), 0) AS purgeable_count,
+          COALESCE(SUM(CASE WHEN purged_at IS NULL AND latest_status IS NOT NULL AND latest_status != 'pending_review' THEN size_bytes ELSE 0 END), 0) AS purgeable_bytes
+        FROM latest_draft`,
+      )
+      .get(this.userId) as ReceiptStatsRow | undefined;
+
+    return {
+      unpurgedCount: Number(row?.unpurged_count ?? 0),
+      unpurgedBytes: Number(row?.unpurged_bytes ?? 0),
+      purgedCount: Number(row?.purged_count ?? 0),
+      purgeableCount: Number(row?.purgeable_count ?? 0),
+      purgeableBytes: Number(row?.purgeable_bytes ?? 0),
+    };
+  }
+
+  listPurgeableReceiptImages(params: {
+    olderThanIso?: string;
+    includeFailed: boolean;
+    includeCancelled: boolean;
+  }): ReceiptImage[] {
+    const rows = this.sqlite
+      .prepareCached(
+        `SELECT ri.*
+         FROM (
+           SELECT
+             ri.*,
+             (
+               SELECT d.status
+               FROM intake_drafts d
+               WHERE d.user_id = ri.user_id
+                 AND (
+                   d.receipt_image_id = ri.id
+                   OR EXISTS (
+                     SELECT 1 FROM intake_draft_images idi
+                     WHERE idi.user_id = ri.user_id
+                       AND idi.draft_id = d.id
+                       AND idi.receipt_image_id = ri.id
+                   )
+                 )
+               ORDER BY d.created_at DESC, d.rowid DESC
+               LIMIT 1
+             ) AS latest_status
+           FROM receipt_images ri
+           WHERE ri.user_id = ?
+             AND ri.purged_at IS NULL
+             AND (? IS NULL OR ri.created_at <= ?)
+         ) ri
+         WHERE ri.latest_status IS NOT NULL
+           AND ri.latest_status != 'pending_review'
+           AND (ri.latest_status != 'failed' OR ? = 1)
+           AND (ri.latest_status != 'cancelled' OR ? = 1)
+         ORDER BY ri.created_at ASC, ri.id ASC`,
+      )
+      .all(
+        this.userId,
+        params.olderThanIso ?? null,
+        params.olderThanIso ?? null,
+        params.includeFailed ? 1 : 0,
+        params.includeCancelled ? 1 : 0,
+      ) as unknown as ReceiptImageRow[];
     return rows.map(mapReceiptImageRow);
   }
 
   markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null {
-    const res = this.sqlite.db
-      .prepare("UPDATE receipt_images SET purged_at = ? WHERE id = ?")
-      .run(purgedAt, id);
+    const res = this.sqlite
+      .prepareCached(
+        "UPDATE receipt_images SET purged_at = ? WHERE user_id = ? AND id = ?",
+      )
+      .run(purgedAt, this.userId, id);
     if (Number(res.changes) === 0) {
       return null;
     }
@@ -290,18 +466,25 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
   }
 
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null {
-    const row = this.sqlite.db
-      .prepare(
+    const row = this.sqlite
+      .prepareCached(
         `SELECT d.* FROM intake_drafts d
-         WHERE d.receipt_image_id = ?
-            OR EXISTS (
-              SELECT 1 FROM intake_draft_images idi
-              WHERE idi.draft_id = d.id AND idi.receipt_image_id = ?
-            )
-         ORDER BY d.created_at DESC
+         WHERE d.user_id = ?
+           AND (
+             d.receipt_image_id = ?
+             OR EXISTS (
+               SELECT 1 FROM intake_draft_images idi
+               WHERE idi.user_id = d.user_id
+                 AND idi.draft_id = d.id
+                 AND idi.receipt_image_id = ?
+             )
+           )
+         ORDER BY d.created_at DESC, d.rowid DESC
          LIMIT 1`,
       )
-      .get(receiptImageId, receiptImageId) as IntakeDraftRow | undefined;
+      .get(this.userId, receiptImageId, receiptImageId) as
+      | IntakeDraftRow
+      | undefined;
     return row ? this.hydrateDraft(row) : null;
   }
 
@@ -311,15 +494,16 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
         ? Array.from(new Set(draft.receiptImageIds))
         : [draft.receiptImageId];
     return this.sqlite.runInTransaction(() => {
-      this.sqlite.db
-        .prepare(
+      this.sqlite
+        .prepareCached(
           `INSERT INTO intake_drafts (
-            id, receipt_image_id, status, duplicate_of_draft_id,
+            id, user_id, receipt_image_id, status, duplicate_of_draft_id,
             purchased_at, error_summary, created_at, updated_at, confirmed_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           draft.id,
+          this.userId,
           draft.receiptImageId,
           draft.status,
           draft.duplicateOfDraftId,
@@ -330,13 +514,13 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
           draft.confirmedAt,
         );
 
-      const insertImage = this.sqlite.db.prepare(
+      const insertImage = this.sqlite.prepareCached(
         `INSERT OR IGNORE INTO intake_draft_images (
-          draft_id, receipt_image_id, sort_order
-        ) VALUES (?, ?, ?)`,
+          user_id, draft_id, receipt_image_id, sort_order
+        ) VALUES (?, ?, ?, ?)`,
       );
       imageIds.forEach((imgId, index) => {
-        insertImage.run(draft.id, imgId, index);
+        insertImage.run(this.userId, draft.id, imgId, index);
       });
 
       this.replaceItems(draft.id, draft.items);
@@ -348,19 +532,19 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
   }
 
   findDraftById(id: string): IntakeDraft | null {
-    const row = this.sqlite.db
-      .prepare("SELECT * FROM intake_drafts WHERE id = ?")
-      .get(id) as IntakeDraftRow | undefined;
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM intake_drafts WHERE user_id = ? AND id = ?")
+      .get(this.userId, id) as IntakeDraftRow | undefined;
     return row ? this.hydrateDraft(row) : null;
   }
 
   updateDraft(draft: IntakeDraft): IntakeDraft {
     return this.sqlite.runInTransaction(() => {
-      this.sqlite.db
-        .prepare(
+      const res = this.sqlite
+        .prepareCached(
           `UPDATE intake_drafts
            SET status = ?, purchased_at = ?, error_summary = ?, updated_at = ?, confirmed_at = ?
-           WHERE id = ?`,
+           WHERE user_id = ? AND id = ?`,
         )
         .run(
           draft.status,
@@ -368,29 +552,35 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
           draft.errorSummary,
           draft.updatedAt,
           draft.confirmedAt,
+          this.userId,
           draft.id,
         );
 
-      this.replaceItems(draft.id, draft.items);
+      if (Number(res.changes) > 0) {
+        this.replaceItems(draft.id, draft.items);
+      }
       return structuredClone(draft);
     });
   }
 
   private replaceItems(draftId: string, items: IntakeDraftItem[]): void {
-    this.sqlite.db
-      .prepare("DELETE FROM intake_draft_items WHERE draft_id = ?")
-      .run(draftId);
+    this.sqlite
+      .prepareCached(
+        "DELETE FROM intake_draft_items WHERE user_id = ? AND draft_id = ?",
+      )
+      .run(this.userId, draftId);
 
-    const insert = this.sqlite.db.prepare(
+    const insert = this.sqlite.prepareCached(
       `INSERT INTO intake_draft_items (
-        id, draft_id, sort_order, raw_text, name, category,
+        id, user_id, draft_id, sort_order, raw_text, name, category,
         quantity, unit, location, expires_at, confidence, selected, is_food
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     items.forEach((item, index) => {
       insert.run(
         item.id,
+        this.userId,
         draftId,
         index,
         item.rawText,
@@ -408,16 +598,18 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
   }
 
   private hydrateDraft(row: IntakeDraftRow): IntakeDraft {
-    const itemRows = this.sqlite.db
-      .prepare(
-        "SELECT * FROM intake_draft_items WHERE draft_id = ? ORDER BY sort_order ASC",
+    const itemRows = this.sqlite
+      .prepareCached(
+        "SELECT * FROM intake_draft_items WHERE user_id = ? AND draft_id = ? ORDER BY sort_order ASC",
       )
-      .all(row.id) as unknown as IntakeDraftItemRow[];
-    const imageRows = this.sqlite.db
-      .prepare(
-        "SELECT receipt_image_id FROM intake_draft_images WHERE draft_id = ? ORDER BY sort_order ASC",
+      .all(this.userId, row.id) as unknown as IntakeDraftItemRow[];
+    const imageRows = this.sqlite
+      .prepareCached(
+        "SELECT receipt_image_id FROM intake_draft_images WHERE user_id = ? AND draft_id = ? ORDER BY sort_order ASC",
       )
-      .all(row.id) as unknown as Array<{ receipt_image_id: string }>;
+      .all(this.userId, row.id) as unknown as Array<{
+      receipt_image_id: string;
+    }>;
     const receiptImageIds =
       imageRows.length > 0
         ? imageRows.map((r) => r.receipt_image_id)
@@ -440,7 +632,7 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
 }
 
 interface ProfileRow {
-  id: string;
+  user_id: string;
   allergens_json: string;
   dislikes_json: string;
   tastes_json: string;
@@ -453,21 +645,29 @@ interface ProfileRow {
 }
 
 export class SqliteProfileRepository implements ProfileRepository {
-  constructor(private readonly sqlite: SqliteDatabase) {}
+  constructor(
+    private readonly sqlite: SqliteDatabase,
+    private readonly userId: string,
+  ) {
+    assertSafeUserId(userId);
+  }
 
   get(): UserProfile | null {
-    const row = this.sqlite.db
-      .prepare("SELECT * FROM user_profiles LIMIT 1")
-      .get() as ProfileRow | undefined;
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM user_profiles WHERE user_id = ?")
+      .get(this.userId) as ProfileRow | undefined;
     if (!row) return null;
     return {
-      id: row.id,
-      allergens: JSON.parse(row.allergens_json) as string[],
-      dislikes: JSON.parse(row.dislikes_json) as string[],
-      tastes: JSON.parse(row.tastes_json) as string[],
+      id: "default",
+      allergens: parseJsonColumn<string[]>(row.allergens_json, []),
+      dislikes: parseJsonColumn<string[]>(row.dislikes_json, []),
+      tastes: parseJsonColumn<string[]>(row.tastes_json, []),
       defaultServings: row.default_servings,
-      appliances: JSON.parse(row.appliances_json) as string[],
-      pantryStaples: JSON.parse(row.pantry_staples_json) as PantryStaple[],
+      appliances: parseJsonColumn<string[]>(row.appliances_json, []),
+      pantryStaples: parseJsonColumn<PantryStaple[]>(
+        row.pantry_staples_json,
+        [],
+      ),
       defaultMaxPrepMinutes: row.default_max_prep_minutes,
       onboardingCompletedAt: row.onboarding_completed_at ?? null,
       updatedAt: row.updated_at,
@@ -475,14 +675,14 @@ export class SqliteProfileRepository implements ProfileRepository {
   }
 
   save(profile: UserProfile): UserProfile {
-    this.sqlite.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO user_profiles (
-          id, allergens_json, dislikes_json, tastes_json, default_servings,
+          user_id, allergens_json, dislikes_json, tastes_json, default_servings,
           appliances_json, pantry_staples_json, default_max_prep_minutes,
           onboarding_completed_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
+        ON CONFLICT(user_id) DO UPDATE SET
           allergens_json = excluded.allergens_json,
           dislikes_json = excluded.dislikes_json,
           tastes_json = excluded.tastes_json,
@@ -494,7 +694,7 @@ export class SqliteProfileRepository implements ProfileRepository {
           updated_at = excluded.updated_at`,
       )
       .run(
-        profile.id,
+        this.userId,
         JSON.stringify(profile.allergens),
         JSON.stringify(profile.dislikes),
         JSON.stringify(profile.tastes),
@@ -505,12 +705,13 @@ export class SqliteProfileRepository implements ProfileRepository {
         profile.onboardingCompletedAt ?? null,
         profile.updatedAt,
       );
-    return structuredClone(profile);
+    return structuredClone({ ...profile, id: "default" });
   }
 }
 
 interface AuditRow {
   id: string;
+  user_id: string;
   event_type: string;
   actor: AuditEvent["actor"];
   entity_type: string | null;
@@ -520,18 +721,24 @@ interface AuditRow {
 }
 
 export class SqliteAuditRepository implements AuditRepository {
-  constructor(private readonly sqlite: SqliteDatabase) {}
+  constructor(
+    private readonly sqlite: SqliteDatabase,
+    private readonly userId: string,
+  ) {
+    assertSafeUserId(userId);
+  }
 
   append(event: AuditEvent): AuditEvent {
     const safePayload = redact(event.payload);
-    this.sqlite.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO audit_events (
-          id, event_type, actor, entity_type, entity_id, payload_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          id, user_id, event_type, actor, entity_type, entity_id, payload_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         event.id,
+        this.userId,
         event.eventType,
         event.actor,
         event.entityType,
@@ -546,11 +753,12 @@ export class SqliteAuditRepository implements AuditRepository {
   }
 
   listRecent(limit = 50): AuditEvent[] {
-    const rows = this.sqlite.db
-      .prepare(
-        "SELECT * FROM audit_events ORDER BY created_at DESC, rowid DESC LIMIT ?",
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const rows = this.sqlite
+      .prepareCached(
+        "SELECT * FROM audit_events WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
       )
-      .all(limit) as unknown as AuditRow[];
+      .all(this.userId, safeLimit) as unknown as AuditRow[];
 
     return rows.map((row) => ({
       id: row.id,
@@ -558,7 +766,7 @@ export class SqliteAuditRepository implements AuditRepository {
       actor: row.actor,
       entityType: row.entity_type,
       entityId: row.entity_id,
-      payload: JSON.parse(row.payload_json) as Record<string, unknown>,
+      payload: parseJsonColumn<Record<string, unknown>>(row.payload_json, {}),
       createdAt: row.created_at,
     }));
   }

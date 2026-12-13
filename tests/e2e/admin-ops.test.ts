@@ -8,7 +8,12 @@ import type {
   InviteCode,
   UserAccount,
 } from "@agent-meal/protocol";
-import { FakeClock, SequentialIdGenerator } from "@agent-meal/fakes";
+import {
+  FakeClock,
+  FakeVisionIntakeProvider,
+  SAMPLE_JPEG_BYTES,
+  SequentialIdGenerator,
+} from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
 import { extractCookiePair } from "./helpers/auth-client.js";
 
@@ -25,6 +30,7 @@ describe("E2E-ADMIN-OPS", () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-admin-"));
     const ctx = createServerApp({
       dataDir,
+      visionProvider: new FakeVisionIntakeProvider(),
       clock: new FakeClock("2026-12-06T12:00:00.000Z"),
       ids: new SequentialIdGenerator(),
     });
@@ -112,20 +118,25 @@ describe("E2E-ADMIN-OPS", () => {
       });
     }
 
-    // Trigger tenant DB creation for regular_user so disk usage > 0
-    const invCreate = await ctx.app.request("/api/v1/inventory", {
-      method: "POST",
-      headers: { "content-type": "application/json", cookie: userCookie },
-      body: JSON.stringify({
-        name: "菠菜",
-        quantity: 1,
-        unit: "把",
-        location: "fridge",
-      }),
-    });
-    expect(invCreate.status).toBe(201);
+    // Upload a receipt image for regular_user so SQL-aggregated receipt storageBytes > 0
+    const receiptForm = new FormData();
+    const imgCopy = new Uint8Array(SAMPLE_JPEG_BYTES.byteLength);
+    imgCopy.set(SAMPLE_JPEG_BYTES);
+    receiptForm.append(
+      "file",
+      new File([imgCopy], "receipt.jpg", { type: "image/jpeg" }),
+    );
+    const draftUpload = await ctx.app.request(
+      "/api/v1/intake-drafts/from-image",
+      {
+        method: "POST",
+        headers: { cookie: userCookie },
+        body: receiptForm,
+      },
+    );
+    expect(draftUpload.status).toBe(201);
 
-    // Admin lists users & sees non-zero storageBytes
+    // Admin lists users & sees exact SQL-aggregated storageBytes (no recursive fs scan)
     const usersList = (await (
       await ctx.app.request("/api/v1/admin/users", {
         headers: { cookie: adminCookie },
@@ -133,7 +144,7 @@ describe("E2E-ADMIN-OPS", () => {
     ).json()) as { users: AdminUserSummary[] };
     const listedUser = usersList.users.find((u) => u.id === user.id);
     expect(listedUser).toBeDefined();
-    expect(listedUser!.storageBytes).toBeGreaterThan(0);
+    expect(listedUser!.storageBytes).toBe(SAMPLE_JPEG_BYTES.byteLength);
 
     const overview = (await (
       await ctx.app.request("/api/v1/admin/overview", {
@@ -141,7 +152,9 @@ describe("E2E-ADMIN-OPS", () => {
       })
     ).json()) as { overview: AdminOverview };
     expect(overview.overview.totalUsers).toBe(2);
-    expect(overview.overview.totalStorageBytes).toBeGreaterThan(0);
+    expect(overview.overview.totalStorageBytes).toBe(
+      SAMPLE_JPEG_BYTES.byteLength,
+    );
 
     // Admin disables regular_user -> active session immediately invalidated and tenant handle evicted
     const disableRes = await ctx.app.request(`/api/v1/admin/users/${user.id}`, {

@@ -52,20 +52,13 @@ export class ContextCompactor {
     conversationId: string;
     workingContext: WorkingContext;
   }): Promise<{ compacted: boolean; summary: ContextSummary | null }> {
-    const allMessages = this.conversations.listMessages(params.conversationId);
     const previousSummary = this.conversations.getLatestContextSummary(
       params.conversationId,
     );
-
-    let uncovered: Message[] = allMessages;
-    if (previousSummary) {
-      const idx = allMessages.findIndex(
-        (m) => m.id === previousSummary.coveredUntilMessageId,
-      );
-      if (idx >= 0) {
-        uncovered = allMessages.slice(idx + 1);
-      }
-    }
+    const uncovered: Message[] = this.conversations.listMessagesAfter(
+      params.conversationId,
+      previousSummary?.coveredUntilMessageId ?? null,
+    );
 
     const tokenCount = estimateMessagesTokens(uncovered);
     const shouldCompact =

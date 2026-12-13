@@ -17,7 +17,9 @@ import type {
   ProviderKind,
   ReceiptImage,
   ReceiptSourceType,
+  ReceiptStorageStats,
   ReminderChannel,
+  ReminderDeliveryStatus,
   ReminderSettings,
   ShoppingListItem,
   ListShoppingListQuery,
@@ -45,6 +47,12 @@ export interface InventoryRepository {
   findById(id: string): InventoryItem | null;
   findBySourceDraftId(draftId: string): InventoryItem[];
   list(query?: ListInventoryQuery): InventoryItem[];
+  listExpiring(params: {
+    maxExpiresAtIso: string;
+    includeExpired: boolean;
+    minExpiresAtIso?: string;
+    limit: number;
+  }): InventoryItem[];
   update(item: InventoryItem): InventoryItem;
   delete(id: string): boolean;
 }
@@ -54,6 +62,12 @@ export interface IntakeDraftRepository {
   findReceiptImageById(id: string): ReceiptImage | null;
   findReceiptImageBySha256(sha256: string): ReceiptImage | null;
   listReceiptImages(): ReceiptImage[];
+  getReceiptStorageStats(): ReceiptStorageStats;
+  listPurgeableReceiptImages(params: {
+    olderThanIso?: string;
+    includeFailed: boolean;
+    includeCancelled: boolean;
+  }): ReceiptImage[];
   markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null;
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null;
   createDraft(draft: IntakeDraft): IntakeDraft;
@@ -119,6 +133,7 @@ export interface ShoppingListRepository {
   create(item: ShoppingListItem): ShoppingListItem;
   createMany(items: ShoppingListItem[]): ShoppingListItem[];
   findById(id: string): ShoppingListItem | null;
+  findPendingByNormalizedName(normalizedName: string): ShoppingListItem | null;
   findByLinkedDraftId(draftId: string): ShoppingListItem[];
   list(query?: ListShoppingListQuery): ShoppingListItem[];
   update(item: ShoppingListItem): ShoppingListItem;
@@ -126,9 +141,20 @@ export interface ShoppingListRepository {
   deletePurchased(): number;
 }
 
+export interface ReminderDeliveryOutcomePatch {
+  lastSentLocalDate?: string | null;
+  lastAttemptAt: string;
+  lastStatus: ReminderDeliveryStatus;
+  lastError: string | null;
+  nextRetryAt: string | null;
+  dailyFailCount: number;
+  updatedAt: string;
+}
+
 export interface ReminderSettingsRepository {
   get(): ReminderSettings | null;
   save(settings: ReminderSettings): ReminderSettings;
+  recordDeliveryOutcome(patch: ReminderDeliveryOutcomePatch): ReminderSettings;
 }
 
 export interface WebhookExpiringItemSummary {
@@ -191,6 +217,10 @@ export interface ConversationRepository {
   deleteConversation(id: string): boolean;
   appendMessage(message: Message): Message;
   listMessages(conversationId: string): Message[];
+  listMessagesAfter(
+    conversationId: string,
+    afterMessageId: string | null,
+  ): Message[];
   getWorkingContext(conversationId: string): WorkingContext | null;
   saveWorkingContext(context: WorkingContext): WorkingContext;
   getLatestContextSummary(conversationId: string): ContextSummary | null;
@@ -326,11 +356,15 @@ export interface ControlRepository {
 
   appendAdminAudit(event: AuditEvent): AuditEvent;
   listRecentAdminAudits(limit?: number): AuditEvent[];
+
+  listDueReminderUserIds?(nowIso: string): string[];
+  listUsersWithOldReceipts?(olderThanIso: string): string[];
+  listReceiptStorageBytesByUser?(): Map<string, number>;
 }
 
 export interface PasswordHasher {
-  hash(password: string): string;
-  verify(password: string, storedHash: string): boolean;
+  hash(password: string): Promise<string>;
+  verify(password: string, storedHash: string): Promise<boolean>;
 }
 
 export interface TenantStorageInspector {

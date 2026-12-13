@@ -26,7 +26,7 @@ describe("E2E-CONVERSATION-MGMT", () => {
       { text: "欢迎回来，继续为你推荐晚餐。" },
     ]);
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-07T09:00:00.000Z"),

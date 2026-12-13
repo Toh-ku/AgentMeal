@@ -104,7 +104,7 @@ describe("E2E-MEAL-ADOPT-COMPOSITE (ADR 0016)", () => {
       };
     });
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-08T18:00:00.000Z"),

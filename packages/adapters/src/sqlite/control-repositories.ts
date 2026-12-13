@@ -6,7 +6,7 @@ import {
   type StoredSessionRecord,
   type StoredUserRecord,
 } from "@agent-meal/core";
-import type { ControlDatabase } from "./control-database.js";
+import { parseJsonColumn, type SqliteDatabase } from "./database.js";
 
 interface UserRow {
   id: string;
@@ -98,25 +98,25 @@ function mapInviteRow(row: InviteRow): InviteCode {
 }
 
 export class SqliteControlRepository implements ControlRepository {
-  constructor(private readonly controlDb: ControlDatabase) {}
+  constructor(private readonly sqlite: SqliteDatabase) {}
 
   countUsers(): number {
-    const row = this.controlDb.db
-      .prepare("SELECT COUNT(*) AS cnt FROM users")
+    const row = this.sqlite
+      .prepareCached("SELECT COUNT(*) AS cnt FROM users")
       .get() as { cnt: number };
     return Number(row.cnt);
   }
 
   countAdmins(): number {
-    const row = this.controlDb.db
-      .prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'")
+    const row = this.sqlite
+      .prepareCached("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'")
       .get() as { cnt: number };
     return Number(row.cnt);
   }
 
   createUser(user: StoredUserRecord): StoredUserRecord {
-    this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO users (
           id, username, password_hash, role, status,
           daily_chat_quota, daily_vision_quota, created_at, updated_at
@@ -137,22 +137,22 @@ export class SqliteControlRepository implements ControlRepository {
   }
 
   findUserById(id: string): StoredUserRecord | null {
-    const row = this.controlDb.db
-      .prepare("SELECT * FROM users WHERE id = ?")
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM users WHERE id = ?")
       .get(id) as UserRow | undefined;
     return row ? mapUserRow(row) : null;
   }
 
   findUserByUsername(username: string): StoredUserRecord | null {
-    const row = this.controlDb.db
-      .prepare("SELECT * FROM users WHERE username = ? COLLATE NOCASE")
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM users WHERE username = ? COLLATE NOCASE")
       .get(username) as UserRow | undefined;
     return row ? mapUserRow(row) : null;
   }
 
   listUsers(): StoredUserRecord[] {
-    const rows = this.controlDb.db
-      .prepare("SELECT * FROM users ORDER BY created_at ASC, id ASC")
+    const rows = this.sqlite
+      .prepareCached("SELECT * FROM users ORDER BY created_at ASC, id ASC")
       .all() as unknown as UserRow[];
     return rows.map(mapUserRow);
   }
@@ -173,8 +173,8 @@ export class SqliteControlRepository implements ControlRepository {
     const nextChat = patch.dailyChatQuota ?? existing.dailyChatQuota;
     const nextVision = patch.dailyVisionQuota ?? existing.dailyVisionQuota;
 
-    this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `UPDATE users
          SET status = ?, daily_chat_quota = ?, daily_vision_quota = ?, updated_at = ?
          WHERE id = ?`,
@@ -185,8 +185,8 @@ export class SqliteControlRepository implements ControlRepository {
   }
 
   createSession(session: StoredSessionRecord): StoredSessionRecord {
-    this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, revoked_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
       )
@@ -202,31 +202,31 @@ export class SqliteControlRepository implements ControlRepository {
   }
 
   findSessionByTokenHash(tokenHash: string): StoredSessionRecord | null {
-    const row = this.controlDb.db
-      .prepare("SELECT * FROM sessions WHERE token_hash = ?")
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM sessions WHERE token_hash = ?")
       .get(tokenHash) as SessionRow | undefined;
     return row ? mapSessionRow(row) : null;
   }
 
   revokeSessionByTokenHash(tokenHash: string, revokedAt: string): void {
-    this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         "UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
       )
       .run(revokedAt, tokenHash);
   }
 
   revokeAllSessionsForUser(userId: string, revokedAt: string): void {
-    this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
       )
       .run(revokedAt, userId);
   }
 
   deleteExpiredSessions(cutoffIso: string): number {
-    const res = this.controlDb.db
-      .prepare(
+    const res = this.sqlite
+      .prepareCached(
         "DELETE FROM sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)",
       )
       .run(cutoffIso, cutoffIso);
@@ -234,8 +234,8 @@ export class SqliteControlRepository implements ControlRepository {
   }
 
   createInvite(invite: InviteCode): InviteCode {
-    this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO invite_codes (
           id, code, created_by_user_id, max_uses, used_count, expires_at, revoked_at, note, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -255,49 +255,50 @@ export class SqliteControlRepository implements ControlRepository {
   }
 
   findInviteByCode(code: string): InviteCode | null {
-    const row = this.controlDb.db
-      .prepare("SELECT * FROM invite_codes WHERE code = ?")
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM invite_codes WHERE code = ?")
       .get(code) as InviteRow | undefined;
     return row ? mapInviteRow(row) : null;
   }
 
   findInviteById(id: string): InviteCode | null {
-    const row = this.controlDb.db
-      .prepare("SELECT * FROM invite_codes WHERE id = ?")
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM invite_codes WHERE id = ?")
       .get(id) as InviteRow | undefined;
     return row ? mapInviteRow(row) : null;
   }
 
   listInvites(): InviteCode[] {
-    const rows = this.controlDb.db
-      .prepare("SELECT * FROM invite_codes ORDER BY created_at DESC, id DESC")
+    const rows = this.sqlite
+      .prepareCached(
+        "SELECT * FROM invite_codes ORDER BY created_at DESC, id DESC",
+      )
       .all() as unknown as InviteRow[];
     return rows.map(mapInviteRow);
   }
 
   revokeInvite(id: string, revokedAt: string): InviteCode | null {
-    const res = this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         "UPDATE invite_codes SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
       )
       .run(revokedAt, id);
-    if (Number(res.changes) === 0) {
-      return this.findInviteById(id);
-    }
     return this.findInviteById(id);
   }
 
   incrementInviteUsedCount(id: string): InviteCode | null {
-    const res = this.controlDb.db
-      .prepare("UPDATE invite_codes SET used_count = used_count + 1 WHERE id = ?")
+    const res = this.sqlite
+      .prepareCached(
+        "UPDATE invite_codes SET used_count = used_count + 1 WHERE id = ?",
+      )
       .run(id);
     if (Number(res.changes) === 0) return null;
     return this.findInviteById(id);
   }
 
   getDailyQuotaUsage(userId: string, usageDate: string): DailyQuotaUsage {
-    const row = this.controlDb.db
-      .prepare(
+    const row = this.sqlite
+      .prepareCached(
         "SELECT * FROM quota_usage_daily WHERE user_id = ? AND usage_date = ?",
       )
       .get(userId, usageDate) as QuotaRow | undefined;
@@ -313,8 +314,8 @@ export class SqliteControlRepository implements ControlRepository {
   }
 
   listDailyQuotaUsageByDate(usageDate: string): DailyQuotaUsage[] {
-    const rows = this.controlDb.db
-      .prepare("SELECT * FROM quota_usage_daily WHERE usage_date = ?")
+    const rows = this.sqlite
+      .prepareCached("SELECT * FROM quota_usage_daily WHERE usage_date = ?")
       .all(usageDate) as unknown as QuotaRow[];
     return rows.map((row) => ({
       userId: row.user_id,
@@ -331,8 +332,8 @@ export class SqliteControlRepository implements ControlRepository {
   ): DailyQuotaUsage {
     const chatDelta = kind === "chat" ? 1 : 0;
     const visionDelta = kind === "vision" ? 1 : 0;
-    this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO quota_usage_daily (user_id, usage_date, chat_count, vision_count)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(user_id, usage_date) DO UPDATE SET
@@ -349,16 +350,16 @@ export class SqliteControlRepository implements ControlRepository {
     kind: "chat" | "vision",
   ): DailyQuotaUsage {
     if (kind === "chat") {
-      this.controlDb.db
-        .prepare(
+      this.sqlite
+        .prepareCached(
           `UPDATE quota_usage_daily
            SET chat_count = MAX(0, chat_count - 1)
            WHERE user_id = ? AND usage_date = ?`,
         )
         .run(userId, usageDate);
     } else {
-      this.controlDb.db
-        .prepare(
+      this.sqlite
+        .prepareCached(
           `UPDATE quota_usage_daily
            SET vision_count = MAX(0, vision_count - 1)
            WHERE user_id = ? AND usage_date = ?`,
@@ -370,8 +371,8 @@ export class SqliteControlRepository implements ControlRepository {
 
   appendAdminAudit(event: AuditEvent): AuditEvent {
     const safePayload = redact(event.payload);
-    this.controlDb.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO admin_audit_events (
           id, event_type, actor, entity_type, entity_id, payload_json, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -392,11 +393,12 @@ export class SqliteControlRepository implements ControlRepository {
   }
 
   listRecentAdminAudits(limit = 50): AuditEvent[] {
-    const rows = this.controlDb.db
-      .prepare(
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const rows = this.sqlite
+      .prepareCached(
         "SELECT * FROM admin_audit_events ORDER BY created_at DESC, rowid DESC LIMIT ?",
       )
-      .all(limit) as unknown as AuditRow[];
+      .all(safeLimit) as unknown as AuditRow[];
 
     return rows.map((row) => ({
       id: row.id,
@@ -404,8 +406,52 @@ export class SqliteControlRepository implements ControlRepository {
       actor: row.actor,
       entityType: row.entity_type,
       entityId: row.entity_id,
-      payload: JSON.parse(row.payload_json) as Record<string, unknown>,
+      payload: parseJsonColumn<Record<string, unknown>>(row.payload_json, {}),
       createdAt: row.created_at,
     }));
+  }
+
+  listDueReminderUserIds(nowIso: string): string[] {
+    const rows = this.sqlite
+      .prepareCached(
+        `SELECT u.id
+         FROM users u
+         INNER JOIN reminder_settings rs ON rs.user_id = u.id
+         WHERE u.status = 'active'
+           AND rs.enabled = 1
+           AND (rs.next_retry_at IS NULL OR rs.next_retry_at <= ?)
+         ORDER BY u.created_at ASC, u.id ASC`,
+      )
+      .all(nowIso) as Array<{ id: string }>;
+    return rows.map((r) => r.id);
+  }
+
+  listUsersWithOldReceipts(olderThanIso: string): string[] {
+    const rows = this.sqlite
+      .prepareCached(
+        `SELECT DISTINCT user_id
+         FROM receipt_images
+         WHERE purged_at IS NULL
+           AND created_at <= ?
+         ORDER BY user_id ASC`,
+      )
+      .all(olderThanIso) as Array<{ user_id: string }>;
+    return rows.map((r) => r.user_id);
+  }
+
+  listReceiptStorageBytesByUser(): Map<string, number> {
+    const rows = this.sqlite
+      .prepareCached(
+        `SELECT user_id, COALESCE(SUM(size_bytes), 0) AS total_bytes
+         FROM receipt_images
+         WHERE purged_at IS NULL
+         GROUP BY user_id`,
+      )
+      .all() as Array<{ user_id: string; total_bytes: number }>;
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(row.user_id, Number(row.total_bytes));
+    }
+    return map;
   }
 }

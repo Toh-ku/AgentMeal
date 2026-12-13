@@ -156,6 +156,55 @@ describe("PendingActionService", () => {
     expect(() =>
       fx.pendingActions.decide(pa2.id, { decision: "approve" }),
     ).toThrowError(/过期/);
+
+    // ADR 0023: expired transition & audit must survive outside rolled-back tx
+    expect(fx.pendingActions.getById(pa2.id).status).toBe("expired");
+    expect(
+      fx.auditRepo
+        .listRecent(10)
+        .some(
+          (e) =>
+            e.eventType === "pending_action.expired" && e.entityId === pa2.id,
+        ),
+    ).toBe(true);
+  });
+
+  it("persists allergen.blocked audit on decide() rejection without mutating inventory or meal logs", () => {
+    const fx = setup();
+    const pa = fx.pendingActions.propose({
+      conversationId: fx.conversationId,
+      actionType: "meal_log_record",
+      title: "记录餐食：炒青菜",
+      payload: {
+        mealDate: "2026-12-06",
+        mealSlot: "dinner",
+        title: "炒青菜",
+        usedItems: [{ itemId: null, name: "小青菜", quantity: 1, unit: "把" }],
+      },
+    });
+
+    // User later records peanut allergy, then tries to approve with peanut override
+    fx.profile.update({ allergens: ["花生"] });
+
+    expect(() =>
+      fx.pendingActions.decide(pa.id, {
+        decision: "approve",
+        overridePayload: {
+          title: "花生拌青菜",
+          usedItems: [{ itemId: null, name: "花生碎", quantity: 20, unit: "g" }],
+        },
+      }),
+    ).toThrowError(/过敏原/);
+
+    // Audit persisted even though decide() threw ALLERGEN_BLOCKED
+    expect(
+      fx.auditRepo
+        .listRecent(10)
+        .some((e) => e.eventType === "allergen.blocked"),
+    ).toBe(true);
+    // Meal log was not created and action remains pending
+    expect(fx.mealLogs.listRecent({ days: 7 })).toHaveLength(0);
+    expect(fx.pendingActions.getById(pa.id).status).toBe("pending");
   });
 
   it("applies inventory_add with shelf-life computation and overridePayload, and applies inventory_adjust safely skipping missing items", () => {

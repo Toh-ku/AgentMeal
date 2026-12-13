@@ -3,9 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  ControlDatabase,
+  createTenantRepositories,
   ScryptPasswordHasher,
   SqliteControlRepository,
+  SqliteDatabase,
 } from "../src/index.js";
 
 const tempDirs: string[] = [];
@@ -19,24 +20,26 @@ afterEach(() => {
   }
 });
 
-describe("ControlDatabase, SqliteControlRepository, and ScryptPasswordHasher", () => {
-  it("hashes passwords with unique per-user salts and verifies in constant time", () => {
+describe("Unified SqliteDatabase, SqliteControlRepository, and ScryptPasswordHasher", () => {
+  it("hashes passwords asynchronously with unique per-user salts and verifies in constant time", async () => {
     const hasher = new ScryptPasswordHasher();
-    const h1 = hasher.hash("MySecretPass123!");
-    const h2 = hasher.hash("MySecretPass123!");
+    const h1 = await hasher.hash("MySecretPass123!");
+    const h2 = await hasher.hash("MySecretPass123!");
 
     expect(h1).toMatch(/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/);
     expect(h1).not.toBe(h2);
-    expect(hasher.verify("MySecretPass123!", h1)).toBe(true);
-    expect(hasher.verify("WrongPass123!", h1)).toBe(false);
-    expect(hasher.verify("MySecretPass123!", "invalid-format")).toBe(false);
+    expect(await hasher.verify("MySecretPass123!", h1)).toBe(true);
+    expect(await hasher.verify("WrongPass123!", h1)).toBe(false);
+    expect(await hasher.verify("MySecretPass123!", "invalid-format")).toBe(
+      false,
+    );
   });
 
-  it("persists users, hashed sessions, invites, daily quotas, and redacted admin audits with FK enforcement", () => {
+  it("persists users, sessions, invites, quotas, admin audits, and cross-tenant pushdown summaries in unified agentmeal.db", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-ctrl-db-"));
     tempDirs.push(dir);
-    const controlDb = new ControlDatabase(path.join(dir, "control.db"));
-    const repo = new SqliteControlRepository(controlDb);
+    const sqlite = new SqliteDatabase(path.join(dir, "agentmeal.db"));
+    const repo = new SqliteControlRepository(sqlite);
 
     try {
       const user = repo.createUser({
@@ -49,6 +52,17 @@ describe("ControlDatabase, SqliteControlRepository, and ScryptPasswordHasher", (
         dailyVisionQuota: 10,
         createdAt: "2026-12-06T00:00:00.000Z",
         updatedAt: "2026-12-06T00:00:00.000Z",
+      });
+      const user2 = repo.createUser({
+        id: "usr_fedcba9876543210",
+        username: "MemberUser",
+        passwordHash: "scrypt$salt$hash",
+        role: "user",
+        status: "active",
+        dailyChatQuota: 30,
+        dailyVisionQuota: 10,
+        createdAt: "2026-12-06T00:01:00.000Z",
+        updatedAt: "2026-12-06T00:01:00.000Z",
       });
 
       // Case-insensitive username lookup
@@ -111,6 +125,77 @@ describe("ControlDatabase, SqliteControlRepository, and ScryptPasswordHasher", (
       expect(repo.findSessionByTokenHash("b".repeat(64))).toBeNull();
       expect(repo.findSessionByTokenHash(session.tokenHash)).not.toBeNull();
 
+      // Cross-tenant maintenance SQL pushdown summaries
+      const repos1 = createTenantRepositories(sqlite, user.id);
+      const repos2 = createTenantRepositories(sqlite, user2.id);
+
+      repos1.reminderSettings.save({
+        id: "default",
+        enabled: true,
+        channel: "feishu",
+        withinDays: 3,
+        remindHour: 18,
+        timezone: "Asia/Shanghai",
+        lastSentLocalDate: null,
+        lastAttemptAt: null,
+        lastStatus: "never",
+        lastError: null,
+        nextRetryAt: null,
+        dailyFailCount: 0,
+        updatedAt: "2026-12-06T00:00:00.000Z",
+      });
+      repos2.reminderSettings.save({
+        id: "default",
+        enabled: true,
+        channel: "feishu",
+        withinDays: 3,
+        remindHour: 18,
+        timezone: "Asia/Shanghai",
+        lastSentLocalDate: null,
+        lastAttemptAt: "2026-12-06T10:00:00.000Z",
+        lastStatus: "failed",
+        lastError: "503",
+        nextRetryAt: "2026-12-06T10:30:00.000Z",
+        dailyFailCount: 1,
+        updatedAt: "2026-12-06T10:00:00.000Z",
+      });
+
+      expect(repo.listDueReminderUserIds("2026-12-06T10:10:00.000Z")).toEqual([
+        user.id,
+      ]);
+      expect(repo.listDueReminderUserIds("2026-12-06T10:30:00.000Z")).toEqual([
+        user.id,
+        user2.id,
+      ]);
+
+      repos1.drafts.createReceiptImage({
+        id: "img_old",
+        sha256: "c".repeat(64),
+        sourceType: "receipt_photo",
+        mimeType: "image/jpeg",
+        sizeBytes: 2048,
+        relativePath: "2026-11/img_old.jpg",
+        createdAt: "2026-11-01T00:00:00.000Z",
+        purgedAt: null,
+      });
+      repos2.drafts.createReceiptImage({
+        id: "img_new",
+        sha256: "d".repeat(64),
+        sourceType: "receipt_photo",
+        mimeType: "image/jpeg",
+        sizeBytes: 1024,
+        relativePath: "2026-12/img_new.jpg",
+        createdAt: "2026-12-06T00:00:00.000Z",
+        purgedAt: null,
+      });
+
+      expect(repo.listUsersWithOldReceipts("2026-11-20T00:00:00.000Z")).toEqual([
+        user.id,
+      ]);
+      const storageMap = repo.listReceiptStorageBytesByUser();
+      expect(storageMap.get(user.id)).toBe(2048);
+      expect(storageMap.get(user2.id)).toBe(1024);
+
       repo.appendAdminAudit({
         id: "aaud_1",
         eventType: "admin.test",
@@ -124,7 +209,7 @@ describe("ControlDatabase, SqliteControlRepository, and ScryptPasswordHasher", (
       expect(JSON.stringify(audits)).not.toContain("secret-should-redact");
       expect(JSON.stringify(audits)).toContain("«redacted»");
     } finally {
-      controlDb.close();
+      sqlite.close();
     }
   });
 });

@@ -69,7 +69,7 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
       // Skip onboarding if visible
       const guide = page.getByTestId("onboarding-guide");
       if (await guide.isVisible().catch(() => false)) {
-        await guide.getByRole("button", { name: "先逛逛，稍后设置" }).click();
+        await guide.getByRole("button", { name: "跳过引导" }).click();
         await expect(guide).toBeHidden();
       }
 

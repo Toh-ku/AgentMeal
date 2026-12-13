@@ -25,6 +25,10 @@ export const DEFAULT_DAILY_VISION_QUOTA = 10;
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 
+// Valid scrypt-formatted dummy hash executed when username does not exist to
+// equalize login response timing and mitigate username enumeration (ADR 0023).
+const DUMMY_PASSWORD_HASH = `scrypt$${"00".repeat(16)}$${"00".repeat(64)}`;
+
 function toPublicUser(record: StoredUserRecord): UserAccount {
   return {
     id: record.id,
@@ -69,19 +73,40 @@ export class AuthService {
     };
   }
 
-  ensureEnvAdmin(username: string, password: string): UserAccount | null {
+  async ensureEnvAdmin(
+    username: string,
+    password: string,
+  ): Promise<UserAccount | null> {
     if (!this.isBootstrapRequired()) {
       return null;
     }
-    const { user } = this.bootstrapAdmin({ username, password });
+    const { user } = await this.bootstrapAdmin({ username, password });
     return user;
   }
 
-  bootstrapAdmin(rawInput: AuthBootstrapAdminInput): {
+  async bootstrapAdmin(rawInput: AuthBootstrapAdminInput): Promise<{
     user: UserAccount;
     sessionToken: string;
-  } {
+  }> {
     const input = AuthBootstrapAdminInputSchema.parse(rawInput);
+
+    // Pre-check before expensive async scrypt, then re-verify atomically in tx
+    if (this.control.countAdmins() > 0) {
+      throw new AppError({
+        code: "CONFLICT",
+        message: "系统已完成管理员初始化，请直接登录。",
+        statusCode: 409,
+      });
+    }
+    if (this.control.findUserByUsername(input.username)) {
+      throw new AppError({
+        code: "CONFLICT",
+        message: "该用户名已被占用。",
+        statusCode: 409,
+      });
+    }
+
+    const passwordHash = await this.hasher.hash(input.password);
 
     return this.tx.runInTransaction(() => {
       if (this.control.countAdmins() > 0) {
@@ -110,7 +135,7 @@ export class AuthService {
         status: "active",
         dailyChatQuota: DEFAULT_DAILY_CHAT_QUOTA,
         dailyVisionQuota: DEFAULT_DAILY_VISION_QUOTA,
-        passwordHash: this.hasher.hash(input.password),
+        passwordHash,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
@@ -130,11 +155,55 @@ export class AuthService {
     });
   }
 
-  registerWithInvite(rawInput: AuthRegisterInput): {
+  async registerWithInvite(rawInput: AuthRegisterInput): Promise<{
     user: UserAccount;
     sessionToken: string;
-  } {
+  }> {
     const input = AuthRegisterInputSchema.parse(rawInput);
+
+    // Pre-check before async scrypt so invalid invites fail fast without burning CPU
+    if (this.control.countAdmins() === 0) {
+      throw new AppError({
+        code: "CONFLICT",
+        message: "系统尚未初始化管理员，暂不允许普通用户注册。",
+        statusCode: 409,
+      });
+    }
+    const preNow = this.clock.now();
+    const preInvite = this.control.findInviteByCode(input.inviteCode);
+    if (!preInvite || preInvite.revokedAt !== null) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "邀请码无效或已被吊销。",
+        statusCode: 400,
+      });
+    }
+    if (
+      preInvite.expiresAt &&
+      Date.parse(preInvite.expiresAt) <= preNow.getTime()
+    ) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "邀请码已过期，请联系管理员获取新邀请码。",
+        statusCode: 400,
+      });
+    }
+    if (preInvite.usedCount >= preInvite.maxUses) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "该邀请码使用次数已用尽。",
+        statusCode: 400,
+      });
+    }
+    if (this.control.findUserByUsername(input.username)) {
+      throw new AppError({
+        code: "CONFLICT",
+        message: "该用户名已被注册，请换一个用户名。",
+        statusCode: 409,
+      });
+    }
+
+    const passwordHash = await this.hasher.hash(input.password);
 
     return this.tx.runInTransaction(() => {
       if (this.control.countAdmins() === 0) {
@@ -190,7 +259,7 @@ export class AuthService {
         status: "active",
         dailyChatQuota: DEFAULT_DAILY_CHAT_QUOTA,
         dailyVisionQuota: DEFAULT_DAILY_VISION_QUOTA,
-        passwordHash: this.hasher.hash(input.password),
+        passwordHash,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
@@ -213,16 +282,23 @@ export class AuthService {
     });
   }
 
-  login(rawInput: AuthLoginInput): {
+  async login(rawInput: AuthLoginInput): Promise<{
     user: UserAccount;
     sessionToken: string;
-  } {
+  }> {
     const input = AuthLoginInputSchema.parse(rawInput);
+    const record = this.control.findUserByUsername(input.username);
+
+    // Always run hasher.verify even when user is absent to equalize timing
+    const passwordOk = await this.hasher.verify(
+      input.password,
+      record ? record.passwordHash : DUMMY_PASSWORD_HASH,
+    );
+
     const now = this.clock.now();
     const nowIso = now.toISOString();
 
-    const record = this.control.findUserByUsername(input.username);
-    if (!record || !this.hasher.verify(input.password, record.passwordHash)) {
+    if (!record || !passwordOk) {
       this.control.appendAdminAudit({
         id: this.ids.nextId("aaud"),
         eventType: "auth.login_failed",
@@ -247,15 +323,18 @@ export class AuthService {
       });
     }
 
-    const sessionToken = this.issueSession(record.id, now);
-    this.control.appendAdminAudit({
-      id: this.ids.nextId("aaud"),
-      eventType: "auth.login_succeeded",
-      actor: "user",
-      entityType: "UserAccount",
-      entityId: record.id,
-      payload: redact({ username: record.username }),
-      createdAt: nowIso,
+    const sessionToken = this.tx.runInTransaction(() => {
+      const token = this.issueSession(record.id, now);
+      this.control.appendAdminAudit({
+        id: this.ids.nextId("aaud"),
+        eventType: "auth.login_succeeded",
+        actor: "user",
+        entityType: "UserAccount",
+        entityId: record.id,
+        payload: redact({ username: record.username }),
+        createdAt: nowIso,
+      });
+      return token;
     });
 
     return { user: toPublicUser(record), sessionToken };

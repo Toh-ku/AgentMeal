@@ -78,6 +78,18 @@ export function runHotBackup(options = {}) {
   fs.mkdirSync(outDir, { recursive: true });
 
   const databases = [];
+  const unifiedSrc = path.join(dataDir, "agentmeal.db");
+  if (fs.existsSync(unifiedSrc)) {
+    const unifiedTarget = path.join(outDir, "agentmeal.db");
+    const sizeBytes = vacuumDatabaseInto(unifiedSrc, unifiedTarget);
+    databases.push({
+      kind: "unified",
+      relativePath: "agentmeal.db",
+      sizeBytes,
+      integrityOk: true,
+    });
+  }
+
   const controlSrc = path.join(dataDir, "control.db");
   if (fs.existsSync(controlSrc)) {
     const controlTarget = path.join(outDir, "control.db");
@@ -131,6 +143,19 @@ export function runHotBackup(options = {}) {
     const rootSecretSrc = path.join(dataDir, "secrets.json");
     if (fs.existsSync(rootSecretSrc)) {
       fs.copyFileSync(rootSecretSrc, path.join(outDir, "secrets.json"));
+    }
+    const flatSecretsDir = path.join(dataDir, "secrets");
+    if (fs.existsSync(flatSecretsDir)) {
+      const targetSecretsDir = path.join(outDir, "secrets");
+      fs.mkdirSync(targetSecretsDir, { recursive: true });
+      for (const entry of fs.readdirSync(flatSecretsDir, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.endsWith(".json")) {
+          fs.copyFileSync(
+            path.join(flatSecretsDir, entry.name),
+            path.join(targetSecretsDir, entry.name),
+          );
+        }
+      }
     }
   }
 

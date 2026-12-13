@@ -28,14 +28,14 @@ afterEach(() => {
   }
 });
 
-function bootTestServer(vision?: FakeVisionIntakeProvider): {
+async function bootTestServer(vision?: FakeVisionIntakeProvider): Promise<{
   ctx: AuthenticatedTestServer;
   vision: FakeVisionIntakeProvider;
-  tenantDir: string;
-} {
+  dataDir: string;
+}> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-e2e-intake-"));
   const provider = vision ?? new FakeVisionIntakeProvider();
-  const ctx = createAuthenticatedServer({
+  const ctx = await createAuthenticatedServer({
     dataDir: dir,
     visionProvider: provider,
     clock: new FakeClock("2026-12-06T08:00:00.000Z"),
@@ -45,7 +45,7 @@ function bootTestServer(vision?: FakeVisionIntakeProvider): {
     ctx.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  return { ctx, vision: provider, tenantDir: ctx.tenantDir };
+  return { ctx, vision: provider, dataDir: ctx.dataDir };
 }
 
 function buildImageForm(bytes: Uint8Array, sourceType = "receipt_photo"): FormData {
@@ -59,7 +59,7 @@ function buildImageForm(bytes: Uint8Array, sourceType = "receipt_photo"): FormDa
 
 describe("E2E Intake Draft flows", () => {
   it("E2E-INTAKE-DRAFT: uploads receipt, reviews/edits draft, confirms per batch, writes audit events", async () => {
-    const { ctx } = bootTestServer();
+    const { ctx } = await bootTestServer();
 
     const uploadRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
@@ -117,7 +117,7 @@ describe("E2E Intake Draft flows", () => {
   });
 
   it("E2E-INTAKE-IDEMPOTENCY: confirming the same draft twice applies once without duplicating stock", async () => {
-    const { ctx } = bootTestServer();
+    const { ctx } = await bootTestServer();
 
     const uploadRes = await ctx.request("/api/v1/intake-drafts/from-image", {
       method: "POST",
@@ -166,7 +166,7 @@ describe("E2E Intake Draft flows", () => {
   });
 
   it("E2E-INTAKE-FAILSAFE: marks draft failed and keeps inventory untouched on invalid VLM output or timeout", async () => {
-    const { ctx, vision } = bootTestServer();
+    const { ctx, vision } = await bootTestServer();
 
     // Case 1: invalid schema output
     vision.setHandler(() => ({ notItems: 123 }));
@@ -211,7 +211,7 @@ describe("E2E Intake Draft flows", () => {
   });
 
   it("E2E-RECEIPT-PURGE: protects pending_review images, physically deletes confirmed receipt images, preserves inventory, and is idempotent", async () => {
-    const { ctx, tenantDir } = bootTestServer();
+    const { ctx, dataDir } = await bootTestServer();
 
     // 1. Upload draft A (will be confirmed) and draft B (stays pending_review)
     const upA = await ctx.request("/api/v1/intake-drafts/from-image", {
@@ -251,7 +251,7 @@ describe("E2E Intake Draft flows", () => {
     expect(statsBefore.stats.purgeableCount).toBe(1);
     expect(statsBefore.stats.purgedCount).toBe(0);
 
-    const receiptsDir = path.join(tenantDir, "receipts", "2026-12");
+    const receiptsDir = path.join(dataDir, "receipts", "2026-12");
     expect(fs.existsSync(path.join(receiptsDir, `${draftA.receiptImageId}.jpg`))).toBe(true);
     expect(fs.existsSync(path.join(receiptsDir, `${draftB.receiptImageId}.jpg`))).toBe(true);
 
@@ -338,7 +338,7 @@ describe("E2E Intake Draft flows", () => {
       };
     });
 
-    const { ctx, tenantDir } = bootTestServer(vision);
+    const { ctx, dataDir } = await bootTestServer(vision);
 
     const img1 = Uint8Array.from([...SAMPLE_JPEG_BYTES, 0x01, 0xff, 0xd9]);
     const img2 = Uint8Array.from([...SAMPLE_JPEG_BYTES, 0x02, 0xff, 0xd9]);
@@ -362,7 +362,7 @@ describe("E2E Intake Draft flows", () => {
     expect(draft.receiptImageIds).toHaveLength(3);
     expect(draft.receiptImageId).toBe(draft.receiptImageIds![0]);
 
-    const receiptsDir = path.join(tenantDir, "receipts", "2026-12");
+    const receiptsDir = path.join(dataDir, "receipts", "2026-12");
     for (const imgId of draft.receiptImageIds!) {
       expect(fs.existsSync(path.join(receiptsDir, `${imgId}.jpg`))).toBe(true);
     }

@@ -84,21 +84,23 @@ export class PendingActionService {
       decidedAt: null,
     };
 
-    const created = this.repo.create(action);
-    this.audit.append({
-      id: this.ids.nextId("aud"),
-      eventType: "pending_action.created",
-      actor: "agent",
-      entityType: "PendingAction",
-      entityId: created.id,
-      payload: redact({
-        conversationId: created.conversationId,
-        actionType: created.actionType,
-        title: created.title,
-      }),
-      createdAt: nowIso,
+    return this.tx.runInTransaction(() => {
+      const created = this.repo.create(action);
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "pending_action.created",
+        actor: "agent",
+        entityType: "PendingAction",
+        entityId: created.id,
+        payload: redact({
+          conversationId: created.conversationId,
+          actionType: created.actionType,
+          title: created.title,
+        }),
+        createdAt: nowIso,
+      });
+      return created;
     });
-    return created;
   }
 
   getById(id: string): PendingAction {
@@ -119,14 +121,22 @@ export class PendingActionService {
   ): DecidePendingActionOutput {
     const input = DecidePendingActionInputSchema.parse(rawInput);
 
-    return this.tx.runInTransaction(() => {
+    // Return a discriminated outcome so expired status transitions and
+    // allergen.blocked audit events commit atomically before throwing (ADR 0023).
+    const txOutcome = this.tx.runInTransaction<
+      | { kind: "ok"; output: DecidePendingActionOutput }
+      | { kind: "throw"; error: AppError }
+    >(() => {
       const existing = this.getById(id);
 
       if (existing.status === "approved" || existing.status === "rejected") {
         return {
-          pendingAction: existing,
-          alreadyDecided: true,
-          appliedResult: existing.result,
+          kind: "ok",
+          output: {
+            pendingAction: existing,
+            alreadyDecided: true,
+            appliedResult: existing.result,
+          },
         };
       }
 
@@ -143,12 +153,28 @@ export class PendingActionService {
             status: "expired",
             decidedAt: nowIso,
           });
+          this.audit.append({
+            id: this.ids.nextId("aud"),
+            eventType: "pending_action.expired",
+            actor: "system",
+            entityType: "PendingAction",
+            entityId: existing.id,
+            payload: redact({
+              conversationId: existing.conversationId,
+              actionType: existing.actionType,
+              title: existing.title,
+            }),
+            createdAt: nowIso,
+          });
         }
-        throw new AppError({
-          code: "CONFLICT",
-          message: "该待确认动作已过期，请重新发起确认。",
-          statusCode: 409,
-        });
+        return {
+          kind: "throw",
+          error: new AppError({
+            code: "CONFLICT",
+            message: "该待确认动作已过期，请重新发起确认。",
+            statusCode: 409,
+          }),
+        };
       }
 
       if (input.decision === "reject") {
@@ -189,9 +215,12 @@ export class PendingActionService {
         }
 
         return {
-          pendingAction: rejected,
-          alreadyDecided: false,
-          appliedResult: rejected.result,
+          kind: "ok",
+          output: {
+            pendingAction: rejected,
+            alreadyDecided: false,
+            appliedResult: rejected.result,
+          },
         };
       }
 
@@ -205,12 +234,15 @@ export class PendingActionService {
         existing.actionType === "meal_adopt" ||
         existing.actionType === "shopping_list_add"
       ) {
-        this.assertAllergenSafe(
+        const allergenError = this.checkAllergenSafeForCommit(
           existing.actionType,
           existing.title,
           effectivePayload,
           existing.conversationId,
         );
+        if (allergenError) {
+          return { kind: "throw", error: allergenError };
+        }
       }
 
       let appliedResult: Record<string, unknown>;
@@ -426,11 +458,19 @@ export class PendingActionService {
       });
 
       return {
-        pendingAction: approved,
-        alreadyDecided: false,
-        appliedResult: approved.result,
+        kind: "ok",
+        output: {
+          pendingAction: approved,
+          alreadyDecided: false,
+          appliedResult: approved.result,
+        },
       };
     });
+
+    if (txOutcome.kind === "throw") {
+      throw txOutcome.error;
+    }
+    return txOutcome.output;
   }
 
   private assertAllergenSafe(
@@ -443,8 +483,29 @@ export class PendingActionService {
     payload: Record<string, unknown>,
     conversationId: string,
   ): void {
+    const err = this.checkAllergenSafeForCommit(
+      actionType,
+      title,
+      payload,
+      conversationId,
+    );
+    if (err) {
+      throw err;
+    }
+  }
+
+  private checkAllergenSafeForCommit(
+    actionType:
+      | "inventory_consume"
+      | "meal_log_record"
+      | "meal_adopt"
+      | "shopping_list_add",
+    title: string,
+    payload: Record<string, unknown>,
+    conversationId: string,
+  ): AppError | null {
     const profile = this.profileService.get();
-    if (profile.allergens.length === 0) return;
+    if (profile.allergens.length === 0) return null;
 
     const resolvedNames: string[] = [];
     const candidateItemArrays: unknown[] = [];
@@ -494,7 +555,7 @@ export class PendingActionService {
         }),
         createdAt: this.clock.now().toISOString(),
       });
-      throw new AppError({
+      return new AppError({
         code: "ALLERGEN_BLOCKED",
         message: `安全拦截：该操作命中已知过敏原（${matchedSummary}），已拒绝生成或执行。`,
         statusCode: 422,
@@ -502,5 +563,6 @@ export class PendingActionService {
         details: { matches: check.matches },
       });
     }
+    return null;
   }
 }

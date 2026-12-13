@@ -69,7 +69,7 @@ describe("E2E-PENDING-ACTION-GATE", () => {
       },
     );
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T18:00:00.000Z"),

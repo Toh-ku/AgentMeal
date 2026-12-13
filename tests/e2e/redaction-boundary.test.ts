@@ -28,7 +28,7 @@ describe("E2E-REDACTION-BOUNDARY", () => {
       throw new Error(`Provider failed using Bearer ${secretKey} and ${secretKey}`);
     });
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       visionProvider: vision,
       clock: new FakeClock("2026-12-06T08:00:00.000Z"),

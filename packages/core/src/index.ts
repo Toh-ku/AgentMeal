@@ -1,4 +1,5 @@
 export * from "./errors.js";
+export * from "./date-utils.js";
 export * from "./ports/index.js";
 export * from "./security/redact.js";
 export * from "./security/allergen-guard.js";

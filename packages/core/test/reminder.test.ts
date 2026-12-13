@@ -120,4 +120,119 @@ describe("ReminderService scheduling, idempotency, and channel formatting", () =
     expect(nextDay.action).toBe("sent");
     expect(webhookSender.sentRequests).toHaveLength(2);
   });
+
+  it("applies exponential retry backoff on failures and stops after 3 attempts per day", async () => {
+    const { clock, invService, reminderService, webhookSender } = setup(
+      "2026-12-11T10:00:00.000Z", // 18:00 Asia/Shanghai
+    );
+
+    await reminderService.updateSettings({
+      enabled: true,
+      channel: "generic_json",
+      withinDays: 3,
+      remindHour: 18,
+      timezone: "Asia/Shanghai",
+      webhookUrl: "https://hooks.example.com/notify",
+    });
+
+    invService.create({
+      name: "鲜牛奶",
+      category: "egg_dairy",
+      quantity: 1,
+      unit: "盒",
+      location: "fridge",
+      expiresAt: "2026-12-12T10:00:00.000Z",
+    });
+
+    webhookSender.nextResult = {
+      ok: false,
+      statusCode: 503,
+      errorMessage: "upstream unavailable",
+    };
+
+    // Attempt 1 fails -> backoff 15m
+    const f1 = await reminderService.runScheduledCheck();
+    expect(f1.action).toBe("failed");
+    expect(webhookSender.sentRequests).toHaveLength(1);
+
+    // 10m later -> skipped due to backoff
+    clock.advanceMinutes(10);
+    const b1 = await reminderService.runScheduledCheck();
+    expect(b1.action).toBe("backoff");
+    expect(webhookSender.sentRequests).toHaveLength(1);
+
+    // 5m later (total +15m) -> Attempt 2 fails -> backoff 60m
+    clock.advanceMinutes(5);
+    const f2 = await reminderService.runScheduledCheck();
+    expect(f2.action).toBe("failed");
+    expect(webhookSender.sentRequests).toHaveLength(2);
+
+    // 30m later -> still in 60m backoff
+    clock.advanceMinutes(30);
+    const b2 = await reminderService.runScheduledCheck();
+    expect(b2.action).toBe("backoff");
+    expect(webhookSender.sentRequests).toHaveLength(2);
+
+    // +30m (total +60m) -> Attempt 3 fails -> daily cap reached
+    clock.advanceMinutes(30);
+    const f3 = await reminderService.runScheduledCheck();
+    expect(f3.action).toBe("failed");
+    expect(webhookSender.sentRequests).toHaveLength(3);
+
+    // 2 hours later same local day -> still capped
+    clock.advanceMinutes(120);
+    const b3 = await reminderService.runScheduledCheck();
+    expect(b3.action).toBe("backoff");
+    expect(webhookSender.sentRequests).toHaveLength(3);
+
+    // Next local day -> resets backoff and succeeds
+    webhookSender.nextResult = { ok: true, statusCode: 200 };
+    clock.set("2026-12-12T10:05:00.000Z");
+    const okNext = await reminderService.runScheduledCheck();
+    expect(okNext.action).toBe("sent");
+    expect(webhookSender.sentRequests).toHaveLength(4);
+  });
+
+  it("preserves concurrent user config updates during async webhook dispatch (no Lost Update)", async () => {
+    const { invService, reminderService, webhookSender } = setup(
+      "2026-12-11T10:00:00.000Z",
+    );
+
+    await reminderService.updateSettings({
+      enabled: true,
+      channel: "generic_json",
+      withinDays: 3,
+      remindHour: 18,
+      timezone: "Asia/Shanghai",
+      webhookUrl: "https://hooks.example.com/notify",
+    });
+
+    invService.create({
+      name: "豆腐",
+      category: "egg_dairy",
+      quantity: 1,
+      unit: "盒",
+      location: "fridge",
+      expiresAt: "2026-12-12T10:00:00.000Z",
+    });
+
+    // Simulate user updating settings while webhook HTTP request is in-flight
+    const origSend = webhookSender.send.bind(webhookSender);
+    webhookSender.send = async (req) => {
+      await reminderService.updateSettings({
+        remindHour: 20,
+        withinDays: 5,
+      });
+      return origSend(req);
+    };
+
+    const res = await reminderService.runScheduledCheck();
+    expect(res.action).toBe("sent");
+
+    const after = reminderService.getSettingsView();
+    expect(after.lastStatus).toBe("sent");
+    expect(after.lastSentLocalDate).toBe("2026-12-11");
+    expect(after.remindHour).toBe(20);
+    expect(after.withinDays).toBe(5);
+  });
 });

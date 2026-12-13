@@ -12,6 +12,11 @@ import {
 export interface FileSecretStoreOptions {
   allowEnvFallback?: boolean;
   /**
+   * Optional JSON filename inside `dataDir` (defaults to `"secrets.json"`).
+   * Must be a single filename without directory separators.
+   */
+  fileName?: string;
+  /**
    * Optional 32-byte AES-256-GCM master key (64-char hex or 32-byte base64).
    * Defaults to `process.env.AGENTMEAL_SECRETS_MASTER_KEY`. Pass `null` to
    * explicitly disable encryption even if the env var is present.
@@ -109,7 +114,20 @@ export class FileSecretStore implements SecretStore, WebhookSecretStore {
   private readonly explicitMasterKey: string | null | undefined;
 
   constructor(dataDir: string, options: FileSecretStoreOptions = {}) {
-    this.filePath = path.resolve(dataDir, "secrets.json");
+    const fileName = options.fileName ?? "secrets.json";
+    if (
+      !fileName ||
+      fileName.includes("/") ||
+      fileName.includes("\\") ||
+      fileName.includes("..")
+    ) {
+      throw new AppError({
+        code: "PATH_TRAVERSAL_BLOCKED",
+        message: "非法的密钥文件名格式。",
+        statusCode: 400,
+      });
+    }
+    this.filePath = path.resolve(dataDir, fileName);
     this.allowEnvFallback = options.allowEnvFallback ?? true;
     this.explicitMasterKey = options.masterKey;
     // Validate explicitly provided master key eagerly (fail-fast)
@@ -164,7 +182,7 @@ export class FileSecretStore implements SecretStore, WebhookSecretStore {
 
     const tmpPath = path.join(
       dir,
-      `secrets.json.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
+      `${path.basename(this.filePath)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
     );
 
     const fd = fs.openSync(tmpPath, "w", 0o600);

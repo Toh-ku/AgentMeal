@@ -335,6 +335,8 @@ export const ReminderSettingsSchema = z.object({
   lastAttemptAt: IsoDateStringSchema.nullable(),
   lastStatus: ReminderDeliveryStatusSchema,
   lastError: z.string().max(500).nullable(),
+  nextRetryAt: IsoDateStringSchema.nullable().optional().default(null),
+  dailyFailCount: z.number().int().min(0).optional().default(0),
   updatedAt: IsoDateStringSchema,
 });
 export type ReminderSettings = z.infer<typeof ReminderSettingsSchema>;

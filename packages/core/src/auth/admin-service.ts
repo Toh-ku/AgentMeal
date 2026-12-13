@@ -147,25 +147,27 @@ export class AdminService {
   revokeInvite(actor: UserAccount, inviteId: string): InviteCode {
     this.assertAdmin(actor);
     const nowIso = this.clock.now().toISOString();
-    const updated = this.control.revokeInvite(inviteId, nowIso);
-    if (!updated) {
-      throw new AppError({
-        code: "NOT_FOUND",
-        message: `未找到邀请码: ${inviteId}`,
-        statusCode: 404,
-      });
-    }
+    return this.tx.runInTransaction(() => {
+      const updated = this.control.revokeInvite(inviteId, nowIso);
+      if (!updated) {
+        throw new AppError({
+          code: "NOT_FOUND",
+          message: `未找到邀请码: ${inviteId}`,
+          statusCode: 404,
+        });
+      }
 
-    this.control.appendAdminAudit({
-      id: this.ids.nextId("aaud"),
-      eventType: "admin.invite_revoked",
-      actor: "user",
-      entityType: "InviteCode",
-      entityId: inviteId,
-      payload: redact({ adminId: actor.id }),
-      createdAt: nowIso,
+      this.control.appendAdminAudit({
+        id: this.ids.nextId("aaud"),
+        eventType: "admin.invite_revoked",
+        actor: "user",
+        entityType: "InviteCode",
+        entityId: inviteId,
+        payload: redact({ adminId: actor.id }),
+        createdAt: nowIso,
+      });
+      return updated;
     });
-    return updated;
   }
 
   listUsers(actor: UserAccount): AdminUserSummary[] {

@@ -8,13 +8,15 @@ import type {
   ShoppingListStatus,
 } from "@agent-meal/protocol";
 import type {
+  ReminderDeliveryOutcomePatch,
   ReminderSettingsRepository,
   ShoppingListRepository,
 } from "@agent-meal/core";
-import type { SqliteDatabase } from "./database.js";
+import { assertSafeUserId, type SqliteDatabase } from "./database.js";
 
 interface ShoppingListRow {
   id: string;
+  user_id: string;
   name: string;
   normalized_name: string;
   category: string;
@@ -48,18 +50,24 @@ function mapShoppingListRow(row: ShoppingListRow): ShoppingListItem {
 }
 
 export class SqliteShoppingListRepository implements ShoppingListRepository {
-  constructor(private readonly db: SqliteDatabase) {}
+  constructor(
+    private readonly sqlite: SqliteDatabase,
+    private readonly userId: string,
+  ) {
+    assertSafeUserId(userId);
+  }
 
   create(item: ShoppingListItem): ShoppingListItem {
-    this.db.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO shopping_list_items (
-          id, name, normalized_name, category, quantity, unit,
+          id, user_id, name, normalized_name, category, quantity, unit,
           status, source, notes, linked_draft_id, created_at, updated_at, purchased_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         item.id,
+        this.userId,
         item.name,
         item.normalizedName,
         item.category,
@@ -73,35 +81,47 @@ export class SqliteShoppingListRepository implements ShoppingListRepository {
         item.updatedAt,
         item.purchasedAt,
       );
-    return item;
+    return structuredClone(item);
   }
 
   createMany(items: ShoppingListItem[]): ShoppingListItem[] {
-    for (const item of items) {
-      this.create(item);
-    }
-    return items;
+    return this.sqlite.runInTransaction(() =>
+      items.map((item) => this.create(item)),
+    );
   }
 
   findById(id: string): ShoppingListItem | null {
-    const row = this.db.db
-      .prepare("SELECT * FROM shopping_list_items WHERE id = ?")
-      .get(id) as ShoppingListRow | undefined;
+    const row = this.sqlite
+      .prepareCached(
+        "SELECT * FROM shopping_list_items WHERE user_id = ? AND id = ?",
+      )
+      .get(this.userId, id) as ShoppingListRow | undefined;
+    return row ? mapShoppingListRow(row) : null;
+  }
+
+  findPendingByNormalizedName(normalizedName: string): ShoppingListItem | null {
+    const row = this.sqlite
+      .prepareCached(
+        `SELECT * FROM shopping_list_items
+         WHERE user_id = ? AND normalized_name = ? AND status = 'pending'
+         LIMIT 1`,
+      )
+      .get(this.userId, normalizedName) as ShoppingListRow | undefined;
     return row ? mapShoppingListRow(row) : null;
   }
 
   findByLinkedDraftId(draftId: string): ShoppingListItem[] {
-    const rows = this.db.db
-      .prepare(
-        "SELECT * FROM shopping_list_items WHERE linked_draft_id = ? ORDER BY updated_at DESC",
+    const rows = this.sqlite
+      .prepareCached(
+        "SELECT * FROM shopping_list_items WHERE user_id = ? AND linked_draft_id = ? ORDER BY updated_at DESC",
       )
-      .all(draftId) as unknown as ShoppingListRow[];
+      .all(this.userId, draftId) as unknown as ShoppingListRow[];
     return rows.map(mapShoppingListRow);
   }
 
   list(query?: ListShoppingListQuery): ShoppingListItem[] {
-    const clauses: string[] = [];
-    const params: Array<string | number> = [];
+    const clauses: string[] = ["user_id = ?"];
+    const params: Array<string | number> = [this.userId];
 
     if (query?.status) {
       clauses.push("status = ?");
@@ -109,12 +129,18 @@ export class SqliteShoppingListRepository implements ShoppingListRepository {
     }
     if (query?.query && query.query.trim()) {
       const pattern = `%${query.query.trim().toLowerCase()}%`;
-      clauses.push("(LOWER(name) LIKE ? OR LOWER(normalized_name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)");
+      clauses.push(
+        "(LOWER(name) LIKE ? OR LOWER(normalized_name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)",
+      );
       params.push(pattern, pattern, pattern);
     }
 
-    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    const limitClause = query?.limit ? `LIMIT ${Math.max(1, Math.min(200, Math.floor(query.limit)))}` : "";
+    const where = `WHERE ${clauses.join(" AND ")}`;
+    let limitClause = "";
+    if (query?.limit !== undefined) {
+      limitClause = "LIMIT ?";
+      params.push(Math.max(1, Math.min(200, Math.floor(query.limit))));
+    }
     const sql = `
       SELECT * FROM shopping_list_items
       ${where}
@@ -123,18 +149,20 @@ export class SqliteShoppingListRepository implements ShoppingListRepository {
         updated_at DESC
       ${limitClause}
     `;
-    const rows = this.db.db.prepare(sql).all(...params) as unknown as ShoppingListRow[];
+    const rows = this.sqlite.db
+      .prepare(sql)
+      .all(...params) as unknown as ShoppingListRow[];
     return rows.map(mapShoppingListRow);
   }
 
   update(item: ShoppingListItem): ShoppingListItem {
-    this.db.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `UPDATE shopping_list_items SET
           name = ?, normalized_name = ?, category = ?, quantity = ?, unit = ?,
           status = ?, source = ?, notes = ?, linked_draft_id = ?,
           updated_at = ?, purchased_at = ?
-        WHERE id = ?`,
+        WHERE user_id = ? AND id = ?`,
       )
       .run(
         item.name,
@@ -148,28 +176,33 @@ export class SqliteShoppingListRepository implements ShoppingListRepository {
         item.linkedDraftId,
         item.updatedAt,
         item.purchasedAt,
+        this.userId,
         item.id,
       );
-    return item;
+    return structuredClone(item);
   }
 
   delete(id: string): boolean {
-    const res = this.db.db
-      .prepare("DELETE FROM shopping_list_items WHERE id = ?")
-      .run(id);
+    const res = this.sqlite
+      .prepareCached(
+        "DELETE FROM shopping_list_items WHERE user_id = ? AND id = ?",
+      )
+      .run(this.userId, id);
     return Number(res.changes) > 0;
   }
 
   deletePurchased(): number {
-    const res = this.db.db
-      .prepare("DELETE FROM shopping_list_items WHERE status = 'purchased'")
-      .run();
+    const res = this.sqlite
+      .prepareCached(
+        "DELETE FROM shopping_list_items WHERE user_id = ? AND status = 'purchased'",
+      )
+      .run(this.userId);
     return Number(res.changes);
   }
 }
 
 interface ReminderSettingsRow {
-  id: string;
+  user_id: string;
   enabled: number;
   channel: string;
   within_days: number;
@@ -179,42 +212,55 @@ interface ReminderSettingsRow {
   last_attempt_at: string | null;
   last_status: string;
   last_error: string | null;
+  next_retry_at: string | null;
+  daily_fail_count: number;
   updated_at: string;
+}
+
+function mapReminderSettingsRow(row: ReminderSettingsRow): ReminderSettings {
+  return {
+    id: "default",
+    enabled: Boolean(row.enabled),
+    channel: row.channel as ReminderChannel,
+    withinDays: Number(row.within_days),
+    remindHour: Number(row.remind_hour),
+    timezone: row.timezone,
+    lastSentLocalDate: row.last_sent_local_date,
+    lastAttemptAt: row.last_attempt_at,
+    lastStatus: row.last_status as ReminderDeliveryStatus,
+    lastError: row.last_error,
+    nextRetryAt: row.next_retry_at ?? null,
+    dailyFailCount: Number(row.daily_fail_count ?? 0),
+    updatedAt: row.updated_at,
+  };
 }
 
 export class SqliteReminderSettingsRepository
   implements ReminderSettingsRepository
 {
-  constructor(private readonly db: SqliteDatabase) {}
+  constructor(
+    private readonly sqlite: SqliteDatabase,
+    private readonly userId: string,
+  ) {
+    assertSafeUserId(userId);
+  }
 
   get(): ReminderSettings | null {
-    const row = this.db.db
-      .prepare("SELECT * FROM reminder_settings WHERE id = 'default'")
-      .get() as ReminderSettingsRow | undefined;
-    if (!row) return null;
-    return {
-      id: row.id,
-      enabled: Boolean(row.enabled),
-      channel: row.channel as ReminderChannel,
-      withinDays: Number(row.within_days),
-      remindHour: Number(row.remind_hour),
-      timezone: row.timezone,
-      lastSentLocalDate: row.last_sent_local_date,
-      lastAttemptAt: row.last_attempt_at,
-      lastStatus: row.last_status as ReminderDeliveryStatus,
-      lastError: row.last_error,
-      updatedAt: row.updated_at,
-    };
+    const row = this.sqlite
+      .prepareCached("SELECT * FROM reminder_settings WHERE user_id = ?")
+      .get(this.userId) as ReminderSettingsRow | undefined;
+    return row ? mapReminderSettingsRow(row) : null;
   }
 
   save(settings: ReminderSettings): ReminderSettings {
-    this.db.db
-      .prepare(
+    this.sqlite
+      .prepareCached(
         `INSERT INTO reminder_settings (
-          id, enabled, channel, within_days, remind_hour, timezone,
-          last_sent_local_date, last_attempt_at, last_status, last_error, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
+          user_id, enabled, channel, within_days, remind_hour, timezone,
+          last_sent_local_date, last_attempt_at, last_status, last_error,
+          next_retry_at, daily_fail_count, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
           enabled = excluded.enabled,
           channel = excluded.channel,
           within_days = excluded.within_days,
@@ -224,10 +270,12 @@ export class SqliteReminderSettingsRepository
           last_attempt_at = excluded.last_attempt_at,
           last_status = excluded.last_status,
           last_error = excluded.last_error,
+          next_retry_at = excluded.next_retry_at,
+          daily_fail_count = excluded.daily_fail_count,
           updated_at = excluded.updated_at`,
       )
       .run(
-        settings.id,
+        this.userId,
         settings.enabled ? 1 : 0,
         settings.channel,
         settings.withinDays,
@@ -237,8 +285,48 @@ export class SqliteReminderSettingsRepository
         settings.lastAttemptAt,
         settings.lastStatus,
         settings.lastError,
+        settings.nextRetryAt ?? null,
+        settings.dailyFailCount ?? 0,
         settings.updatedAt,
       );
-    return settings;
+    return structuredClone({
+      ...settings,
+      id: "default",
+      nextRetryAt: settings.nextRetryAt ?? null,
+      dailyFailCount: settings.dailyFailCount ?? 0,
+    });
+  }
+
+  recordDeliveryOutcome(patch: ReminderDeliveryOutcomePatch): ReminderSettings {
+    const hasLastSentLocalDate = patch.lastSentLocalDate !== undefined ? 1 : 0;
+    this.sqlite
+      .prepareCached(
+        `INSERT INTO reminder_settings (
+          user_id, enabled, channel, within_days, remind_hour, timezone,
+          last_sent_local_date, last_attempt_at, last_status, last_error,
+          next_retry_at, daily_fail_count, updated_at
+        ) VALUES (?, 0, 'generic_json', 3, 18, 'Asia/Shanghai', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          last_sent_local_date = CASE WHEN ? = 1 THEN excluded.last_sent_local_date ELSE reminder_settings.last_sent_local_date END,
+          last_attempt_at = excluded.last_attempt_at,
+          last_status = excluded.last_status,
+          last_error = excluded.last_error,
+          next_retry_at = excluded.next_retry_at,
+          daily_fail_count = excluded.daily_fail_count,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        this.userId,
+        patch.lastSentLocalDate ?? null,
+        patch.lastAttemptAt,
+        patch.lastStatus,
+        patch.lastError,
+        patch.nextRetryAt,
+        patch.dailyFailCount,
+        patch.updatedAt,
+        hasLastSentLocalDate,
+      );
+
+    return this.get()!;
   }
 }

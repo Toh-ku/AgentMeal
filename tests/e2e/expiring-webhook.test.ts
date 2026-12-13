@@ -157,15 +157,12 @@ describe("E2E-EXPIRING-WEBHOOK-REMINDER & E2E-WEBHOOK-SSRF-BLOCK (ADR 0020)", ()
     const sweep2 = await ctx.runMaintenanceSweep();
     expect(sweep2.remindersSent).toBe(0);
 
-    // 7. Verify SQLite database & server logs never contain plaintext webhook URL or secret
-    const adminUser = ctx.controlRepo.findUserByUsername("admin_test")!;
-    const tenantDbRaw = fs.readFileSync(
-      path.join(dataDir, "users", adminUser.id, "agentmeal.db"),
-    );
-    expect(tenantDbRaw.includes(Buffer.from("super-secret-hook-token-888"))).toBe(
-      false,
-    );
-    expect(tenantDbRaw.includes(Buffer.from(secretBearer))).toBe(false);
+    // 7. Verify unified SQLite database & server logs never contain plaintext webhook URL or secret
+    const unifiedDbRaw = fs.readFileSync(path.join(dataDir, "agentmeal.db"));
+    expect(
+      unifiedDbRaw.includes(Buffer.from("super-secret-hook-token-888")),
+    ).toBe(false);
+    expect(unifiedDbRaw.includes(Buffer.from(secretBearer))).toBe(false);
     expect(loggedLines.join("\n")).not.toContain("super-secret-hook-token-888");
     expect(loggedLines.join("\n")).not.toContain(secretBearer);
   });

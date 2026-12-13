@@ -23,7 +23,7 @@ describe("E2E-CONTEXT-COMPACTION", () => {
       text: `第 ${idx + 1} 轮回复：已记住您的约束。`,
     }));
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T12:00:00.000Z"),

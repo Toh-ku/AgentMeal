@@ -4,11 +4,13 @@ import {
   clampQuantity,
   computeDaysRemaining,
 } from "../src/inventory/inventory-service.js";
+import { MealLogService } from "../src/meal-log/meal-log-service.js";
 import {
   FakeClock,
   InMemoryAuditRepository,
   InMemoryDatabase,
   InMemoryInventoryRepository,
+  InMemoryMealLogRepository,
   SequentialIdGenerator,
 } from "@agent-meal/fakes";
 
@@ -77,5 +79,73 @@ describe("InventoryService", () => {
     const expiring = service.listExpiring({ withinDays: 3 });
     expect(expiring).toHaveLength(1);
     expect(expiring[0]?.id).toBe(batch1.id);
+  });
+
+  it("normalizes expiresAt to UTC ISO and filters expired items cleanly", () => {
+    const db = new InMemoryDatabase();
+    const clock = new FakeClock("2026-12-06T08:00:00.000Z");
+    const service = new InventoryService(
+      new InMemoryInventoryRepository(db),
+      new InMemoryAuditRepository(db),
+      clock,
+      new SequentialIdGenerator(),
+      db,
+    );
+
+    const expired = service.create({
+      name: "过期酸奶",
+      category: "egg_dairy",
+      quantity: 1,
+      unit: "杯",
+      location: "fridge",
+      expiresAt: "2026-12-05T08:00:00+08:00",
+    });
+    const upcoming = service.create({
+      name: "嫩豆腐",
+      category: "egg_dairy",
+      quantity: 1,
+      unit: "盒",
+      location: "fridge",
+      expiresAt: "2026-12-08T08:00:00+08:00",
+    });
+
+    expect(expired.expiresAt).toBe("2026-12-05T00:00:00.000Z");
+    expect(upcoming.expiresAt).toBe("2026-12-08T00:00:00.000Z");
+
+    const withExpired = service.listExpiring({
+      withinDays: 3,
+      includeExpired: true,
+    });
+    expect(withExpired.map((i) => i.id)).toEqual([expired.id, upcoming.id]);
+
+    const withoutExpired = service.listExpiring({
+      withinDays: 3,
+      includeExpired: false,
+    });
+    expect(withoutExpired.map((i) => i.id)).toEqual([upcoming.id]);
+  });
+
+  it("normalizes mealDate to YYYY-MM-DD so same-day boundary queries never miss records", () => {
+    const db = new InMemoryDatabase();
+    const clock = new FakeClock("2026-12-06T20:00:00.000Z");
+    const mealLogs = new MealLogService(
+      new InMemoryMealLogRepository(db),
+      new InMemoryAuditRepository(db),
+      clock,
+      new SequentialIdGenerator(),
+      db,
+    );
+
+    const created = mealLogs.create({
+      mealDate: "2026-12-06T12:30:00.000Z",
+      mealSlot: "lunch",
+      title: "番茄炒蛋",
+      usedItems: [],
+    });
+
+    expect(created.mealDate).toBe("2026-12-06");
+    // days=0 asks for records on or after today (YYYY-MM-DD); previously failed when comparing against full ISO timestamp
+    const todayLogs = mealLogs.listRecent({ days: 0 });
+    expect(todayLogs.map((m) => m.id)).toEqual([created.id]);
   });
 });

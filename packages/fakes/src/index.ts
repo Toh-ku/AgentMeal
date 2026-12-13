@@ -14,6 +14,7 @@ import type {
   PendingActionStatus,
   ReceiptImage,
   ReceiptSourceType,
+  ReceiptStorageStats,
   ReminderSettings,
   ShoppingListItem,
   UserProfile,
@@ -32,6 +33,7 @@ import {
   type MealLogRepository,
   type PendingActionRepository,
   type ProfileRepository,
+  type ReminderDeliveryOutcomePatch,
   type ReminderSettingsRepository,
   type SavedImageInfo,
   type SecretStore,
@@ -188,6 +190,34 @@ export class InMemoryInventoryRepository implements InventoryRepository {
       .map((item) => structuredClone(item));
   }
 
+  listExpiring(params: {
+    maxExpiresAtIso: string;
+    includeExpired: boolean;
+    minExpiresAtIso?: string;
+    limit: number;
+  }): InventoryItem[] {
+    return [...this.db.inventory.values()]
+      .filter((item) => {
+        if (item.status !== "active" && item.status !== "low") return false;
+        if (!item.expiresAt) return false;
+        if (item.expiresAt > params.maxExpiresAtIso) return false;
+        if (
+          !params.includeExpired &&
+          params.minExpiresAtIso &&
+          item.expiresAt < params.minExpiresAtIso
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          a.expiresAt!.localeCompare(b.expiresAt!) || a.id.localeCompare(b.id),
+      )
+      .slice(0, params.limit)
+      .map((item) => structuredClone(item));
+  }
+
   update(item: InventoryItem): InventoryItem {
     const copy = structuredClone(item);
     this.db.inventory.set(copy.id, copy);
@@ -226,6 +256,58 @@ export class InMemoryIntakeDraftRepository implements IntakeDraftRepository {
     return [...this.db.receiptImages.values()]
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .map((img) => structuredClone(img));
+  }
+
+  getReceiptStorageStats(): ReceiptStorageStats {
+    let unpurgedCount = 0;
+    let unpurgedBytes = 0;
+    let purgedCount = 0;
+    let purgeableCount = 0;
+    let purgeableBytes = 0;
+
+    for (const img of this.db.receiptImages.values()) {
+      if (img.purgedAt !== null) {
+        purgedCount += 1;
+        continue;
+      }
+      unpurgedCount += 1;
+      unpurgedBytes += img.sizeBytes;
+      const latestDraft = this.findLatestDraftByReceiptImageId(img.id);
+      if (latestDraft && latestDraft.status !== "pending_review") {
+        purgeableCount += 1;
+        purgeableBytes += img.sizeBytes;
+      }
+    }
+
+    return {
+      unpurgedCount,
+      unpurgedBytes,
+      purgedCount,
+      purgeableCount,
+      purgeableBytes,
+    };
+  }
+
+  listPurgeableReceiptImages(params: {
+    olderThanIso?: string;
+    includeFailed: boolean;
+    includeCancelled: boolean;
+  }): ReceiptImage[] {
+    const out: ReceiptImage[] = [];
+    for (const img of this.listReceiptImages()) {
+      if (img.purgedAt !== null) continue;
+      const latestDraft = this.findLatestDraftByReceiptImageId(img.id);
+      if (!latestDraft || latestDraft.status === "pending_review") continue;
+      if (latestDraft.status === "failed" && !params.includeFailed) continue;
+      if (latestDraft.status === "cancelled" && !params.includeCancelled) {
+        continue;
+      }
+      if (params.olderThanIso && img.createdAt > params.olderThanIso) {
+        continue;
+      }
+      out.push(img);
+    }
+    return out;
   }
 
   markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null {
@@ -406,6 +488,16 @@ export class InMemoryConversationRepository implements ConversationRepository {
     return this.db.messages
       .filter((m) => m.conversationId === conversationId)
       .map((m) => structuredClone(m));
+  }
+
+  listMessagesAfter(
+    conversationId: string,
+    afterMessageId: string | null,
+  ): Message[] {
+    const all = this.listMessages(conversationId);
+    if (!afterMessageId) return all;
+    const idx = all.findIndex((m) => m.id === afterMessageId);
+    return idx >= 0 ? all.slice(idx + 1) : all;
   }
 
   getWorkingContext(conversationId: string): WorkingContext | null {
@@ -646,6 +738,15 @@ export class InMemoryShoppingListRepository implements ShoppingListRepository {
     return found ? structuredClone(found) : null;
   }
 
+  findPendingByNormalizedName(normalizedName: string): ShoppingListItem | null {
+    for (const item of this.db.shoppingList.values()) {
+      if (item.status === "pending" && item.normalizedName === normalizedName) {
+        return structuredClone(item);
+      }
+    }
+    return null;
+  }
+
   findByLinkedDraftId(draftId: string): ShoppingListItem[] {
     return [...this.db.shoppingList.values()]
       .filter((i) => i.linkedDraftId === draftId)
@@ -714,6 +815,38 @@ export class InMemoryReminderSettingsRepository
   save(settings: ReminderSettings): ReminderSettings {
     this.db.reminderSettings = structuredClone(settings);
     return structuredClone(settings);
+  }
+
+  recordDeliveryOutcome(patch: ReminderDeliveryOutcomePatch): ReminderSettings {
+    const base: ReminderSettings = this.db.reminderSettings ?? {
+      id: "default",
+      enabled: false,
+      channel: "generic_json",
+      withinDays: 3,
+      remindHour: 18,
+      timezone: "Asia/Shanghai",
+      lastSentLocalDate: null,
+      lastAttemptAt: null,
+      lastStatus: "never",
+      lastError: null,
+      nextRetryAt: null,
+      dailyFailCount: 0,
+      updatedAt: patch.updatedAt,
+    };
+    const next: ReminderSettings = {
+      ...base,
+      ...(patch.lastSentLocalDate !== undefined
+        ? { lastSentLocalDate: patch.lastSentLocalDate }
+        : {}),
+      lastAttemptAt: patch.lastAttemptAt,
+      lastStatus: patch.lastStatus,
+      lastError: patch.lastError,
+      nextRetryAt: patch.nextRetryAt,
+      dailyFailCount: patch.dailyFailCount,
+      updatedAt: patch.updatedAt,
+    };
+    this.db.reminderSettings = structuredClone(next);
+    return structuredClone(next);
   }
 }
 

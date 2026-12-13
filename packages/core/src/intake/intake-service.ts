@@ -15,6 +15,7 @@ import {
   type ReceiptSourceType,
   type ReceiptStorageStats,
 } from "@agent-meal/protocol";
+import { normalizeNullableUtcIso, normalizeUtcIso } from "../date-utils.js";
 import { AppError } from "../errors.js";
 import { clampQuantity } from "../inventory/inventory-service.js";
 import type {
@@ -50,14 +51,7 @@ function normalizePurchasedAt(
   rawPurchasedAt: string | null | undefined,
   fallbackIso: string,
 ): string {
-  if (!rawPurchasedAt) {
-    return fallbackIso;
-  }
-  const parsed = Date.parse(rawPurchasedAt);
-  if (Number.isNaN(parsed)) {
-    return fallbackIso;
-  }
-  return new Date(parsed).toISOString();
+  return normalizeUtcIso(rawPurchasedAt, fallbackIso);
 }
 
 export class IntakeService {
@@ -380,7 +374,7 @@ export class IntakeService {
           quantity: clampQuantity(item.quantity),
           unit: item.unit,
           location: item.location,
-          expiresAt: item.expiresAt,
+          expiresAt: normalizeNullableUtcIso(item.expiresAt),
           confidence: original?.confidence ?? 1,
           selected: item.selected,
           isFood: original?.isFood ?? true,
@@ -452,35 +446,7 @@ export class IntakeService {
   }
 
   getReceiptStorageStats(): ReceiptStorageStats {
-    const allImages = this.drafts.listReceiptImages();
-    let unpurgedCount = 0;
-    let unpurgedBytes = 0;
-    let purgedCount = 0;
-    let purgeableCount = 0;
-    let purgeableBytes = 0;
-
-    for (const img of allImages) {
-      if (img.purgedAt !== null) {
-        purgedCount += 1;
-        continue;
-      }
-      unpurgedCount += 1;
-      unpurgedBytes += img.sizeBytes;
-
-      const latestDraft = this.drafts.findLatestDraftByReceiptImageId(img.id);
-      if (latestDraft && latestDraft.status !== "pending_review") {
-        purgeableCount += 1;
-        purgeableBytes += img.sizeBytes;
-      }
-    }
-
-    return {
-      unpurgedCount,
-      unpurgedBytes,
-      purgedCount,
-      purgeableCount,
-      purgeableBytes,
-    };
+    return this.drafts.getReceiptStorageStats();
   }
 
   async purgeReceiptImages(
@@ -494,68 +460,52 @@ export class IntakeService {
     const nowMs = now.getTime();
     const nowIso = now.toISOString();
 
-    const allImages = this.drafts.listReceiptImages();
-    const candidates: ReceiptImage[] = [];
+    const olderThanIso =
+      input.olderThanDays !== undefined
+        ? new Date(nowMs - input.olderThanDays * MS_PER_DAY).toISOString()
+        : undefined;
 
-    for (const img of allImages) {
-      if (img.purgedAt !== null) continue;
+    const candidates = this.drafts.listPurgeableReceiptImages({
+      olderThanIso,
+      includeFailed: input.includeFailed,
+      includeCancelled,
+    });
 
-      const latestDraft = this.drafts.findLatestDraftByReceiptImageId(img.id);
-      // Never delete raw receipt image while a draft is still pending user review
-      if (!latestDraft || latestDraft.status === "pending_review") {
-        continue;
-      }
-      if (latestDraft.status === "failed" && !input.includeFailed) {
-        continue;
-      }
-      if (latestDraft.status === "cancelled" && !includeCancelled) {
-        continue;
-      }
-
-      if (input.olderThanDays !== undefined) {
-        const createdMs = Date.parse(img.createdAt);
-        if (
-          !Number.isNaN(createdMs) &&
-          nowMs - createdMs < input.olderThanDays * MS_PER_DAY
-        ) {
-          continue;
-        }
-      }
-
-      candidates.push(img);
+    const purgedImages: ReceiptImage[] = [];
+    for (const img of candidates) {
+      await this.imageStore.purgeImage(img.relativePath);
+      purgedImages.push(img);
     }
 
     let purgedCount = 0;
     let freedBytes = 0;
 
-    for (const img of candidates) {
-      await this.imageStore.purgeImage(img.relativePath);
-      this.drafts.markReceiptImagePurged(img.id, nowIso);
-      purgedCount += 1;
-      freedBytes += img.sizeBytes;
-    }
-
-    if (purgedCount > 0) {
-      this.audit.append({
-        id: this.ids.nextId("aud"),
-        eventType: "receipt_images.purged",
-        actor,
-        entityType: "ReceiptImage",
-        entityId: null,
-        payload: redact({
-          purgedCount,
-          freedBytes,
-          olderThanDays: input.olderThanDays ?? null,
-          includeFailed: input.includeFailed,
-          includeCancelled,
-        }),
-        createdAt: nowIso,
+    if (purgedImages.length > 0) {
+      this.tx.runInTransaction(() => {
+        for (const img of purgedImages) {
+          this.drafts.markReceiptImagePurged(img.id, nowIso);
+          purgedCount += 1;
+          freedBytes += img.sizeBytes;
+        }
+        this.audit.append({
+          id: this.ids.nextId("aud"),
+          eventType: "receipt_images.purged",
+          actor,
+          entityType: "ReceiptImage",
+          entityId: null,
+          payload: redact({
+            purgedCount,
+            freedBytes,
+            olderThanDays: input.olderThanDays ?? null,
+            includeFailed: input.includeFailed,
+            includeCancelled,
+          }),
+          createdAt: nowIso,
+        });
       });
     }
 
-    const remainingCount = this.drafts
-      .listReceiptImages()
-      .filter((img) => img.purgedAt === null).length;
+    const remainingCount = this.drafts.getReceiptStorageStats().unpurgedCount;
 
     return {
       purgedCount,

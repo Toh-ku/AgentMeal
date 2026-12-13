@@ -35,6 +35,8 @@ const server = createServerApp({
       : undefined,
 });
 
+await server.ready;
+
 const httpServer = serve(
   {
     fetch: server.app.fetch,

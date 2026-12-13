@@ -56,7 +56,7 @@ describe("E2E-OFFLINE-FIXTURES", () => {
   it("processes sanitized supermarket, app order, and dirty coercion fixtures offline with PII redaction", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-offline-fx-"));
     const vision = new FakeVisionIntakeProvider();
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       visionProvider: vision,
       clock: new FakeClock("2026-12-06T12:00:00.000Z"),
@@ -181,7 +181,7 @@ describe("E2E-OFFLINE-FIXTURES", () => {
       },
     );
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       visionProvider: vision,
       piStreamFn: streamFn,

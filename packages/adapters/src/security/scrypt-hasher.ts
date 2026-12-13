@@ -3,14 +3,30 @@ import type { PasswordHasher } from "@agent-meal/core";
 
 const KEY_LEN = 64;
 
+function scryptAsync(
+  password: string,
+  salt: string,
+  keylen: number,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, (err, derivedKey) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(derivedKey);
+    });
+  });
+}
+
 export class ScryptPasswordHasher implements PasswordHasher {
-  hash(password: string): string {
+  async hash(password: string): Promise<string> {
     const salt = crypto.randomBytes(16).toString("hex");
-    const derived = crypto.scryptSync(password, salt, KEY_LEN).toString("hex");
+    const derived = (await scryptAsync(password, salt, KEY_LEN)).toString("hex");
     return `scrypt$${salt}$${derived}`;
   }
 
-  verify(password: string, storedHash: string): boolean {
+  async verify(password: string, storedHash: string): Promise<boolean> {
     const parts = storedHash.split("$");
     if (parts.length !== 3 || parts[0] !== "scrypt") {
       return false;
@@ -21,7 +37,7 @@ export class ScryptPasswordHasher implements PasswordHasher {
     }
     try {
       const expected = Buffer.from(expectedHex, "hex");
-      const actual = crypto.scryptSync(password, salt, expected.length);
+      const actual = await scryptAsync(password, salt, expected.length);
       if (actual.length !== expected.length) {
         return false;
       }

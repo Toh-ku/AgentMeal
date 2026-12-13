@@ -13,6 +13,7 @@ import type {
   Clock,
   IdGenerator,
   ReminderSettingsRepository,
+  TransactionManager,
   WebhookExpiringItemSummary,
   WebhookSecretStore,
   WebhookSender,
@@ -22,6 +23,8 @@ import { maskWebhookUrl } from "../security/webhook-guard.js";
 
 const DEFAULT_REMINDER_SETTINGS_ID = "default";
 const DEFAULT_REMINDER_TIMEZONE = "Asia/Shanghai";
+const MAX_DAILY_REMINDER_RETRIES = 3;
+const REMINDER_RETRY_BACKOFF_MS = [15 * 60 * 1000, 60 * 60 * 1000] as const;
 
 export function assertValidIanaTimezone(timezone: string): void {
   try {
@@ -161,6 +164,7 @@ export interface ScheduledReminderResult {
     | "no_webhook"
     | "before_hour"
     | "already_sent_today"
+    | "backoff"
     | "skipped_empty"
     | "sent"
     | "failed";
@@ -177,11 +181,22 @@ export class ReminderService {
     private readonly audit: AuditRepository,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly tx?: TransactionManager,
   ) {}
+
+  private runInTx<T>(fn: () => T): T {
+    return this.tx ? this.tx.runInTransaction(fn) : fn();
+  }
 
   private getOrDefault(): ReminderSettings {
     const existing = this.repo.get();
-    if (existing) return existing;
+    if (existing) {
+      return {
+        ...existing,
+        nextRetryAt: existing.nextRetryAt ?? null,
+        dailyFailCount: existing.dailyFailCount ?? 0,
+      };
+    }
     return {
       id: DEFAULT_REMINDER_SETTINGS_ID,
       enabled: false,
@@ -193,6 +208,8 @@ export class ReminderService {
       lastAttemptAt: null,
       lastStatus: "never",
       lastError: null,
+      nextRetryAt: null,
+      dailyFailCount: 0,
       updatedAt: this.clock.now().toISOString(),
     };
   }
@@ -273,33 +290,40 @@ export class ReminderService {
       });
     }
 
-    const saved = this.repo.save({
-      ...existing,
-      enabled: nextEnabled,
-      channel: input.channel ?? existing.channel,
-      withinDays: input.withinDays ?? existing.withinDays,
-      remindHour: input.remindHour ?? existing.remindHour,
-      timezone: nextTimezone,
-      updatedAt: nowIso,
-    });
+    const saved = this.runInTx(() => {
+      const latest = this.getOrDefault();
+      const row = this.repo.save({
+        ...latest,
+        enabled: nextEnabled,
+        channel: input.channel ?? latest.channel,
+        withinDays: input.withinDays ?? latest.withinDays,
+        remindHour: input.remindHour ?? latest.remindHour,
+        timezone: nextTimezone,
+        // Clear retry backoff whenever user explicitly updates reminder settings
+        nextRetryAt: null,
+        dailyFailCount: 0,
+        updatedAt: nowIso,
+      });
 
-    this.audit.append({
-      id: this.ids.nextId("aud"),
-      eventType: "reminder.settings_updated",
-      actor: "user",
-      entityType: "ReminderSettings",
-      entityId: saved.id,
-      payload: redact({
-        enabled: saved.enabled,
-        channel: saved.channel,
-        withinDays: saved.withinDays,
-        remindHour: saved.remindHour,
-        timezone: saved.timezone,
-        webhookUrlConfigured: Boolean(nextWebhookUrl),
-        webhookUrlMasked: maskWebhookUrl(nextWebhookUrl),
-        authSecretConfigured: Boolean(nextAuthSecret),
-      }),
-      createdAt: nowIso,
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "reminder.settings_updated",
+        actor: "user",
+        entityType: "ReminderSettings",
+        entityId: row.id,
+        payload: redact({
+          enabled: row.enabled,
+          channel: row.channel,
+          withinDays: row.withinDays,
+          remindHour: row.remindHour,
+          timezone: row.timezone,
+          webhookUrlConfigured: Boolean(nextWebhookUrl),
+          webhookUrlMasked: maskWebhookUrl(nextWebhookUrl),
+          authSecretConfigured: Boolean(nextAuthSecret),
+        }),
+        createdAt: nowIso,
+      });
+      return row;
     });
 
     return this.toView(saved);
@@ -359,27 +383,31 @@ export class ReminderService {
             `Webhook 返回异常状态码${dispatch.statusCode ? ` (${dispatch.statusCode})` : ""}`,
         ).slice(0, 450);
 
-    const updated = this.repo.save({
-      ...settings,
-      lastAttemptAt: nowIso,
-      lastStatus: dispatch.ok ? "sent" : "failed",
-      lastError: safeError,
-      updatedAt: nowIso,
-    });
+    const updated = this.runInTx(() => {
+      const row = this.repo.recordDeliveryOutcome({
+        lastAttemptAt: nowIso,
+        lastStatus: dispatch.ok ? "sent" : "failed",
+        lastError: safeError,
+        nextRetryAt: null,
+        dailyFailCount: 0,
+        updatedAt: nowIso,
+      });
 
-    this.audit.append({
-      id: this.ids.nextId("aud"),
-      eventType: dispatch.ok ? "reminder.test_sent" : "reminder.test_failed",
-      actor: "user",
-      entityType: "ReminderSettings",
-      entityId: updated.id,
-      payload: redact({
-        channel: updated.channel,
-        expiringCount: expiring.length,
-        statusCode: dispatch.statusCode ?? null,
-        error: safeError,
-      }),
-      createdAt: nowIso,
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: dispatch.ok ? "reminder.test_sent" : "reminder.test_failed",
+        actor: "user",
+        entityType: "ReminderSettings",
+        entityId: row.id,
+        payload: redact({
+          channel: row.channel,
+          expiringCount: expiring.length,
+          statusCode: dispatch.statusCode ?? null,
+          error: safeError,
+        }),
+        createdAt: nowIso,
+      });
+      return row;
     });
 
     if (!dispatch.ok) {
@@ -427,6 +455,39 @@ export class ReminderService {
       return { action: "already_sent_today", expiringCount: 0 };
     }
 
+    const lastAttemptLocalDate = existing.lastAttemptAt
+      ? getLocalDateAndHour(new Date(existing.lastAttemptAt), existing.timezone)
+          .localDate
+      : null;
+    const sameDayAsLastAttempt = lastAttemptLocalDate === localDate;
+    const currentDailyFails = sameDayAsLastAttempt
+      ? (existing.dailyFailCount ?? 0)
+      : 0;
+
+    if (currentDailyFails >= MAX_DAILY_REMINDER_RETRIES) {
+      return { action: "backoff", expiringCount: 0 };
+    }
+    if (
+      sameDayAsLastAttempt &&
+      existing.nextRetryAt &&
+      now.getTime() < Date.parse(existing.nextRetryAt)
+    ) {
+      return { action: "backoff", expiringCount: 0 };
+    }
+
+    const computeFailureBackoff = (
+      nextFailCount: number,
+    ): { nextRetryAt: string | null; dailyFailCount: number } => {
+      const delayMs = REMINDER_RETRY_BACKOFF_MS[nextFailCount - 1];
+      if (nextFailCount >= MAX_DAILY_REMINDER_RETRIES || delayMs === undefined) {
+        return { nextRetryAt: null, dailyFailCount: nextFailCount };
+      }
+      return {
+        nextRetryAt: new Date(now.getTime() + delayMs).toISOString(),
+        dailyFailCount: nextFailCount,
+      };
+    };
+
     const expiring = this.inventoryService
       .listExpiring({
         withinDays: existing.withinDays,
@@ -443,11 +504,12 @@ export class ReminderService {
 
     if (expiring.length === 0) {
       if (existing.lastStatus !== "skipped_empty") {
-        this.repo.save({
-          ...existing,
+        this.repo.recordDeliveryOutcome({
           lastAttemptAt: nowIso,
           lastStatus: "skipped_empty",
           lastError: null,
+          nextRetryAt: null,
+          dailyFailCount: 0,
           updatedAt: nowIso,
         });
       }
@@ -460,21 +522,29 @@ export class ReminderService {
       const safeError = redactString(
         err instanceof Error ? err.message : String(err),
       ).slice(0, 450);
-      this.repo.save({
-        ...existing,
-        lastAttemptAt: nowIso,
-        lastStatus: "failed",
-        lastError: safeError,
-        updatedAt: nowIso,
-      });
-      this.audit.append({
-        id: this.ids.nextId("aud"),
-        eventType: "webhook.ssrf_blocked",
-        actor: "system",
-        entityType: "ReminderSettings",
-        entityId: existing.id,
-        payload: redact({ error: safeError }),
-        createdAt: nowIso,
+      const backoff = computeFailureBackoff(currentDailyFails + 1);
+      this.runInTx(() => {
+        this.repo.recordDeliveryOutcome({
+          lastAttemptAt: nowIso,
+          lastStatus: "failed",
+          lastError: safeError,
+          nextRetryAt: backoff.nextRetryAt,
+          dailyFailCount: backoff.dailyFailCount,
+          updatedAt: nowIso,
+        });
+        this.audit.append({
+          id: this.ids.nextId("aud"),
+          eventType: "webhook.ssrf_blocked",
+          actor: "system",
+          entityType: "ReminderSettings",
+          entityId: existing.id,
+          payload: redact({
+            error: safeError,
+            dailyFailCount: backoff.dailyFailCount,
+            nextRetryAt: backoff.nextRetryAt,
+          }),
+          createdAt: nowIso,
+        });
       });
       return {
         action: "failed",
@@ -500,26 +570,29 @@ export class ReminderService {
     });
 
     if (dispatch.ok) {
-      this.repo.save({
-        ...existing,
-        lastSentLocalDate: localDate,
-        lastAttemptAt: nowIso,
-        lastStatus: "sent",
-        lastError: null,
-        updatedAt: nowIso,
-      });
-      this.audit.append({
-        id: this.ids.nextId("aud"),
-        eventType: "reminder.sent",
-        actor: "system",
-        entityType: "ReminderSettings",
-        entityId: existing.id,
-        payload: redact({
-          localDate,
-          channel: existing.channel,
-          expiringCount: expiring.length,
-        }),
-        createdAt: nowIso,
+      this.runInTx(() => {
+        this.repo.recordDeliveryOutcome({
+          lastSentLocalDate: localDate,
+          lastAttemptAt: nowIso,
+          lastStatus: "sent",
+          lastError: null,
+          nextRetryAt: null,
+          dailyFailCount: 0,
+          updatedAt: nowIso,
+        });
+        this.audit.append({
+          id: this.ids.nextId("aud"),
+          eventType: "reminder.sent",
+          actor: "system",
+          entityType: "ReminderSettings",
+          entityId: existing.id,
+          payload: redact({
+            localDate,
+            channel: existing.channel,
+            expiringCount: expiring.length,
+          }),
+          createdAt: nowIso,
+        });
       });
       return { action: "sent", expiringCount: expiring.length };
     }
@@ -528,27 +601,33 @@ export class ReminderService {
       dispatch.errorMessage ??
         `Webhook 返回异常状态码${dispatch.statusCode ? ` (${dispatch.statusCode})` : ""}`,
     ).slice(0, 450);
-    this.repo.save({
-      ...existing,
-      lastAttemptAt: nowIso,
-      lastStatus: "failed",
-      lastError: safeError,
-      updatedAt: nowIso,
-    });
-    this.audit.append({
-      id: this.ids.nextId("aud"),
-      eventType: "reminder.failed",
-      actor: "system",
-      entityType: "ReminderSettings",
-      entityId: existing.id,
-      payload: redact({
-        localDate,
-        channel: existing.channel,
-        expiringCount: expiring.length,
-        statusCode: dispatch.statusCode ?? null,
-        error: safeError,
-      }),
-      createdAt: nowIso,
+    const backoff = computeFailureBackoff(currentDailyFails + 1);
+    this.runInTx(() => {
+      this.repo.recordDeliveryOutcome({
+        lastAttemptAt: nowIso,
+        lastStatus: "failed",
+        lastError: safeError,
+        nextRetryAt: backoff.nextRetryAt,
+        dailyFailCount: backoff.dailyFailCount,
+        updatedAt: nowIso,
+      });
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "reminder.failed",
+        actor: "system",
+        entityType: "ReminderSettings",
+        entityId: existing.id,
+        payload: redact({
+          localDate,
+          channel: existing.channel,
+          expiringCount: expiring.length,
+          statusCode: dispatch.statusCode ?? null,
+          error: safeError,
+          dailyFailCount: backoff.dailyFailCount,
+          nextRetryAt: backoff.nextRetryAt,
+        }),
+        createdAt: nowIso,
+      });
     });
     return {
       action: "failed",

@@ -211,6 +211,8 @@ async function main() {
     ids: new SequentialIdGenerator(),
   });
 
+  await ctx.ready;
+
   if (!skipBootstrap) {
     // Pre-configure shared admin DeepSeek settings (redacted) so chat banner doesn't distract tests
     const adminUser = ctx.controlRepo.findUserByUsername("e2e_admin")!;

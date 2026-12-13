@@ -50,7 +50,7 @@ describe("P1 Quality & Ops Governance E2E (ADR 0011-0013)", () => {
       return { hang: true };
     });
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: chatStreamFn,
       summarizerStreamFn,
@@ -150,7 +150,7 @@ describe("P1 Quality & Ops Governance E2E (ADR 0011-0013)", () => {
       },
     ]);
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-07T04:00:00.000Z"),
@@ -249,7 +249,7 @@ describe("P1 Quality & Ops Governance E2E (ADR 0011-0013)", () => {
       };
     });
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       receiptRetentionDays: 30,
       visionProvider,
@@ -314,7 +314,7 @@ describe("P1 Quality & Ops Governance E2E (ADR 0011-0013)", () => {
 
     // Day 20: re-authenticate after 7-day session TTL and upload 1 recent confirmed draft (MUST be protected since < 30 days old)
     clock.set("2026-11-21T00:00:00.000Z");
-    const day20Session = ctx.ctx.authService.login({
+    const day20Session = await ctx.ctx.authService.login({
       username: "test_admin",
       password: "AdminTestPassword123!",
     });
@@ -354,7 +354,7 @@ describe("P1 Quality & Ops Governance E2E (ADR 0011-0013)", () => {
     const sweep = await ctx.ctx.runMaintenanceSweep();
     expect(sweep.purgedReceipts).toBe(1);
 
-    const day35Session = ctx.ctx.authService.login({
+    const day35Session = await ctx.ctx.authService.login({
       username: "test_admin",
       password: "AdminTestPassword123!",
     });
@@ -367,7 +367,7 @@ describe("P1 Quality & Ops Governance E2E (ADR 0011-0013)", () => {
     expect(stats.purgedCount).toBe(1);
     expect(stats.unpurgedCount).toBe(3);
 
-    const purgeAudit = await ctx.ctx.tenantPool.withTenant(
+    const purgeAudit = await ctx.ctx.tenantScope.withTenant(
       ctx.user.id,
       (tenant) =>
         tenant.auditRepo

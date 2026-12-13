@@ -2,7 +2,7 @@ import {
   createServerApp,
   type CreateServerAppOptions,
   type ServerAppContext,
-  type TenantRuntime,
+  type TenantScope,
 } from "@agent-meal/server";
 import type { UserAccount } from "@agent-meal/protocol";
 import type { AuditRepository } from "@agent-meal/core";
@@ -11,22 +11,23 @@ export interface AuthenticatedTestServer {
   ctx: ServerAppContext;
   user: UserAccount;
   sessionToken: string;
-  tenant: TenantRuntime;
-  tenantDir: string;
+  tenant: TenantScope;
+  dataDir: string;
   auditRepo: AuditRepository;
   request: (input: string, init?: RequestInit) => Response | Promise<Response>;
   close: () => void;
 }
 
-export function createAuthenticatedServer(
+export async function createAuthenticatedServer(
   options: CreateServerAppOptions,
-): AuthenticatedTestServer {
+): Promise<AuthenticatedTestServer> {
   const ctx = createServerApp(options);
-  const { user, sessionToken } = ctx.authService.bootstrapAdmin({
+  await ctx.ready;
+  const { user, sessionToken } = await ctx.authService.bootstrapAdmin({
     username: "test_admin",
     password: "AdminTestPassword123!",
   });
-  const tenant = ctx.tenantPool.get(user.id);
+  const tenant = ctx.tenantScope.createScope(user.id);
 
   const request = (input: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
@@ -41,7 +42,7 @@ export function createAuthenticatedServer(
     user,
     sessionToken,
     tenant,
-    tenantDir: tenant.tenantDir,
+    dataDir: options.dataDir,
     auditRepo: tenant.auditRepo,
     request,
     close: () => ctx.close(),

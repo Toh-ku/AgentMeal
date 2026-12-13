@@ -47,7 +47,7 @@ describe("E2E-AGENT-RECOMMEND", () => {
       },
     ]);
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T10:00:00.000Z"),

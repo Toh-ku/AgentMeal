@@ -38,7 +38,7 @@ export interface SendMessageResult {
 
 export class AgentService {
   private readonly assembler = new ContextAssembler();
-  private readonly activeConversations = new Set<string>();
+  private readonly fallbackActiveConversations = new Set<string>();
 
   constructor(
     private readonly runtime: AgentRuntime,
@@ -53,10 +53,26 @@ export class AgentService {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly shoppingListService?: ShoppingListService,
+    private readonly lockOptions?: {
+      activeConversations: Set<string>;
+      keyPrefix?: string;
+    },
   ) {}
 
+  private get activeConversations(): Set<string> {
+    return (
+      this.lockOptions?.activeConversations ?? this.fallbackActiveConversations
+    );
+  }
+
+  private lockKey(conversationId: string): string {
+    return this.lockOptions?.keyPrefix
+      ? `${this.lockOptions.keyPrefix}:${conversationId}`
+      : conversationId;
+  }
+
   isConversationBusy(conversationId: string): boolean {
-    return this.activeConversations.has(conversationId);
+    return this.activeConversations.has(this.lockKey(conversationId));
   }
 
   async sendMessage(
@@ -70,7 +86,8 @@ export class AgentService {
   ): Promise<SendMessageResult> {
     const { content } = SendMessageInputSchema.parse({ content: rawContent });
 
-    if (this.activeConversations.has(conversationId)) {
+    const lockKey = this.lockKey(conversationId);
+    if (this.activeConversations.has(lockKey)) {
       throw new AppError({
         code: "CONVERSATION_BUSY",
         message: "当前会话正在生成回复，请等待本轮完成后再发送。",
@@ -79,10 +96,25 @@ export class AgentService {
       });
     }
 
-    this.activeConversations.add(conversationId);
+    this.activeConversations.add(lockKey);
     try {
-      const detail =
-        this.conversationService.getConversationDetail(conversationId);
+      const conversation =
+        this.conversationsRepo.findConversationById(conversationId);
+      if (!conversation) {
+        throw new AppError({
+          code: "NOT_FOUND",
+          message: `未找到对话会话: ${conversationId}`,
+          statusCode: 404,
+        });
+      }
+      const workingContext =
+        this.conversationService.getWorkingContext(conversationId);
+      const latestSummary =
+        this.conversationsRepo.getLatestContextSummary(conversationId);
+      const uncoveredMessages = this.conversationsRepo.listMessagesAfter(
+        conversationId,
+        latestSummary?.coveredUntilMessageId ?? null,
+      );
       const profile = this.profileService.get();
       const expiringItems = this.inventoryService.listExpiring({
         withinDays: 3,
@@ -110,9 +142,9 @@ export class AgentService {
         profile,
         expiringItems,
         recentMeals,
-        workingContext: detail.workingContext,
-        latestSummary: detail.latestSummary,
-        messages: detail.messages,
+        workingContext,
+        latestSummary,
+        messages: uncoveredMessages,
       });
 
       const tools = createAgentTools({
@@ -199,13 +231,13 @@ export class AgentService {
         this.conversationService.getWorkingContext(conversationId);
 
       const nextTitle = deriveConversationTitle({
-        currentTitle: detail.conversation.title,
+        currentTitle: conversation.title,
         userMessage: userMessage.content,
         workingContext: latestWorkingContext,
       });
 
       this.conversationsRepo.updateConversation({
-        ...detail.conversation,
+        ...conversation,
         title: nextTitle,
         archivedAt: null,
         updatedAt: assistantNowIso,
@@ -234,7 +266,7 @@ export class AgentService {
         compacted: compaction.compacted,
       };
     } finally {
-      this.activeConversations.delete(conversationId);
+      this.activeConversations.delete(lockKey);
     }
   }
 }

@@ -252,11 +252,14 @@ export class InMemoryControlRepository implements ControlRepository {
 }
 
 export class FakePasswordHasher implements PasswordHasher {
-  hash(password: string): string {
+  verifyCalls = 0;
+
+  async hash(password: string): Promise<string> {
     return `fake$${password}`;
   }
 
-  verify(password: string, storedHash: string): boolean {
+  async verify(password: string, storedHash: string): Promise<boolean> {
+    this.verifyCalls += 1;
     return storedHash === `fake$${password}`;
   }
 }

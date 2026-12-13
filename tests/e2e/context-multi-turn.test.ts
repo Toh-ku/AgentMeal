@@ -77,7 +77,7 @@ describe("E2E-CONTEXT-MULTI-TURN", () => {
       { text: "避开辣炒白菜与辣口，推荐 10 分钟清淡的「番茄蛋花汤」。" },
     ]);
 
-    const ctx = createAuthenticatedServer({
+    const ctx = await createAuthenticatedServer({
       dataDir: dir,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-06T17:00:00.000Z"),

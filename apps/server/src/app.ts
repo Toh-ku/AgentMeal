@@ -31,10 +31,10 @@ import {
   type WebhookSender,
 } from "@agent-meal/core";
 import {
-  ControlDatabase,
   FileSecretStore,
   ScryptPasswordHasher,
   SqliteControlRepository,
+  SqliteDatabase,
   detectImageMimeFromMagicBytes,
   type PiAgentRuntimeOptions,
 } from "@agent-meal/adapters";
@@ -46,10 +46,9 @@ import {
 } from "./rate-limit.js";
 import { RotatingFileLogSink, type LogSink } from "./rotating-log-sink.js";
 import {
-  FilesystemTenantStorageInspector,
-  TenantRuntimePool,
-  resolveTenantDir,
-} from "./tenant-pool.js";
+  SqliteTenantStorageInspector,
+  TenantScopeManager,
+} from "./tenant-scope.js";
 
 export type { LogSink } from "./rotating-log-sink.js";
 
@@ -76,8 +75,6 @@ export interface CreateServerAppOptions {
   webDistDir?: string;
   trustProxy?: boolean;
   quotaTimeZone?: string;
-  maxActiveTenants?: number;
-  tenantIdleTimeoutMs?: number;
   chatTimeoutMs?: number;
   visionTimeoutMs?: number;
   summarizerTimeoutMs?: number;
@@ -102,16 +99,17 @@ export interface CreateServerAppOptions {
 
 export interface ServerAppContext {
   app: Hono<{ Variables: { user: UserAccount } }>;
-  controlDbPath: string;
-  controlDb: ControlDatabase;
+  dbPath: string;
+  sqlite: SqliteDatabase;
   controlRepo: SqliteControlRepository;
   authService: AuthService;
   quotaService: QuotaService;
   adminService: AdminService;
-  tenantPool: TenantRuntimePool;
+  tenantScope: TenantScopeManager;
   logSink: LogSink;
+  ready: Promise<void>;
   runMaintenanceSweep: () => Promise<{
-    evictedTenants: number;
+    skippedReentry: boolean;
     purgedSessions: number;
     purgedReceipts: number;
     remindersSent: number;
@@ -177,9 +175,9 @@ export function createServerApp(
   const logSink: LogSink =
     options.logSink ?? new RotatingFileLogSink(options.dataDir);
 
-  const controlDbPath = path.resolve(options.dataDir, "control.db");
-  const controlDb = new ControlDatabase(controlDbPath);
-  const controlRepo = new SqliteControlRepository(controlDb);
+  const dbPath = path.resolve(options.dataDir, "agentmeal.db");
+  const sqlite = new SqliteDatabase(dbPath);
+  const controlRepo = new SqliteControlRepository(sqlite);
   const passwordHasher = new ScryptPasswordHasher();
 
   const sharedSecretStore = new FileSecretStore(options.dataDir, {
@@ -198,11 +196,10 @@ export function createServerApp(
     ids,
   );
 
-  const tenantPool = new TenantRuntimePool({
+  const tenantScope = new TenantScopeManager({
     dataDir: options.dataDir,
+    sqlite,
     sharedSecretStore,
-    maxActiveTenants: options.maxActiveTenants,
-    idleTimeoutMs: options.tenantIdleTimeoutMs,
     visionProvider: options.visionProvider,
     agentRuntime: options.agentRuntime,
     piStreamFn: options.piStreamFn,
@@ -219,12 +216,12 @@ export function createServerApp(
 
   const authService = new AuthService(
     controlRepo,
-    controlDb,
+    sqlite,
     passwordHasher,
     clock,
     ids,
   );
-  const quotaService = new QuotaService(controlRepo, controlDb, clock, {
+  const quotaService = new QuotaService(controlRepo, sqlite, clock, {
     timeZone: options.quotaTimeZone ?? process.env.AGENTMEAL_TIMEZONE,
     onTimezoneFallback: (invalidRaw) => {
       logSink.write({
@@ -236,24 +233,29 @@ export function createServerApp(
       });
     },
   });
-  const storageInspector = new FilesystemTenantStorageInspector(options.dataDir);
+  const storageInspector = new SqliteTenantStorageInspector(
+    sqlite,
+    options.dataDir,
+  );
   const adminService = new AdminService(
     controlRepo,
-    controlDb,
+    sqlite,
     sharedProviderSettingsService,
     storageInspector,
     clock,
     ids,
-    (disabledUserId) => tenantPool.evict(disabledUserId),
+    undefined,
     quotaService.timeZone,
   );
 
-  if (options.bootstrapAdmin) {
-    authService.ensureEnvAdmin(
-      options.bootstrapAdmin.username,
-      options.bootstrapAdmin.password,
-    );
-  }
+  const ready: Promise<void> = options.bootstrapAdmin
+    ? authService
+        .ensureEnvAdmin(
+          options.bootstrapAdmin.username,
+          options.bootstrapAdmin.password,
+        )
+        .then(() => undefined)
+    : Promise.resolve();
 
   const authRateLimiter = new SlidingWindowRateLimiter(options.authRateLimit);
   const reminderTestRateLimiter = new SlidingWindowRateLimiter({
@@ -283,8 +285,9 @@ export function createServerApp(
     res.headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
   };
 
-  // Global security response headers
+  // Global security response headers & await async bootstrapAdmin readiness
   app.use("*", async (c, next) => {
+    await ready;
     await next();
     applySecurityHeaders(c.res);
   });
@@ -460,7 +463,7 @@ export function createServerApp(
     const ip = resolveClientIp(c.req.raw.headers, trustProxy);
     authRateLimiter.consume(`bootstrap:${ip}`, clock.now().getTime());
     const body = await c.req.json();
-    const { user, sessionToken } = authService.bootstrapAdmin(body);
+    const { user, sessionToken } = await authService.bootstrapAdmin(body);
     const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
     c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, secure));
     return c.json(
@@ -473,7 +476,7 @@ export function createServerApp(
     const ip = resolveClientIp(c.req.raw.headers, trustProxy);
     authRateLimiter.consume(`register:${ip}`, clock.now().getTime());
     const body = await c.req.json();
-    const { user, sessionToken } = authService.registerWithInvite(body);
+    const { user, sessionToken } = await authService.registerWithInvite(body);
     const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
     c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, secure));
     return c.json(
@@ -493,7 +496,7 @@ export function createServerApp(
         nowMs,
       );
     }
-    const { user, sessionToken } = authService.login(
+    const { user, sessionToken } = await authService.login(
       body as { username: string; password: string },
     );
     const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
@@ -667,7 +670,7 @@ export function createServerApp(
       });
     }
 
-    const draft = await tenantPool.withTenant(user.id, async (tenant) => {
+    const draft = await tenantScope.withTenant(user.id, async (tenant) => {
       if (!options.visionProvider && !tenant.hasEffectiveApiKey()) {
         throw new AppError({
           code: "VALIDATION_ERROR",
@@ -719,7 +722,7 @@ export function createServerApp(
   });
 
   app.get("/api/v1/intake-drafts/:id", async (c) => {
-    const draft = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const draft = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.intakeService.getDraft(c.req.param("id")),
     );
     return c.json({ draft });
@@ -727,7 +730,7 @@ export function createServerApp(
 
   app.post("/api/v1/intake-drafts/:id/confirm", async (c) => {
     const body = await c.req.json();
-    const result = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const result = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.intakeService.confirmDraft(c.req.param("id"), body),
     );
     return c.json(result);
@@ -735,7 +738,7 @@ export function createServerApp(
 
   app.get("/api/v1/inventory", async (c) => {
     const query = c.req.query();
-    const items = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const items = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.inventoryService.list({
         query: query.query || undefined,
         category: query.category || undefined,
@@ -755,7 +758,7 @@ export function createServerApp(
 
   app.post("/api/v1/inventory", async (c) => {
     const body = await c.req.json();
-    const item = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const item = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.inventoryService.create(body),
     );
     return c.json({ item }, 201);
@@ -763,14 +766,14 @@ export function createServerApp(
 
   app.patch("/api/v1/inventory/:id", async (c) => {
     const body = await c.req.json();
-    const item = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const item = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.inventoryService.update(c.req.param("id"), body),
     );
     return c.json({ item });
   });
 
   app.delete("/api/v1/inventory/:id", async (c) => {
-    await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.inventoryService.delete(c.req.param("id")),
     );
     return c.json({ deleted: true });
@@ -778,7 +781,7 @@ export function createServerApp(
 
   app.get("/api/v1/shopping-list", async (c) => {
     const query = c.req.query();
-    const items = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const items = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.shoppingListService.list({
         status:
           (query.status as "pending" | "purchased" | "cancelled") || undefined,
@@ -791,14 +794,14 @@ export function createServerApp(
 
   app.post("/api/v1/shopping-list", async (c) => {
     const body = await c.req.json();
-    const result = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const result = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.shoppingListService.add(body, "user"),
     );
     return c.json(result, result.merged ? 200 : 201);
   });
 
   app.post("/api/v1/shopping-list/clear-purchased", async (c) => {
-    const result = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const result = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.shoppingListService.clearPurchased(),
     );
     return c.json(result);
@@ -806,21 +809,21 @@ export function createServerApp(
 
   app.patch("/api/v1/shopping-list/:id", async (c) => {
     const body = await c.req.json();
-    const item = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const item = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.shoppingListService.update(c.req.param("id"), body),
     );
     return c.json({ item });
   });
 
   app.delete("/api/v1/shopping-list/:id", async (c) => {
-    await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.shoppingListService.remove(c.req.param("id")),
     );
     return c.json({ deleted: true });
   });
 
   app.get("/api/v1/profile", async (c) => {
-    const profile = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const profile = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.profileService.get(),
     );
     return c.json({ profile });
@@ -828,7 +831,7 @@ export function createServerApp(
 
   app.put("/api/v1/profile", async (c) => {
     const body = await c.req.json();
-    const profile = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const profile = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.profileService.update(body),
     );
     return c.json({ profile });
@@ -836,7 +839,7 @@ export function createServerApp(
 
   app.get("/api/v1/meal-logs", async (c) => {
     const query = c.req.query();
-    const logs = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const logs = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.mealLogService.listRecent({
         days: query.days !== undefined ? Number(query.days) : undefined,
         limit: query.limit !== undefined ? Number(query.limit) : undefined,
@@ -847,14 +850,14 @@ export function createServerApp(
 
   app.post("/api/v1/meal-logs", async (c) => {
     const body = await c.req.json();
-    const log = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const log = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.mealLogService.create(body, "user"),
     );
     return c.json({ log }, 201);
   });
 
   app.delete("/api/v1/meal-logs/:id", async (c) => {
-    await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.mealLogService.delete(c.req.param("id")),
     );
     return c.json({ deleted: true });
@@ -862,7 +865,7 @@ export function createServerApp(
 
   app.get("/api/v1/conversations", async (c) => {
     const query = c.req.query();
-    const conversations = await tenantPool.withTenant(
+    const conversations = await tenantScope.withTenant(
       c.get("user").id,
       (tenant) =>
         tenant.conversationService.listConversations({
@@ -881,14 +884,14 @@ export function createServerApp(
     } catch {
       body = {};
     }
-    const created = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const created = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.conversationService.createConversation(body),
     );
     return c.json(created, 201);
   });
 
   app.get("/api/v1/conversations/:id", async (c) => {
-    const detail = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const detail = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.conversationService.getConversationDetail(c.req.param("id")),
     );
     return c.json(detail);
@@ -896,7 +899,7 @@ export function createServerApp(
 
   app.patch("/api/v1/conversations/:id", async (c) => {
     const body = await c.req.json();
-    const conversation = await tenantPool.withTenant(
+    const conversation = await tenantScope.withTenant(
       c.get("user").id,
       (tenant) =>
         tenant.conversationService.updateConversation(c.req.param("id"), body),
@@ -905,7 +908,7 @@ export function createServerApp(
   });
 
   app.delete("/api/v1/conversations/:id", async (c) => {
-    await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.conversationService.deleteConversation(c.req.param("id")),
     );
     return c.json({ deleted: true });
@@ -913,7 +916,7 @@ export function createServerApp(
 
   app.patch("/api/v1/conversations/:id/working-context", async (c) => {
     const body = await c.req.json();
-    const workingContext = await tenantPool.withTenant(
+    const workingContext = await tenantScope.withTenant(
       c.get("user").id,
       (tenant) =>
         tenant.conversationService.patchWorkingContext(c.req.param("id"), body),
@@ -927,7 +930,7 @@ export function createServerApp(
     const rawBody = await c.req.json();
     const { content } = SendMessageInputSchema.parse(rawBody);
 
-    const lease = tenantPool.acquire(user.id);
+    const lease = tenantScope.acquire(user.id);
     const { tenant } = lease;
     let reservation: QuotaReservation | null = null;
     try {
@@ -1063,14 +1066,14 @@ export function createServerApp(
 
   app.post("/api/v1/pending-actions/:id/decision", async (c) => {
     const body = await c.req.json();
-    const output = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const output = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.pendingActionService.decide(c.req.param("id"), body),
     );
     return c.json(output);
   });
 
   app.get("/api/v1/settings/reminders", async (c) => {
-    const settings = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const settings = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.reminderService.getSettingsView(),
     );
     return c.json({ settings });
@@ -1078,7 +1081,7 @@ export function createServerApp(
 
   app.put("/api/v1/settings/reminders", async (c) => {
     const body = await c.req.json();
-    const settings = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const settings = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.reminderService.updateSettings(body),
     );
     return c.json({ settings });
@@ -1090,7 +1093,7 @@ export function createServerApp(
       `reminder_test:${user.id}`,
       clock.now().getTime(),
     );
-    const result = await tenantPool.withTenant(user.id, (tenant) =>
+    const result = await tenantScope.withTenant(user.id, (tenant) =>
       tenant.reminderService.sendTestReminder(),
     );
     return c.json(result);
@@ -1098,7 +1101,7 @@ export function createServerApp(
 
   app.get("/api/v1/settings/provider", async (c) => {
     const user = c.get("user");
-    const settings = await tenantPool.withTenant(user.id, (tenant) => {
+    const settings = await tenantScope.withTenant(user.id, (tenant) => {
       const personalView = tenant.personalProviderSettingsService.getView();
       const hasSharedKey =
         sharedProviderSettingsService.getView().apiKeyConfigured;
@@ -1115,7 +1118,7 @@ export function createServerApp(
   app.put("/api/v1/settings/provider", async (c) => {
     const user = c.get("user");
     const body = await c.req.json();
-    const settings = await tenantPool.withTenant(user.id, (tenant) => {
+    const settings = await tenantScope.withTenant(user.id, (tenant) => {
       const personalView = tenant.personalProviderSettingsService.update(body);
       const hasSharedKey =
         sharedProviderSettingsService.getView().apiKeyConfigured;
@@ -1130,7 +1133,7 @@ export function createServerApp(
   });
 
   app.get("/api/v1/privacy/receipts", async (c) => {
-    const stats = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const stats = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.intakeService.getReceiptStorageStats(),
     );
     return c.json({ stats });
@@ -1143,7 +1146,7 @@ export function createServerApp(
     } catch {
       body = {};
     }
-    const result = await tenantPool.withTenant(c.get("user").id, (tenant) =>
+    const result = await tenantScope.withTenant(c.get("user").id, (tenant) =>
       tenant.intakeService.purgeReceiptImages(body),
     );
     return c.json(result);
@@ -1156,9 +1159,16 @@ export function createServerApp(
   const closeResources = () => {
     if (closed) return;
     closed = true;
-    tenantPool.closeAll();
-    controlDb.close();
+    tenantScope.releaseAllWaiters();
+    sqlite.close();
   };
+
+  let sweepInFlight: Promise<{
+    skippedReentry: boolean;
+    purgedSessions: number;
+    purgedReceipts: number;
+    remindersSent: number;
+  }> | null = null;
 
   let shutdownPromise: Promise<void> | null = null;
   const beginShutdown = (graceMs = 10_000): Promise<void> => {
@@ -1168,7 +1178,20 @@ export function createServerApp(
       for (const controller of activeSseControllers) {
         controller.abort();
       }
-      await tenantPool.waitForIdle(graceMs);
+      const deadline = Date.now() + Math.max(0, graceMs);
+      if (sweepInFlight) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          sweepInFlight.catch(() => undefined),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, Math.max(0, graceMs));
+            timer.unref?.();
+          }),
+        ]);
+        if (timer) clearTimeout(timer);
+      }
+      const remainingMs = Math.max(0, deadline - Date.now());
+      await tenantScope.waitForIdle(remainingMs);
       closeResources();
     })();
     return shutdownPromise;
@@ -1185,95 +1208,124 @@ export function createServerApp(
       : envRetentionDays;
 
   const runMaintenanceSweep = async () => {
-    const nowMs = clock.now().getTime();
-    const evictedTenants = tenantPool.evictIdle(nowMs);
-    const cutoffIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
-    const purgedSessions = controlRepo.deleteExpiredSessions(cutoffIso);
-    let purgedReceipts = 0;
+    if (draining || closed || sweepInFlight) {
+      return {
+        skippedReentry: true,
+        purgedSessions: 0,
+        purgedReceipts: 0,
+        remindersSent: 0,
+      };
+    }
 
-    if (receiptRetentionDays && receiptRetentionDays > 0) {
-      const users = controlRepo.listUsers();
-      for (const user of users) {
-        const tenantDir = resolveTenantDir(options.dataDir, user.id);
-        const tenantDbPath = path.resolve(tenantDir, "agentmeal.db");
-        if (!fs.existsSync(tenantDbPath)) {
-          continue;
+    const run = (async () => {
+      const now = clock.now();
+      const nowMs = now.getTime();
+      const nowIso = now.toISOString();
+      const cutoffIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+      const purgedSessions = controlRepo.deleteExpiredSessions(cutoffIso);
+      let purgedReceipts = 0;
+
+      if (receiptRetentionDays && receiptRetentionDays > 0) {
+        const olderThanIso = new Date(
+          nowMs - receiptRetentionDays * 24 * 60 * 60 * 1000,
+        ).toISOString();
+        const candidateUserIds =
+          controlRepo.listUsersWithOldReceipts(olderThanIso);
+        for (const userId of candidateUserIds) {
+          if (draining || closed) break;
+          const res = await tenantScope.withTenant(userId, (tenant) =>
+            tenant.intakeService.purgeReceiptImages(
+              {
+                olderThanDays: receiptRetentionDays,
+                includeFailed: false,
+              },
+              { actor: "system", includeCancelled: true },
+            ),
+          );
+          purgedReceipts += res.purgedCount;
         }
-        const res = await tenantPool.withTenant(user.id, (tenant) =>
-          tenant.intakeService.purgeReceiptImages(
-            {
-              olderThanDays: receiptRetentionDays,
-              includeFailed: false,
-            },
-            { actor: "system", includeCancelled: true },
-          ),
-        );
-        purgedReceipts += res.purgedCount;
+        if (purgedReceipts > 0) {
+          logSink.write({
+            level: "info",
+            timestamp: clock.now().toISOString(),
+            code: "RECEIPT_RETENTION_PURGED",
+            message: `后台保留策略已自动清理超期小票原图`,
+            details: { purgedReceipts, retentionDays: receiptRetentionDays },
+          });
+        }
       }
-      if (purgedReceipts > 0) {
+
+      let remindersSent = 0;
+      const dueReminderUserIds = controlRepo.listDueReminderUserIds(nowIso);
+      for (const userId of dueReminderUserIds) {
+        if (draining || closed) break;
+        try {
+          const res = await tenantScope.withTenant(userId, (tenant) =>
+            tenant.reminderService.runScheduledCheck(),
+          );
+          if (res.action === "sent") {
+            remindersSent += 1;
+          }
+        } catch (err) {
+          logSink.write({
+            level: "warn",
+            timestamp: clock.now().toISOString(),
+            code: "REMINDER_SWEEP_ERROR",
+            message:
+              err instanceof Error
+                ? err.message
+                : "租户临期提醒巡检执行异常",
+            details: { userId },
+          });
+        }
+      }
+      if (remindersSent > 0) {
         logSink.write({
           level: "info",
           timestamp: clock.now().toISOString(),
-          code: "RECEIPT_RETENTION_PURGED",
-          message: `后台保留策略已自动清理超期小票原图`,
-          details: { purgedReceipts, retentionDays: receiptRetentionDays },
+          code: "EXPIRING_REMINDERS_SENT",
+          message: `定时巡检已发送临期食材 Webhook 提醒`,
+          details: { remindersSent },
         });
       }
-    }
 
-    let remindersSent = 0;
-    const activeUsers = controlRepo
-      .listUsers()
-      .filter((user) => user.status === "active");
-    for (const user of activeUsers) {
-      const tenantDbPath = path.resolve(
-        resolveTenantDir(options.dataDir, user.id),
-        "agentmeal.db",
-      );
-      if (!fs.existsSync(tenantDbPath)) {
-        continue;
-      }
-      try {
-        const res = await tenantPool.withTenant(user.id, (tenant) =>
-          tenant.reminderService.runScheduledCheck(),
-        );
-        if (res.action === "sent") {
-          remindersSent += 1;
+      if (!draining && !closed && (purgedSessions > 0 || purgedReceipts > 0)) {
+        try {
+          sqlite.runIncrementalVacuum(64);
+        } catch {
+          // Non-fatal maintenance optimization
         }
-      } catch (err) {
-        logSink.write({
-          level: "warn",
-          timestamp: clock.now().toISOString(),
-          code: "REMINDER_SWEEP_ERROR",
-          message:
-            err instanceof Error ? err.message : "租户临期提醒巡检执行异常",
-          details: { userId: user.id },
-        });
+      }
+
+      return {
+        skippedReentry: false,
+        purgedSessions,
+        purgedReceipts,
+        remindersSent,
+      };
+    })();
+
+    sweepInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (sweepInFlight === run) {
+        sweepInFlight = null;
       }
     }
-    if (remindersSent > 0) {
-      logSink.write({
-        level: "info",
-        timestamp: clock.now().toISOString(),
-        code: "EXPIRING_REMINDERS_SENT",
-        message: `定时巡检已发送临期食材 Webhook 提醒`,
-        details: { remindersSent },
-      });
-    }
-
-    return { evictedTenants, purgedSessions, purgedReceipts, remindersSent };
   };
 
   return {
     app,
-    controlDbPath,
-    controlDb,
+    dbPath,
+    sqlite,
     controlRepo,
     authService,
     quotaService,
     adminService,
-    tenantPool,
+    tenantScope,
     logSink,
+    ready,
     runMaintenanceSweep,
     beginShutdown,
     close: closeResources,

@@ -41,12 +41,12 @@
 | `E2E-WEB-CORE-FLOW` | 浏览器访问 Web UI → 完成「上传小票确认入库 → 对话获取推荐 → 查看/移除工作记忆标签 → 点击确认卡片扣减库存」完整闭环 | M2 | `tests/e2e/web-core-flow.spec.ts` |
 | `E2E-RECEIPT-PURGE` | 同时存在待核对草稿与已确认草稿 → 触发原图清理 → 待核对原图受保护，已确认原图磁盘文件被删除且 `purged_at` 与审计事件落库，重复清理幂等 | M3 | `tests/e2e/intake-draft.test.ts` |
 | `E2E-OFFLINE-FIXTURES` | 离线驱动脱敏商超称重小票、生鲜 App 订单截图、脏数据强转与含过敏原夹具 → 伪隐私信息被脱敏清洗、存储位置与非食品过滤正确、过敏原提案被确定性拦截 | M3 | `tests/e2e/offline-fixtures.test.ts` |
-| `E2E-MULTI-USER-ISOLATION` | 多用户模式下用户 A 与用户 B 各自注册登录 → A 写入过敏原、库存与小票原图 → B 仅见空库存且物理目录独立、无法跨租户访问 A 的草稿/会话/原图 | M4 | `tests/e2e/multi-user-isolation.test.ts` |
+| `E2E-MULTI-USER-ISOLATION` | 多用户模式下用户 A 与用户 B 各自注册登录 → A 写入过敏原、库存与小票原图 → B 仅见空库存、无法跨租户访问 A 的草稿/会话/原图，全系统仅生成单一 `agentmeal.db` 与扁平 `receipts/` 目录（无 `users/` 与 `control.db`） | M4 / M11 | `tests/e2e/multi-user-isolation.test.ts` |
 | `E2E-INVITE-AUTH-QUOTA` | 管理员生成限次邀请码 → 用户凭码注册并登录（无效/超次/过期邀请码被拒、暴力登录触发 `429`）→ 共享 Key 超出每日配额被拦截但本地库存仍可用 → 用户配置个人 BYOK Key 后恢复调用且不扣共享配额 | M4 | `tests/e2e/invite-auth-quota.test.ts` |
 | `E2E-ADMIN-OPS` | 管理员调用 `/api/v1/admin/*`（普通用户调用返回 `403`）→ 查看用户列表与磁盘占用、调整用户配额、禁用账号后该用户会话立即失效 | M4 | `tests/e2e/admin-ops.test.ts` |
 | `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看剩余配额 → 管理员后台查看用量与禁用测试用户 | M5 | `tests/e2e/web-multi-user.spec.ts` |
 | `E2E-CONVERSATION-MGMT` | 创建默认标题对话并发送消息 → 标题按对话内容自动回写且 SSE `done` 返回新标题；支持手动重命名（后续消息不覆盖）、归档/取消归档列表过滤与级联删除对话 | M5 | `tests/e2e/conversation-management.test.ts` |
-| `E2E-TENANT-REFCOUNT-EVICT` | 慢对话进行中触发租户驱逐与 LRU 压力 → 在途请求 SQLite 不中断且结束后延迟关闭；停机排空期间新 API 返回 `503` 而健康检查保持 `200`，维护巡检清理过期会话 | M6 | `tests/e2e/production-hardening.test.ts` |
+| `E2E-TENANT-REFCOUNT-EVICT` | 慢对话进行中跨用户并发访问单库 → 在途请求计数器准确追踪且 SQLite 不中断；停机排空期间新 API 返回 `503` 而健康检查保持 `200`，维护巡检清理过期会话 | M6 / M11 | `tests/e2e/production-hardening.test.ts` |
 | `E2E-CONVERSATION-BUSY-LOCK` | 同一会话并发发送两条消息 → 第二条立即返回 `409 CONVERSATION_BUSY`，不额外扣减配额且不污染对话历史 | M6 | `tests/e2e/production-hardening.test.ts` |
 | `E2E-HTTP-BODY-LIMIT-AND-ORIGIN` | 超限 JSON（>1MB）与超限上传（>11MB）返回 `413 PAYLOAD_TOO_LARGE`；跨站 `Origin` 与 `Sec-Fetch-Site: cross-site` 写请求返回 `403 FORBIDDEN`；全站携带安全响应头 | M6 | `tests/e2e/production-hardening.test.ts` |
 | `E2E-QUOTA-ROLLBACK-AND-TIMEZONE` | 非法图片不扣视觉配额、上游报错/超时自动回滚预留配额、产出部分内容后中断不回滚；按 `Asia/Shanghai` 零点准确重置每日配额 | M6 | `tests/e2e/production-hardening.test.ts` |
@@ -64,3 +64,5 @@
 | `E2E-EXPIRING-WEBHOOK-REMINDER` | 配置临期 Webhook 并触发测试发送（含滑窗限流）与定时巡检 → 存在临期食材时送达脱敏摘要并写审计，同日二次巡检幂等不重复发送，无临期时不发送；`GET` 响应、SQLite 与日志均不泄露明文 Webhook URL/Secret | M10 | `tests/e2e/expiring-webhook.test.ts` |
 | `E2E-WEBHOOK-SSRF-BLOCK` | 尝试保存或发送指向 `http://`、`127.0.0.1`、`10.x`、`192.168.x`、`169.254.169.254`、`[::1]`、DNS 解析为私网 IP 或 3xx 重定向的 Webhook URL → 全部 Fail-safe 阻断返回 `SSRF_BLOCKED` 且不发出实际内网请求 | M10 | `tests/e2e/expiring-webhook.test.ts` |
 | `E2E-WEB-SHOPPING-AND-REMINDERS` | 浏览器端在对话中确认加入待买清单卡片 → 切换待买清单查看 → 上传小票确认后自动划掉待买项并展示提示与核销徽章 → 设置页配置临期 Webhook（掩码回显）并触发测试推送 | M10 | `tests/e2e/web-shopping-and-reminders.spec.ts` |
+| `E2E-SINGLE-DB-TENANT-ISOLATION` | 单库 `agentmeal.db` + 扁平 `receipts/` 下用户 A 写入全部 15 张租户表数据 → B 持 A 的任意资源 ID 调用读写删/确认/对话接口全返回 `404` 且零副作用，不生成 `users/` 与 `control.db`；数据库复合外键拒绝跨租户子记录插入 | M11 | `tests/e2e/multi-user-isolation.test.ts` |
+| `E2E-SQLITE-HARDENING-AND-TX-INTEGRITY` | ① 过期或命中过敏原的 `PendingAction` 调用 `decide()` 后虽返回 `409`/`422`，但库内 `status = "expired"` 与 `allergen.blocked` 审计已持久化不回滚；② 餐史跨日 `YYYY-MM-DD` 边界查询（`days=0`）无漏查；③ 临期 Webhook 连续失败触发指数退避与每日 3 次上限，并发修改提醒配置不被异步回调覆盖；④ 维护巡检重入防叠与停机排空安全等待关库 | M11 | `tests/e2e/production-hardening.test.ts` |

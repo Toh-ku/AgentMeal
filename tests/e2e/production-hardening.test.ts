@@ -5,13 +5,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import type {
   Conversation,
   InviteCode,
+  MealLog,
   ProviderSettingsView,
+  ReminderSettingsView,
   UserAccount,
 } from "@agent-meal/protocol";
 import { createFakePiStreamFn } from "@agent-meal/adapters";
 import {
   FakeClock,
   FakeVisionIntakeProvider,
+  FakeWebhookSender,
   SAMPLE_JPEG_BYTES,
   SequentialIdGenerator,
 } from "@agent-meal/fakes";
@@ -94,7 +97,7 @@ async function bootstrapAdminAndMember(
 }
 
 describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
-  it("E2E-TENANT-REFCOUNT-EVICT: protects active SQLite lease across eviction/LRU and drains cleanly on shutdown", async () => {
+  it("E2E-TENANT-REFCOUNT-EVICT: tracks in-flight single-DB scopes across concurrent users and drains cleanly on shutdown", async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-refcnt-"));
     const clock = new FakeClock("2026-12-07T04:00:00.000Z");
     const { streamFn } = createFakePiStreamFn([
@@ -102,7 +105,6 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
     ]);
     const ctx = createServerApp({
       dataDir,
-      maxActiveTenants: 1,
       piStreamFn: streamFn,
       clock,
       ids: new SequentialIdGenerator(),
@@ -134,12 +136,11 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
       },
     );
 
-    // Wait briefly so member's lease is active inside streamSSE
+    // Wait briefly so member's scope lease is active inside streamSSE
     await new Promise((r) => setTimeout(r, 20));
-    expect(ctx.tenantPool.getInFlightCount()).toBeGreaterThanOrEqual(1);
+    expect(ctx.tenantScope.getInFlightCount()).toBeGreaterThanOrEqual(1);
 
-    // Explicitly evict member AND trigger LRU pressure from admin while member stream is active
-    ctx.tenantPool.evict(memberUser.id);
+    // Another user accesses the unified DB concurrently while member stream is active
     const adminInvRes = await ctx.app.request("/api/v1/inventory", {
       headers: { cookie: adminCookie },
     });
@@ -151,8 +152,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
     const events = parseSseEvents(await chatRes.text());
     expect(events.some((e) => e.type === "done")).toBe(true);
     expect(events.some((e) => e.type === "error")).toBe(false);
-    expect(ctx.tenantPool.getInFlightCount()).toBe(0);
-    expect(ctx.tenantPool.detachedCount).toBe(0);
+    expect(ctx.tenantScope.getInFlightCount()).toBe(0);
 
     // Maintenance sweep purges expired sessions
     ctx.controlRepo.createSession({
@@ -164,6 +164,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
       revokedAt: null,
     });
     const sweep = await ctx.runMaintenanceSweep();
+    expect(sweep.skippedReentry).toBe(false);
     expect(sweep.purgedSessions).toBeGreaterThanOrEqual(1);
 
     // Graceful shutdown sets draining 503 while keeping /api/v1/health 200
@@ -597,5 +598,266 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
       settings: ProviderSettingsView;
     };
     expect(settings.quota?.dailyChatUsed).toBe(0);
+  });
+
+  it("E2E-SQLITE-HARDENING-AND-TX-INTEGRITY: preserves decide() expired/allergen audits, normalizes mealDate boundaries, backs off failed webhooks without Lost Update, and guards sweep reentrancy/shutdown", async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-hard-"));
+    // 2026-12-07T10:00:00Z = 18:00 Asia/Shanghai
+    const clock = new FakeClock("2026-12-07T10:00:00.000Z");
+    const webhookSender = new FakeWebhookSender();
+    const ctx = createServerApp({
+      dataDir,
+      webhookSender,
+      clock,
+      ids: new SequentialIdGenerator(),
+    });
+    cleanups.push(() => {
+      ctx.close();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    const { memberCookie, memberUser } = await bootstrapAdminAndMember(ctx);
+
+    // 1. PendingAction expired status + allergen.blocked audit persist despite 409 / 422 errors
+    const convRes = await ctx.app.request("/api/v1/conversations", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: memberCookie },
+      body: JSON.stringify({ title: "事务加固测试" }),
+    });
+    const { conversation } = (await convRes.json()) as {
+      conversation: Conversation;
+    };
+
+    const scope = ctx.tenantScope.createScope(memberUser.id);
+    const paExpire = scope.pendingActionService.propose({
+      conversationId: conversation.id,
+      actionType: "meal_log_record",
+      title: "记录餐食：清炒菜心",
+      payload: {
+        mealDate: "2026-12-07",
+        mealSlot: "dinner",
+        title: "清炒菜心",
+        usedItems: [],
+      },
+    });
+    const paAllergen = scope.pendingActionService.propose({
+      conversationId: conversation.id,
+      actionType: "meal_log_record",
+      title: "记录餐食：拌黄瓜",
+      payload: {
+        mealDate: "2026-12-07",
+        mealSlot: "dinner",
+        title: "拌黄瓜",
+        usedItems: [],
+      },
+    });
+
+    // Update allergen to 花生, then approve with overridePayload containing 花生 -> 422 + persisted audit
+    await ctx.app.request("/api/v1/profile", {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie: memberCookie },
+      body: JSON.stringify({ allergens: ["花生"] }),
+    });
+    const blockedRes = await ctx.app.request(
+      `/api/v1/pending-actions/${paAllergen.id}/decision`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: memberCookie },
+        body: JSON.stringify({
+          decision: "approve",
+          overridePayload: {
+            title: "花生米拌黄瓜",
+            usedItems: [
+              { itemId: null, name: "花生米", quantity: 30, unit: "g" },
+            ],
+          },
+        }),
+      },
+    );
+    expect(blockedRes.status).toBe(422);
+    expect(await blockedRes.json()).toMatchObject({
+      error: { code: "ALLERGEN_BLOCKED" },
+    });
+    expect(
+      scope.auditRepo
+        .listRecent(20)
+        .some((a) => a.eventType === "allergen.blocked"),
+    ).toBe(true);
+    expect(scope.pendingActionService.getById(paAllergen.id).status).toBe(
+      "pending",
+    );
+
+    // Advance 25 hours so paExpire expires -> 409 + persisted expired status & audit
+    clock.advanceMinutes(25 * 60);
+    const expiredRes = await ctx.app.request(
+      `/api/v1/pending-actions/${paExpire.id}/decision`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: memberCookie },
+        body: JSON.stringify({ decision: "approve" }),
+      },
+    );
+    expect(expiredRes.status).toBe(409);
+    expect(scope.pendingActionService.getById(paExpire.id).status).toBe(
+      "expired",
+    );
+    expect(
+      scope.auditRepo
+        .listRecent(20)
+        .some(
+          (a) =>
+            a.eventType === "pending_action.expired" &&
+            a.entityId === paExpire.id,
+        ),
+    ).toBe(true);
+
+    // 2. MealLog YYYY-MM-DD normalization & same-day boundary query (days=0)
+    // Clock is now 2026-12-08T11:00:00.000Z
+    const createMealRes = await ctx.app.request("/api/v1/meal-logs", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: memberCookie },
+      body: JSON.stringify({
+        mealDate: "2026-12-08T10:30:00.000Z",
+        mealSlot: "dinner",
+        title: "清蒸鲈鱼",
+        usedItems: [],
+      }),
+    });
+    expect(createMealRes.status).toBe(201);
+    const { log: createdMeal } = (await createMealRes.json()) as {
+      log: MealLog;
+    };
+    expect(createdMeal.mealDate).toBe("2026-12-08");
+
+    const sameDayRes = await ctx.app.request("/api/v1/meal-logs?days=0", {
+      headers: { cookie: memberCookie },
+    });
+    expect(sameDayRes.status).toBe(200);
+    const { logs: sameDayLogs } = (await sameDayRes.json()) as {
+      logs: MealLog[];
+    };
+    expect(sameDayLogs.map((l) => l.id)).toContain(createdMeal.id);
+
+    // 3. Reminder webhook exponential backoff + daily cap + concurrent update no Lost Update
+    // Set clock to 2026-12-08T10:00:00Z (18:00 Asia/Shanghai)
+    clock.set("2026-12-08T10:00:00.000Z");
+    await ctx.app.request("/api/v1/inventory", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: memberCookie },
+      body: JSON.stringify({
+        name: "临期酸奶",
+        category: "egg_dairy",
+        quantity: 2,
+        unit: "杯",
+        location: "fridge",
+        expiresAt: "2026-12-09T10:00:00.000Z",
+      }),
+    });
+    await ctx.app.request("/api/v1/settings/reminders", {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie: memberCookie },
+      body: JSON.stringify({
+        enabled: true,
+        channel: "generic_json",
+        withinDays: 3,
+        remindHour: 18,
+        timezone: "Asia/Shanghai",
+        webhookUrl: "https://hooks.example.com/hardening",
+      }),
+    });
+
+    webhookSender.nextResult = {
+      ok: false,
+      statusCode: 503,
+      errorMessage: "service unavailable",
+    };
+
+    // Fail #1 -> backoff 15m
+    await ctx.runMaintenanceSweep();
+    expect(webhookSender.sentRequests).toHaveLength(1);
+
+    // +5m -> skipped in SQL due to next_retry_at
+    clock.advanceMinutes(5);
+    await ctx.runMaintenanceSweep();
+    expect(webhookSender.sentRequests).toHaveLength(1);
+
+    // +10m (total +15m) -> Fail #2 -> backoff 60m
+    clock.advanceMinutes(10);
+    await ctx.runMaintenanceSweep();
+    expect(webhookSender.sentRequests).toHaveLength(2);
+
+    // +60m -> Fail #3 -> daily cap (3) reached
+    clock.advanceMinutes(60);
+    await ctx.runMaintenanceSweep();
+    expect(webhookSender.sentRequests).toHaveLength(3);
+
+    // +120m same local day -> still capped
+    clock.advanceMinutes(120);
+    await ctx.runMaintenanceSweep();
+    expect(webhookSender.sentRequests).toHaveLength(3);
+
+    // 4. Next local day: slow webhook tests BOTH (a) no Lost Update on concurrent PUT,
+    // (b) sweep reentrancy guard, and (c) beginShutdown waits for active sweep before closing DB
+    clock.set("2026-12-09T10:05:00.000Z"); // 18:05 Asia/Shanghai next day
+    webhookSender.nextResult = { ok: true, statusCode: 200 };
+    const origSend = webhookSender.send.bind(webhookSender);
+    let releaseWebhook!: () => void;
+    const webhookGate = new Promise<void>((r) => {
+      releaseWebhook = r;
+    });
+    const webhookEntered = new Promise<void>((resolveEnter) => {
+      webhookSender.send = async (req) => {
+        // Concurrent user update while webhook HTTP request is in-flight
+        const putRes = await ctx.app.request("/api/v1/settings/reminders", {
+          method: "PUT",
+          headers: { "content-type": "application/json", cookie: memberCookie },
+          body: JSON.stringify({ withinDays: 5, remindHour: 20 }),
+        });
+        expect(putRes.status).toBe(200);
+        resolveEnter();
+        await webhookGate;
+        return origSend(req);
+      };
+    });
+
+    const sweep1Promise = ctx.runMaintenanceSweep();
+    await webhookEntered;
+
+    // Concurrent re-entrant sweep immediately returns skippedReentry: true
+    const sweep2 = await ctx.runMaintenanceSweep();
+    expect(sweep2.skippedReentry).toBe(true);
+    expect(sweep2.remindersSent).toBe(0);
+
+    // Start graceful shutdown while sweep1 is still in-flight -> waits until sweep1 completes
+    const shutdownPromise = ctx.beginShutdown(2_000);
+    await new Promise((r) => setTimeout(r, 20));
+    releaseWebhook();
+
+    const sweep1 = await sweep1Promise;
+    expect(sweep1.skippedReentry).toBe(false);
+    expect(sweep1.remindersSent).toBe(1);
+    await shutdownPromise;
+
+    // Reopen agentmeal.db read-only to verify Lost-Update protection persisted both delivery outcome AND user's new config
+    const { SqliteDatabase, createTenantRepositories } = await import(
+      "@agent-meal/adapters"
+    );
+    const verifyDb = new SqliteDatabase(path.join(dataDir, "agentmeal.db"));
+    try {
+      const verifySettings = createTenantRepositories(
+        verifyDb,
+        memberUser.id,
+      ).reminderSettings.get();
+      expect(verifySettings?.lastStatus).toBe("sent");
+      expect(verifySettings?.lastSentLocalDate).toBe("2026-12-09");
+      expect(verifySettings?.withinDays).toBe(5);
+      expect(verifySettings?.remindHour).toBe(20);
+      const viewCheck: Partial<ReminderSettingsView> = {
+        withinDays: verifySettings?.withinDays,
+      };
+      expect(viewCheck.withinDays).toBe(5);
+    } finally {
+      verifyDb.close();
+    }
   });
 });

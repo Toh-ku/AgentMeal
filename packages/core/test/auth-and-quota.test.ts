@@ -49,36 +49,44 @@ describe("AuthService, QuotaService, and AdminService", () => {
       (uid) => disabledCalls.push(uid),
     );
 
-    return { auth, quota, admin, clock, disabledCalls };
+    return { auth, quota, admin, clock, disabledCalls, hasher };
   }
 
-  it("enforces admin bootstrap first, invite-only registration, session verification, and disable revocation", () => {
-    const { auth, admin, disabledCalls } = setup();
+  it("enforces admin bootstrap first, invite-only registration, session verification, and disable revocation", async () => {
+    const { auth, admin, disabledCalls, hasher } = setup();
 
     expect(auth.isBootstrapRequired()).toBe(true);
-    expect(() =>
+    await expect(
       auth.registerWithInvite({
         username: "early_user",
         password: "Password123!",
         inviteCode: "INV-000000",
       }),
-    ).toThrow(AppError);
+    ).rejects.toThrow(AppError);
 
-    const { user: adminUser, sessionToken: adminToken } = auth.bootstrapAdmin({
-      username: "admin_main",
-      password: "AdminPassword123!",
-    });
+    const { user: adminUser, sessionToken: adminToken } =
+      await auth.bootstrapAdmin({
+        username: "admin_main",
+        password: "AdminPassword123!",
+      });
     expect(adminUser.role).toBe("admin");
     expect(adminUser.id).toMatch(/^usr_[a-f0-9]{16}$/);
     expect(auth.verifySession(adminToken)?.id).toBe(adminUser.id);
 
     // Second bootstrap forbidden
-    expect(() =>
+    await expect(
       auth.bootstrapAdmin({
         username: "admin_2",
         password: "AdminPassword123!",
       }),
-    ).toThrow(AppError);
+    ).rejects.toThrow(AppError);
+
+    // Non-existent user still invokes hasher.verify to avoid username enumeration timing leak
+    const verifyCallsBefore = hasher.verifyCalls;
+    await expect(
+      auth.login({ username: "ghost_user", password: "SomePassword123!" }),
+    ).rejects.toThrow(/用户名或密码错误/);
+    expect(hasher.verifyCalls).toBe(verifyCallsBefore + 1);
 
     // Create 1-use invite code
     const invite = admin.createInvite(adminUser, {
@@ -87,22 +95,23 @@ describe("AuthService, QuotaService, and AdminService", () => {
       note: "朋友邀请",
     });
 
-    const { user: alice, sessionToken: aliceToken } = auth.registerWithInvite({
-      username: "alice_01",
-      password: "AlicePassword123!",
-      inviteCode: invite.code,
-    });
+    const { user: alice, sessionToken: aliceToken } =
+      await auth.registerWithInvite({
+        username: "alice_01",
+        password: "AlicePassword123!",
+        inviteCode: invite.code,
+      });
     expect(alice.role).toBe("user");
     expect(auth.verifySession(aliceToken)?.username).toBe("alice_01");
 
     // Exhausted invite rejected
-    expect(() =>
+    await expect(
       auth.registerWithInvite({
         username: "bob_01",
         password: "BobPassword123!",
         inviteCode: invite.code,
       }),
-    ).toThrow(/已用尽/);
+    ).rejects.toThrow(/已用尽/);
 
     // Non-admin cannot call admin methods
     expect(() => admin.listUsers(alice)).toThrow(/仅管理员/);
@@ -111,19 +120,19 @@ describe("AuthService, QuotaService, and AdminService", () => {
     admin.updateUser(adminUser, alice.id, { status: "disabled" });
     expect(disabledCalls).toEqual([alice.id]);
     expect(auth.verifySession(aliceToken)).toBeNull();
-    expect(() =>
+    await expect(
       auth.login({ username: "alice_01", password: "AlicePassword123!" }),
-    ).toThrow(/禁用/);
+    ).rejects.toThrow(/禁用/);
   });
 
-  it("tracks and enforces daily shared chat/vision quotas atomically", () => {
+  it("tracks and enforces daily shared chat/vision quotas atomically", async () => {
     const { auth, admin, quota, clock } = setup();
-    const { user: adminUser } = auth.bootstrapAdmin({
+    const { user: adminUser } = await auth.bootstrapAdmin({
       username: "admin_q",
       password: "AdminPassword123!",
     });
     const invite = admin.createInvite(adminUser, { maxUses: 1 });
-    const { user: bob } = auth.registerWithInvite({
+    const { user: bob } = await auth.registerWithInvite({
       username: "bob_quota",
       password: "BobPassword123!",
       inviteCode: invite.code,
@@ -160,7 +169,7 @@ describe("AuthService, QuotaService, and AdminService", () => {
     expect(() => quota.consumeSharedQuota(updatedBob, "chat")).not.toThrow();
   });
 
-  it("supports reserve/refund with zero floor, Asia/Shanghai midnight rollover, and invalid timezone UTC fallback", () => {
+  it("supports reserve/refund with zero floor, Asia/Shanghai midnight rollover, and invalid timezone UTC fallback", async () => {
     const controlDb = new InMemoryControlDatabase();
     const controlRepo = new InMemoryControlRepository(controlDb);
     // 2026-12-06T15:30:00.000Z is 2026-12-06 23:30 in Asia/Shanghai
@@ -177,7 +186,7 @@ describe("AuthService, QuotaService, and AdminService", () => {
       timeZone: "Asia/Shanghai",
     });
 
-    const { user: adminUser } = auth.bootstrapAdmin({
+    const { user: adminUser } = await auth.bootstrapAdmin({
       username: "admin_tz",
       password: "AdminPassword123!",
     });
