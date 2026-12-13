@@ -33,3 +33,4 @@
 | [0023](0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md) | SQLite 约束与索引重构、查询下推及事务/认证非阻塞加固 | 02, 03, 04 | Accepted |
 | [0024](0024-consistent-backup-restore-and-receipt-storage-governance.md) | 一致性完整热备恢复、孤儿原图清理与租户存储配额治理 | 02, 03, 04 | Accepted |
 | [0025](0025-remove-user-byok-and-use-admin-shared-provider.md) | 取消普通用户个人模型 API 配置，统一使用管理员共享模型配置 | 01, 02, 03, 04 | Accepted |
+| [0026](0026-webhook-gateway-boundary-and-lightweight-reminder-sweep.md) | 单库架构下临期 Webhook 凭据网关边界与轻量巡检重构 | 02, 03 | Accepted |
