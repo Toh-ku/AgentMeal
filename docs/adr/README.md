@@ -28,7 +28,7 @@
 | [0018](0018-client-receipt-precompression-and-multi-image-merge.md) | 客户端小票预压缩与服务端多图合并入库草稿 | 01, 02, 03 | Accepted |
 | [0019](0019-shopping-list-and-receipt-reconciliation.md) | 采购清单与小票入库自动核销联动 | 01, 02, 03, 05 | Accepted |
 | [0020](0020-expiring-webhook-reminder-and-ssrf-guard.md) | 临期食材可选 Webhook 轻推送与出站 SSRF 防护 | 01, 02, 03 | Accepted |
-| [0021](0021-unify-single-sqlite-database-and-flat-storage.md) | 合并为单一 SQLite 数据库与扁平化附件目录 | — | Proposed |
-| [0022](0022-encrypted-secret-tables-with-key-rotation.md) | 敏感密钥强制信封加密入库并支持主密钥轮换 | — | Proposed |
-| [0023](0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md) | SQLite 约束与索引重构、查询下推及事务/认证非阻塞加固 | — | Proposed |
-| [0024](0024-consistent-backup-restore-and-receipt-storage-governance.md) | 一致性完整热备恢复、孤儿原图清理与租户存储配额治理 | — | Proposed |
+| [0021](0021-unify-single-sqlite-database-and-flat-storage.md) | 合并为单一 SQLite 数据库与扁平化附件目录 | 02, 03, 04 | Accepted |
+| [0022](0022-encrypted-secret-tables-with-key-rotation.md) | 敏感密钥强制信封加密入库并支持主密钥轮换 | 02, 03 | Accepted |
+| [0023](0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md) | SQLite 约束与索引重构、查询下推及事务/认证非阻塞加固 | 02, 03, 04 | Accepted |
+| [0024](0024-consistent-backup-restore-and-receipt-storage-governance.md) | 一致性完整热备恢复、孤儿原图清理与租户存储配额治理 | 02, 03, 04 | Accepted |

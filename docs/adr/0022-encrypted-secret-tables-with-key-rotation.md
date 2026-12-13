@@ -1,8 +1,8 @@
 # ADR 0022: 敏感密钥强制信封加密入库并支持主密钥轮换
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-13
-- 影响规范：—
+- 影响规范：02, 03
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[ADR 0020](0020-expiring-webhook-reminder-and-ssrf-guard.md)、[ADR 0021](0021-unify-single-sqlite-database-and-flat-storage.md)
 
 ## 背景（Context）

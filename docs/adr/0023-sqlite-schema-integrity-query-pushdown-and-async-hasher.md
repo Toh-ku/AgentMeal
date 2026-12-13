@@ -1,8 +1,8 @@
 # ADR 0023: SQLite 约束与索引重构、查询下推及事务/认证非阻塞加固
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-13
-- 影响规范：—
+- 影响规范：02, 03, 04
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[docs/spec/04-delivery.md](../spec/04-delivery.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)、[ADR 0020](0020-expiring-webhook-reminder-and-ssrf-guard.md)、[ADR 0021](0021-unify-single-sqlite-database-and-flat-storage.md)
 
 ## 背景（Context）

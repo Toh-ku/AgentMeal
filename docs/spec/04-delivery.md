@@ -1,6 +1,6 @@
 # 04. 交付、测试与验收规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)。
 
 > 里程碑进度、核心产出与退出验收标准统一维护在 [`../plans/README.md`](../plans/README.md#里程碑)，本页只保留完成定义、测试策略与 E2E 验收场景契约。
 

@@ -18,12 +18,13 @@
 | **待确认动作** | `PendingAction` | Agent 通过提案类 Tool 发起的持久化写操作请求（扣减库存、记录餐食、更新用户画像），状态为 `pending` / `approved` / `rejected` / `expired` | 工具调用、草稿操作、自动任务 |
 | **模型适配器** | `ModelProvider` | 屏蔽具体厂商（OpenAI-compatible / Gemini / Anthropic 等）差异的统一文本对话（含 Tool Calling）与多模态视觉识别接口 | LLM 客户端、AI SDK |
 | **审计事件** | `AuditEvent` | 记录关键状态变更、外部模型调用元数据、确认/拒绝操作与失败降级的脱敏本地日志条目 | 操作记录、调试日志 |
-| **控制面数据库** | `ControlDatabase` | 中心管理 SQLite 库（`<DATA_DIR>/control.db`），存放用户账号、会话哈希、邀请码、每日共享配额计数与管理员审计，不存放任何用户业务食材数据 | 主库、总库、MetaDB |
-| **租户运行时** | `TenantRuntime` | 绑定单个已认证 `userId` 的隔离运行时实例，独占 `<DATA_DIR>/users/<userId>/` 目录及其 `agentmeal.db`、`receipts/` 与个人 `secrets.json`，由 `TenantRuntimePool` 按 LRU 缓存与回收 | 用户容器、子服务 |
+| **统一单库数据库** | `SqliteDatabase` | 全系统唯一的 SQLite 数据库（`<DATA_DIR>/agentmeal.db`），合并存放控制面 5 表、租户业务 15 表（带 `user_id` 与复合外键）、密文密钥 2 表与 `schema_migrations`（v0.5.0 取代原分立的 `ControlDatabase` 与分目录库） | 分库、多租户目录库、MetaDB |
+| **作用域仓储工厂** | `TenantRepositories` | 通过 `createTenantRepositories(sqlite, userId)` 为单次已认证请求构造并绑定固定 `userId` 的隔离仓储集合，禁止业务层直接持有裸数据库连接（v0.5.0 取代原 `TenantRuntimePool`） | 用户容器、子服务、裸 DB 句柄 |
 | **用户账号** | `UserAccount` | 系统认证主体（`id`、`username`、`role`、`status`、`dailyChatQuota`、`dailyVisionQuota`） | 成员、租户实体 |
 | **用户角色** | `UserRole` | 账号权限枚举：`admin`（管理员，可使用全部饮食功能并访问轻运维后台与配置共享模型 Key）与 `user`（普通终端用户） | 权限组、等级 |
 | **邀请码** | `InviteCode` | 管理员签发的一次性或限次注册凭证（含剩余次数、有效期与吊销状态），新用户注册必填 | 注册码、口令、激活码 |
 | **共享配额策略** | `QuotaPolicy` | 约束普通用户使用管理员共享模型 Key 时的每日对话次数与小票识别次数上限；用户启用个人 BYOK Key 时绕过此限制 | 套餐、计费档位 |
 | **采购清单项** | `ShoppingListItem` | 用户计划购买的单条食材记录（含标准化名称、数量、单位、来源、关联核销草稿 ID 与状态 `pending` / `purchased` / `cancelled`），小票确认入库时按标准化名自动核销 | 购物车、补货草稿、想买项 |
-| **临期提醒配置** | `ReminderSettings` | 绑定单个租户的临期主动提醒非敏感元数据（启停开关、通道类型、提前天数、提醒整点、时区与最近送达状态）；对应 Webhook URL/Secret 独立存放于租户 `secrets.json` | 推送任务、告警规则 |
+| **临期提醒配置** | `ReminderSettings` | 绑定单个租户的临期主动提醒非敏感元数据（启停开关、通道类型、提前天数、提醒整点、时区、退避状态与最近送达状态）；对应 Webhook URL/Secret 经强制信封加密存放于 `user_secrets` 表 | 推送任务、告警规则 |
 | **Webhook 出站安全守卫** | `WebhookUrlGuard` | 对用户配置的外部 Webhook 目标执行 HTTPS 校验、本地域名拦截、DNS 全量 IPv4/IPv6 私网拦截与禁用重定向的 SSRF 防护组件 | URL 过滤器、代理网关 |
+| **密文密钥信封** | `EncryptedSecretEnvelope` | 使用 `AGENTMEAL_SECRETS_MASTER_KEY` 经 `AES-256-GCM` + 随机 IV + AAD 派生的密文存储结构（含 `key_id`、`format`、`iv`、`tag`、`ciphertext`），仅存密文于 `system_secrets` / `user_secrets` 表并支持主密钥平滑轮换 | 明文密钥行、密钥配置 JSON |

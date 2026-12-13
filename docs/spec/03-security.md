@@ -1,6 +1,6 @@
 # 03. 安全与信任边界
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)。
 
 AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收货地址、手机号、支付尾号等隐私信息）、外部大模型 API Key 以及直接关联饮食安全的过敏原信息，同时允许 Agent 通过 Tool 提出状态变更。因此必须在入口、模型输出、文件系统与外部副作用之间划定不可绕过的硬边界。
 
@@ -9,18 +9,18 @@ AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收
 | 边界（从 → 到） | 必须强制执行的规则 |
 | --- | --- |
 | 浏览器客户端 / Cloudflare Tunnel → `apps/server` | `apps/server` 始终仅监听 `127.0.0.1:3000`，由 `cloudflared` 隧道接入公网并终止 TLS；全站下发 `CSP`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin` 安全头；HTTP 层强制请求体硬上限（默认 JSON `1MB`、小票上传 `11MB`，超限返回 `413`）；对写操作方法校验同源 `Origin`（及 `Sec-Fetch-Site: cross-site` 拦截返回 `403`）；除 `/api/v1/health` 与 `/api/v1/auth/*` 外，所有业务端点强制校验有效会话 Cookie（启用 `AGENTMEAL_TRUST_PROXY=1` 时识别 `X-Forwarded-Proto` 自动加 `Secure` Cookie，并按 `CF-Connecting-IP` 对登录/注册实施滑动窗口防暴力破解限流 `429`）；所有请求体经 Zod 校验；客户端小票预压缩不可信，服务端依然对单次最多 4 张图片逐张校验魔数与总大小 `10MB` 上限。 |
-| 租户隔离（用户 A → 用户 B） | 每个已认证请求仅能通过会话中的 `userId`（严格匹配 `^usr_[a-f0-9]{16}$`）路由到其专属目录 `<DATA_DIR>/users/<userId>/`，从物理存储层杜绝跨用户读取库存、小票原图、过敏原或对话；管理员接口 `/api/v1/admin/*` 强校验 `role === "admin"` 且普通用户无法查看或回读管理员共享 API Key。 |
+| 租户隔离（用户 A → 用户 B） | 每个已认证请求仅能通过会话中的 `userId`（严格匹配 `^usr_[a-f0-9]{16}$`）经 `createTenantRepositories(sqlite, userId)` 作用域工厂访问数据，禁止业务层直接持有裸 SQLite 连接；所有 16 张租户表强制带 `user_id` 并通过父子复合外键 `(user_id, parent_id)` 与 `WHERE user_id = ? AND id = ?` 复合条件阻断跨租户读写；原图归属由 `receipt_images.user_id` 唯一界定；管理员接口 `/api/v1/admin/*` 强校验 `role === "admin"` 且普通用户无法查看或回读管理员共享 API Key。 |
 | `apps/web` → 敏感配置 | 最小权限暴露：前端永远无法回读明文外部模型 API Key 或用户密码哈希，严禁写入 `localStorage`/`sessionStorage`；普通用户看不到管理员共享 Key（连掩码也不暴露），仅见剩余共享配额或个人 BYOK 状态。 |
 | 外部 VLM / LLM 返回 → `packages/core` | 外部模型返回（包括小票 JSON、Tool Call 参数、摘要 JSON 与自然语言回复）**一律视为不可信输入**，必须经 Zod Schema 严格校验；VLM 小票识别结果只落为 `IntakeDraft`，模型发起的持久写操作只落为 `PendingAction`；解析失败或触发过敏原红线时走安全降级，绝不自动放行。 |
 | `packages/core` → 本地文件系统 / SQLite | 图片存储路径使用服务生成的 UUID 与白名单扩展名（`.jpg`/`.png`/`.webp`），禁止拼接用户输入文件名，执行路径归一化防目录穿越；所有状态变更在 SQLite 事务内完成，使用参数化查询杜绝 SQL 注入。 |
 | 小票/订单截图隐私 → 数据库 / 日志 / Prompt | VLM 提取 Prompt 明确指令**丢弃**收货人姓名、手机号、详细地址、支付账号与商户流水号，仅提取食品条目与购买日期；业务表不设个人隐私字段；支持在 `IntakeDraft` 确认后一键或按策略自动清理原图文件。 |
-| `apps/server` → 用户自定义外部 Webhook | 强制经 `WebhookUrlGuard` 执行保存前与发信前双重 SSRF 校验：默认仅允许 `https://`、禁止内嵌凭证与本地域名、强制解析目标全部 IPv4/IPv6 并拦截回环/私网/链路本地/云元数据段、禁用 3xx 重定向（`redirect: "error"`）、硬超时 `8s`；Webhook URL 与可选鉴权 Secret 隔离存入 `<DATA_DIR>/users/<userId>/secrets.json`，绝不写入 SQLite/日志或明文回传前端；推送正文仅含脱敏临期食材摘要。 |
+| `apps/server` → 用户自定义外部 Webhook | 强制经 `WebhookUrlGuard` 执行保存前与发信前双重 SSRF 校验：默认仅允许 `https://`、禁止内嵌凭证与本地域名、强制解析目标全部 IPv4/IPv6 并拦截回环/私网/链路本地/云元数据段、禁用 3xx 重定向（`redirect: "error"`）、硬超时 `8s`；Webhook URL 与可选鉴权 Secret 强制经主密钥 AES-256-GCM 信封加密存入 `user_secrets` 表，绝不以明文落库/写日志或回传前端；推送正文仅含脱敏临期食材摘要。 |
 
 ## 2. 密钥与敏感数据
 
-- **存储位置：** 模型 API Key 优先从环境变量（如 `AGENTMEAL_MODEL_API_KEY`）读取；若通过 Web 设置页本地保存，必须写入独立密钥文件 `<DATA_DIR>/secrets.json`（POSIX 权限 `0600`，Windows 仅限当前用户 ACL），采用临时文件 + `fsync` + 原子 `rename` 写入防半写损坏，并支持通过可选 `AGENTMEAL_SECRETS_MASTER_KEY`（32 字节 Hex/Base64）开启 `AES-256-GCM` 静态信封加密；**严禁写入业务 SQLite 数据库、Git 仓库或前端 `localStorage`**。
-- **访问范围：** 仅 `apps/server` 组装根与 `packages/adapters` 中的 `ModelProvider` 可读取密钥；`packages/core` 与 `apps/web` 不接触原始密钥。
-- **账号凭证安全：** 用户密码使用 Node 内置 `crypto.scrypt` + 16 字节随机盐派生存储，`crypto.timingSafeEqual` 校验；会话 Token 仅向浏览器下发 `HttpOnly` Cookie，服务端 `control.db` 仅存其 `SHA-256` 哈希（数据库泄露亦无法直接冒用活跃会话）。
+- **存储位置与强制信封加密：** 模型 API Key 与 Webhook 凭据持久化至单一 `agentmeal.db` 的专用密文表 `system_secrets`（共享密钥）与 `user_secrets`（个人 BYOK Key 与 Webhook 凭据）；写入前**必须**经外部环境变量 `AGENTMEAL_SECRETS_MASTER_KEY`（32 字节 Hex/Base64）执行 `AES-256-GCM` 静态信封加密（随机 12 字节 IV、认证标签、绑定表名与主体 ID 的 AAD 及 `key_id` 指纹，支持经 `AGENTMEAL_SECRETS_PREVIOUS_MASTER_KEYS` 平滑轮换主密钥）。**未配置有效主密钥时严禁写入或明文降级保存（Fail-closed）**，仅允许通过 `AGENTMEAL_MODEL_API_KEY` 提供只读环境变量回退；**严禁在数据库列、热备包、Git 仓库或前端 `localStorage` 中存放任何明文密钥**。
+- **访问范围：** 仅 `apps/server` 组装根与 `packages/adapters` 中的 `ModelProvider` / `WebhookSender` 可在受控短周期内存缓存中解密使用密钥；`packages/core` 与 `apps/web` 不接触原始密钥。
+- **账号凭证安全：** 用户密码使用异步 `crypto.scrypt`（在线程池执行防阻塞主线程）+ 16 字节随机盐派生存储，`crypto.timingSafeEqual` 校验，并在用户不存在时对内置哑哈希执行等成本校验以消除用户名枚举时序侧信道；会话 Token 仅向浏览器下发 `HttpOnly` Cookie，服务端 `sessions` 表仅存其 `SHA-256` 哈希（数据库泄露亦无法直接冒用活跃会话）。
 - **统一脱敏：** 日志、审计记录、错误响应、测试夹具与模型 Prompt 必须经过 `packages/core/security/redact` 统一脱敏函数，将已知密钥模式（如 `sk-...`、`AIza...`、Bearer Token）及键名包含 `KEY`、`TOKEN`、`SECRET`、`PASSWORD`、`AUTHORIZATION`、`PHONE`、`ADDRESS` 的字段值替换为 `«redacted»`。
 - **最小展示：** 面向用户的错误提示仅说明可读原因与建议操作（如「模型接口鉴权失败，请检查 API Key 配置」），绝不把底层堆栈、环境变量或原始请求头倾倒给前端。
 
@@ -34,7 +34,7 @@ AgentMeal 持有用户本地文件系统中的小票/订单截图（可能含收
 | 上下文摘要压缩失败或返回非法结构 | 保留上一版有效 `ContextSummary`，退化为按 Token 预算保留最近窗口原始消息，绝不覆盖旧摘要或丢弃 L1/L2/L3 约束。 |
 | `apps/server` 在流式对话或确认动作途中异常退出 | SQLite 事务保证原子性，未提交事务自动回滚；草稿与 `PendingAction` 状态在重启后仍保持一致；重启后前端重发确认请求受幂等键保护不重复扣减库存。 |
 | 外部模型网络断开、超时、配额耗尽或超出用户每日共享配额 | 对话与视觉调用均受服务端硬超时保护（默认 `90s` / `60s`，超时返回 `MODEL_TIMEOUT` / `VLM_TIMEOUT`）；未产出有效结果的上游失败自动回滚本次预留的共享配额；超配额时清晰引导按配置时区次日重置或填写个人 BYOK Key；本地库存、手动入库、画像与餐史保持 100% 可用。 |
-| 管理员禁用某用户账号或会话过期 | 立即吊销该用户所有活跃会话并释放其租户句柄，后续请求统一返回 `401 UNAUTHORIZED` 或 `403 FORBIDDEN`，其独立目录数据保留待管理员按需导出或清理。 |
+| 管理员禁用某用户账号或会话过期 | 立即吊销该用户所有活跃会话并失效其密钥缓存，后续请求统一返回 `401 UNAUTHORIZED` 或 `403 FORBIDDEN`，其业务数据在单库中按 `user_id` 隔离保留待管理员按需导出或清理。 |
 | 临期 Webhook 目标命中私网/重定向或外网不可达 | 命中 SSRF 规则时直接阻断返回 `SSRF_BLOCKED` 且绝不发出内网请求；外网超时/失败仅将脱敏错误摘要写入 `reminder_settings.last_error` 与审计事件，不影响当日主服务与其他租户巡检。 |
 
 ## 4. 审计与日志
