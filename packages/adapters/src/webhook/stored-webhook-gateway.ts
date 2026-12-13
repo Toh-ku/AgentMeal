@@ -1,0 +1,99 @@
+import type { ReminderChannel } from "@agent-meal/protocol";
+import {
+  AppError,
+  maskWebhookUrl,
+  type ReminderWebhookGateway,
+  type WebhookCredentialsPatch,
+  type WebhookCredentialsSummary,
+  type WebhookDispatchResult,
+  type WebhookExpiringItemSummary,
+  type WebhookSecretStore,
+  type WebhookSender,
+} from "@agent-meal/core";
+
+/**
+ * Adapter-side gateway binding a tenant's encrypted `WebhookSecretStore` to an
+ * outbound `WebhookSender`, ensuring decrypted URLs and Bearer tokens never
+ * cross into `packages/core` (ADR 0020 & ADR 0022).
+ */
+export class StoredWebhookGateway implements ReminderWebhookGateway {
+  constructor(
+    private readonly secretStore: WebhookSecretStore,
+    private readonly sender: WebhookSender,
+  ) {}
+
+  private summarize(
+    webhookUrl: string | null | undefined,
+    authSecret: string | null | undefined,
+  ): WebhookCredentialsSummary {
+    const hasUrl = Boolean(webhookUrl && webhookUrl.trim().length > 0);
+    const hasAuthSecret = Boolean(authSecret && authSecret.trim().length > 0);
+    return {
+      webhookUrlConfigured: hasUrl,
+      webhookUrlMasked: hasUrl ? maskWebhookUrl(webhookUrl) : null,
+      authSecretConfigured: hasAuthSecret,
+    };
+  }
+
+  getSummary(): WebhookCredentialsSummary {
+    const secrets = this.secretStore.getWebhookSecrets();
+    return this.summarize(secrets?.webhookUrl, secrets?.authSecret);
+  }
+
+  async validateUrl(url: string): Promise<void> {
+    await this.sender.validateUrl(url);
+  }
+
+  updateCredentials(patch: WebhookCredentialsPatch): WebhookCredentialsSummary {
+    const existing = this.secretStore.getWebhookSecrets();
+    const nextWebhookUrl =
+      patch.webhookUrl !== undefined
+        ? patch.webhookUrl?.trim() || null
+        : (existing?.webhookUrl ?? null);
+    const nextAuthSecret =
+      patch.authSecret !== undefined
+        ? patch.authSecret?.trim() || null
+        : (existing?.authSecret ?? null);
+
+    this.secretStore.saveWebhookSecrets({
+      webhookUrl: nextWebhookUrl,
+      authSecret: nextAuthSecret,
+      updatedAt: patch.updatedAt,
+    });
+
+    return this.summarize(nextWebhookUrl, nextAuthSecret);
+  }
+
+  async dispatch(input: {
+    channel: ReminderChannel;
+    title: string;
+    body: string;
+    items: WebhookExpiringItemSummary[];
+    isTest: boolean;
+    signal?: AbortSignal;
+  }): Promise<WebhookDispatchResult> {
+    const secrets = this.secretStore.getWebhookSecrets();
+    const webhookUrl = secrets?.webhookUrl?.trim() ?? "";
+    if (!webhookUrl) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "尚未配置 Webhook 地址，请先保存后再发送提醒。",
+        statusCode: 400,
+        retryable: false,
+      });
+    }
+
+    await this.sender.validateUrl(webhookUrl);
+
+    return this.sender.send({
+      url: webhookUrl,
+      channel: input.channel,
+      title: input.title,
+      body: input.body,
+      items: input.items,
+      authSecret: secrets?.authSecret ?? null,
+      isTest: input.isTest,
+      signal: input.signal,
+    });
+  }
+}

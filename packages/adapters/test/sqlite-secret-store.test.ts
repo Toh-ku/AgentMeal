@@ -265,7 +265,27 @@ describe("Encrypted SQLite secret tables & master key rotation (ADR 0022)", () =
     expect(userStoreAV2Only.getWebhookSecrets()?.webhookUrl).toBe(webhookUrl);
     expect(userStoreAV2Only.getWebhookSecrets()?.authSecret).toBe(authSecret);
 
-    // Deleting user cascades user_secrets automatically
+    // Clearing both webhookUrl and authSecret deletes the user_secrets row cleanly
+    userStoreAV2Only.saveWebhookSecrets({
+      webhookUrl: null,
+      authSecret: null,
+      updatedAt: "2026-12-13T00:05:00.000Z",
+    });
+    expect(userStoreAV2Only.getWebhookSecrets()).toBeNull();
+    expect(
+      (
+        sqlite.db
+          .prepare("SELECT COUNT(*) AS cnt FROM user_secrets WHERE user_id = ?")
+          .get(USER_A) as { cnt: number }
+      ).cnt,
+    ).toBe(0);
+
+    // Re-save and verify deleting user cascades user_secrets automatically
+    userStoreAV2Only.saveWebhookSecrets({
+      webhookUrl,
+      authSecret,
+      updatedAt: "2026-12-13T00:06:00.000Z",
+    });
     sqlite.db.prepare("DELETE FROM users WHERE id = ?").run(USER_A);
     expect(
       (

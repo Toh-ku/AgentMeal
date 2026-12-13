@@ -1108,16 +1108,18 @@ export function createServerApp(
   });
 
   app.get("/api/v1/settings/reminders", async (c) => {
-    const settings = await tenantScope.withTenant(c.get("user").id, (tenant) =>
-      tenant.reminderService.getSettingsView(),
+    const settings = await tenantScope.withReminderService(
+      c.get("user").id,
+      (reminderService) => reminderService.getSettingsView(),
     );
     return c.json({ settings });
   });
 
   app.put("/api/v1/settings/reminders", async (c) => {
     const body = await c.req.json();
-    const settings = await tenantScope.withTenant(c.get("user").id, (tenant) =>
-      tenant.reminderService.updateSettings(body),
+    const settings = await tenantScope.withReminderService(
+      c.get("user").id,
+      (reminderService) => reminderService.updateSettings(body),
     );
     return c.json({ settings });
   });
@@ -1128,8 +1130,9 @@ export function createServerApp(
       `reminder_test:${user.id}`,
       clock.now().getTime(),
     );
-    const result = await tenantScope.withTenant(user.id, (tenant) =>
-      tenant.reminderService.sendTestReminder(),
+    const result = await tenantScope.withReminderService(
+      user.id,
+      (reminderService) => reminderService.sendTestReminder(),
     );
     return c.json(result);
   });
@@ -1339,27 +1342,41 @@ export function createServerApp(
 
       let remindersSent = 0;
       const dueReminderUserIds = controlRepo.listDueReminderUserIds(nowIso);
-      for (const userId of dueReminderUserIds) {
-        if (draining || closed) break;
-        try {
-          const res = await tenantScope.withTenant(userId, (tenant) =>
-            tenant.reminderService.runScheduledCheck(),
-          );
-          if (res.action === "sent") {
-            remindersSent += 1;
+      if (dueReminderUserIds.length > 0 && !draining && !closed) {
+        const REMINDER_SWEEP_CONCURRENCY = 4;
+        let nextIndex = 0;
+        const workerCount = Math.min(
+          REMINDER_SWEEP_CONCURRENCY,
+          dueReminderUserIds.length,
+        );
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (!draining && !closed) {
+            const idx = nextIndex++;
+            const userId = dueReminderUserIds[idx];
+            if (!userId) break;
+            try {
+              const res = await tenantScope.withReminderService(
+                userId,
+                (reminderService) => reminderService.runScheduledCheck(),
+              );
+              if (res.action === "sent") {
+                remindersSent += 1;
+              }
+            } catch (err) {
+              logSink.write({
+                level: "warn",
+                timestamp: clock.now().toISOString(),
+                code: "REMINDER_SWEEP_ERROR",
+                message:
+                  err instanceof Error
+                    ? err.message
+                    : "租户临期提醒巡检执行异常",
+                details: { userId },
+              });
+            }
           }
-        } catch (err) {
-          logSink.write({
-            level: "warn",
-            timestamp: clock.now().toISOString(),
-            code: "REMINDER_SWEEP_ERROR",
-            message:
-              err instanceof Error
-                ? err.message
-                : "租户临期提醒巡检执行异常",
-            details: { userId },
-          });
-        }
+        });
+        await Promise.all(workers);
       }
       if (remindersSent > 0) {
         logSink.write({

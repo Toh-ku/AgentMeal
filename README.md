@@ -165,10 +165,6 @@ pnpm restore -- --from /var/lib/agentmeal/backups/20261213T120000Z --data-dir /v
 
 # 3. 主密钥轮换（先设置新 AGENTMEAL_SECRETS_MASTER_KEY 与旧 AGENTMEAL_SECRETS_PREVIOUS_MASTER_KEYS）
 pnpm secrets:rotate -- --data-dir /var/lib/agentmeal
-
-# 4. 清理 v0.4 遗留分目录库与缓存（默认 dry-run 预览，确认无误后加 --yes 执行；严禁触碰 v0.5 单库与原图）
-pnpm clean:v04 -- --data-dir /var/lib/agentmeal
-pnpm clean:v04 -- --data-dir /var/lib/agentmeal --yes --include-legacy-backups
 ```
 
 ### 开发与验证命令
@@ -181,7 +177,6 @@ pnpm clean:v04 -- --data-dir /var/lib/agentmeal --yes --include-legacy-backups
 | `pnpm backup` | 零停机单库 WAL 一致性热备（含原图与 `--keep-last` 轮转） |
 | `pnpm restore` | 停服校验并原子恢复热备包（支持前置 SHA-256 校验与安全回退副本） |
 | `pnpm secrets:rotate` | 将密文凭据表事务重加密至最新主密钥 |
-| `pnpm clean:v04` | 安全清理 v0.4 遗留 `control.db*`、`users/`、`secrets.json` 等旧数据（默认 dry-run） |
 | `pnpm check:docs` | 校验 ADR/计划索引、E2E 路径、文档相对链接与 `.github/` 治理文件 |
 | `pnpm check:deps` | 校验 Monorepo 分层与适配器依赖边界 |
 | `pnpm typecheck` | 全工作区严格 TypeScript 类型检查 |
@@ -193,7 +188,7 @@ pnpm clean:v04 -- --data-dir /var/lib/agentmeal --yes --include-legacy-backups
 
 ## 文档
 
-[基线 (0.5.1)](docs/spec/00-baseline.md) · [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [安全](docs/spec/03-security.md) · [交付与验收](docs/spec/04-delivery.md) · [Agent 与上下文](docs/spec/05-agent-context.md) · [术语表](docs/spec/glossary.md) · [ADR](docs/adr/README.md) · [实施计划](docs/plans/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
+[基线 (0.5.2)](docs/spec/00-baseline.md) · [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [安全](docs/spec/03-security.md) · [交付与验收](docs/spec/04-delivery.md) · [Agent 与上下文](docs/spec/05-agent-context.md) · [术语表](docs/spec/glossary.md) · [ADR](docs/adr/README.md) · [实施计划](docs/plans/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
 
 ## 许可证
 

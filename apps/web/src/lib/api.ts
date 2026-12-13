@@ -318,13 +318,6 @@ export const api = {
     );
   },
 
-  async createIntakeDraftFromImage(
-    file: File,
-    sourceType: ReceiptSourceType,
-  ): Promise<IntakeDraft> {
-    return this.createIntakeDraftFromImages([file], sourceType);
-  },
-
   async createIntakeDraftFromImages(
     files: File[],
     sourceType: ReceiptSourceType,
@@ -344,13 +337,6 @@ export const api = {
         method: "POST",
         body: formData,
       },
-    );
-    return res.draft;
-  },
-
-  async getIntakeDraft(id: string): Promise<IntakeDraft> {
-    const res = await requestJson<{ draft: IntakeDraft }>(
-      `/api/v1/intake-drafts/${encodeURIComponent(id)}`,
     );
     return res.draft;
   },

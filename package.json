@@ -11,7 +11,6 @@
     "backup": "node scripts/backup-data.mjs",
     "restore": "node scripts/restore-data.mjs",
     "secrets:rotate": "node scripts/rotate-master-key.mjs",
-    "clean:v04": "node scripts/clean-v04-data.mjs",
     "dev:server": "pnpm --filter @agent-meal/server dev",
     "dev:web": "pnpm --filter @agent-meal/web dev",
     "build:web": "pnpm --filter @agent-meal/web build",

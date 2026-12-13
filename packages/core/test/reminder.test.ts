@@ -11,6 +11,7 @@ import {
   InMemoryDatabase,
   InMemoryInventoryRepository,
   InMemoryReminderSettingsRepository,
+  InMemoryReminderWebhookGateway,
   InMemoryWebhookSecretStore,
   SequentialIdGenerator,
 } from "@agent-meal/fakes";
@@ -26,11 +27,14 @@ describe("ReminderService scheduling, idempotency, and channel formatting", () =
     const reminderRepo = new InMemoryReminderSettingsRepository(db);
     const secretStore = new InMemoryWebhookSecretStore();
     const webhookSender = new FakeWebhookSender();
+    const webhookGateway = new InMemoryReminderWebhookGateway(
+      secretStore,
+      webhookSender,
+    );
     const reminderService = new ReminderService(
       reminderRepo,
-      secretStore,
+      webhookGateway,
       invService,
-      webhookSender,
       audit,
       clock,
       ids,
@@ -234,5 +238,34 @@ describe("ReminderService scheduling, idempotency, and channel formatting", () =
     expect(after.lastSentLocalDate).toBe("2026-12-11");
     expect(after.remindHour).toBe(20);
     expect(after.withinDays).toBe(5);
+  });
+
+  it("clears stored credentials safely and keeps audit events free of plaintext secrets", async () => {
+    const { reminderService, secretStore, audit } = setup(
+      "2026-12-11T10:00:00.000Z",
+    );
+
+    await reminderService.updateSettings({
+      enabled: true,
+      channel: "feishu",
+      webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/top-secret-key",
+      authSecret: "bearer-super-secret",
+    });
+
+    const cleared = await reminderService.updateSettings({
+      enabled: false,
+      clearWebhookUrl: true,
+      clearAuthSecret: true,
+    });
+
+    expect(cleared.webhookUrlConfigured).toBe(false);
+    expect(cleared.webhookUrlMasked).toBeNull();
+    expect(cleared.authSecretConfigured).toBe(false);
+    expect(secretStore.getWebhookSecrets()?.webhookUrl).toBeNull();
+    expect(secretStore.getWebhookSecrets()?.authSecret).toBeNull();
+
+    const auditJson = JSON.stringify(audit.listRecent(10));
+    expect(auditJson).not.toContain("top-secret-key");
+    expect(auditJson).not.toContain("bearer-super-secret");
   });
 });

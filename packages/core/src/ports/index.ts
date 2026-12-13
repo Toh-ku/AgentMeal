@@ -197,6 +197,36 @@ export interface WebhookSender {
   send(request: WebhookDispatchRequest): Promise<WebhookDispatchResult>;
 }
 
+export interface WebhookCredentialsSummary {
+  webhookUrlConfigured: boolean;
+  webhookUrlMasked: string | null;
+  authSecretConfigured: boolean;
+}
+
+export interface WebhookCredentialsPatch {
+  webhookUrl?: string | null;
+  authSecret?: string | null;
+  updatedAt: string;
+}
+
+/**
+ * Adapter-side boundary for tenant webhook credentials and outbound dispatch.
+ * Keeps decrypted webhook URLs and Bearer secrets out of `packages/core`.
+ */
+export interface ReminderWebhookGateway {
+  getSummary(): WebhookCredentialsSummary;
+  validateUrl(url: string): Promise<void>;
+  updateCredentials(patch: WebhookCredentialsPatch): WebhookCredentialsSummary;
+  dispatch(input: {
+    channel: ReminderChannel;
+    title: string;
+    body: string;
+    items: WebhookExpiringItemSummary[];
+    isTest: boolean;
+    signal?: AbortSignal;
+  }): Promise<WebhookDispatchResult>;
+}
+
 export interface VisionReceiptImageInput {
   bytes: Uint8Array;
   mimeType: "image/jpeg" | "image/png" | "image/webp";

@@ -406,7 +406,6 @@ for (const [label, factory] of [
       );
 
       fx.reminderSettings.save({
-        id: "default",
         enabled: true,
         channel: "feishu",
         withinDays: 3,
@@ -688,7 +687,6 @@ describe("Single-DB SQLite multi-tenant isolation, PRAGMAs, and schema hardening
       purchasedAt: null,
     });
     repoA.reminderSettings.save({
-      id: "default",
       enabled: true,
       channel: "feishu",
       withinDays: 3,

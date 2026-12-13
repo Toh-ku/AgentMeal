@@ -231,10 +231,21 @@ export class SqliteUserWebhookSecretStore implements WebhookSecretStore {
   }
 
   saveWebhookSecrets(secrets: StoredWebhookSecrets): void {
+    const webhookUrl = secrets.webhookUrl?.trim() || null;
+    const authSecret = secrets.authSecret?.trim() || null;
+
+    if (!webhookUrl && !authSecret) {
+      this.sqlite
+        .prepareCached("DELETE FROM user_secrets WHERE user_id = ?")
+        .run(this.userId);
+      this.sharedCache?.set(this.userId, null);
+      return;
+    }
+
     const nowIso = secrets.updatedAt ?? new Date().toISOString();
     const payload: StoredWebhookSecrets = {
-      webhookUrl: secrets.webhookUrl ?? null,
-      authSecret: secrets.authSecret ?? null,
+      webhookUrl,
+      authSecret,
       updatedAt: nowIso,
     };
     const envelope = this.cipher.encrypt(JSON.stringify(payload), this.aad);

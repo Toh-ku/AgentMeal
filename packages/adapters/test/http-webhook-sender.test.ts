@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AppError } from "@agent-meal/core";
-import { HttpWebhookSender } from "../src/index.js";
+import { AppError, type StoredWebhookSecrets, type WebhookSecretStore } from "@agent-meal/core";
+import { HttpWebhookSender, StoredWebhookGateway } from "../src/index.js";
 
 describe("HttpWebhookSender DNS SSRF guard and redirect blocking", () => {
   it("blocks domains whose DNS resolves to private/loopback/metadata IPs", async () => {
@@ -93,5 +93,58 @@ describe("HttpWebhookSender DNS SSRF guard and redirect blocking", () => {
     expect(JSON.parse(capturedBody)).toMatchObject({
       msg_type: "text",
     });
+  });
+
+  it("StoredWebhookGateway encapsulates secret storage and returns only masked summaries", async () => {
+    let stored: StoredWebhookSecrets | null = null;
+    const secretStore: WebhookSecretStore = {
+      getWebhookSecrets: () => (stored ? { ...stored } : null),
+      saveWebhookSecrets: (next) => {
+        stored = { ...next };
+      },
+    };
+    let capturedUrl = "";
+    let capturedAuth = "";
+    const sender = new HttpWebhookSender({
+      dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      fetchFn: (async (url, init) => {
+        capturedUrl = String(url);
+        capturedAuth =
+          (init?.headers as Record<string, string> | undefined)?.Authorization ??
+          "";
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch,
+    });
+
+    const gateway = new StoredWebhookGateway(secretStore, sender);
+    expect(gateway.getSummary()).toEqual({
+      webhookUrlConfigured: false,
+      webhookUrlMasked: null,
+      authSecretConfigured: false,
+    });
+
+    const summary = gateway.updateCredentials({
+      webhookUrl: "https://hooks.example.com/secret-path-xyz",
+      authSecret: "bearer-hidden-token",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    });
+    expect(summary).toEqual({
+      webhookUrlConfigured: true,
+      webhookUrlMasked: "https://hooks.example.com/…",
+      authSecretConfigured: true,
+    });
+    expect(JSON.stringify(summary)).not.toContain("secret-path-xyz");
+    expect(JSON.stringify(summary)).not.toContain("bearer-hidden-token");
+
+    const dispatch = await gateway.dispatch({
+      channel: "generic_json",
+      title: "临期提醒",
+      body: "西红柿快过期",
+      items: [],
+      isTest: true,
+    });
+    expect(dispatch.ok).toBe(true);
+    expect(capturedUrl).toBe("https://hooks.example.com/secret-path-xyz");
+    expect(capturedAuth).toBe("Bearer bearer-hidden-token");
   });
 });

@@ -1,5 +1,7 @@
 import type { AuditEvent, InviteCode, UserStatus } from "@agent-meal/protocol";
 import {
+  getLocalDateAndHour,
+  MAX_DAILY_REMINDER_RETRIES,
   redact,
   type ControlRepository,
   type DailyQuotaUsage,
@@ -414,7 +416,13 @@ export class SqliteControlRepository implements ControlRepository {
   listDueReminderUserIds(nowIso: string): string[] {
     const rows = this.sqlite
       .prepareCached(
-        `SELECT u.id
+        `SELECT
+           u.id,
+           rs.timezone,
+           rs.remind_hour,
+           rs.last_sent_local_date,
+           rs.last_attempt_at,
+           rs.daily_fail_count
          FROM users u
          INNER JOIN reminder_settings rs ON rs.user_id = u.id
          WHERE u.status = 'active'
@@ -422,8 +430,52 @@ export class SqliteControlRepository implements ControlRepository {
            AND (rs.next_retry_at IS NULL OR rs.next_retry_at <= ?)
          ORDER BY u.created_at ASC, u.id ASC`,
       )
-      .all(nowIso) as Array<{ id: string }>;
-    return rows.map((r) => r.id);
+      .all(nowIso) as Array<{
+      id: string;
+      timezone: string;
+      remind_hour: number;
+      last_sent_local_date: string | null;
+      last_attempt_at: string | null;
+      daily_fail_count: number;
+    }>;
+
+    const now = new Date(nowIso);
+    const dueIds: string[] = [];
+
+    for (const row of rows) {
+      let localDate: string;
+      let hour: number;
+      try {
+        ({ localDate, hour } = getLocalDateAndHour(now, row.timezone));
+      } catch {
+        // Fallback to letting ReminderService evaluate or report if timezone is invalid
+        dueIds.push(row.id);
+        continue;
+      }
+
+      if (hour < Number(row.remind_hour)) {
+        continue;
+      }
+      if (row.last_sent_local_date === localDate) {
+        continue;
+      }
+      if (row.last_attempt_at) {
+        const lastAttemptDate = getLocalDateAndHour(
+          new Date(row.last_attempt_at),
+          row.timezone,
+        ).localDate;
+        if (
+          lastAttemptDate === localDate &&
+          Number(row.daily_fail_count ?? 0) >= MAX_DAILY_REMINDER_RETRIES
+        ) {
+          continue;
+        }
+      }
+
+      dueIds.push(row.id);
+    }
+
+    return dueIds;
   }
 
   listUsersWithOldReceipts(olderThanIso: string): string[] {

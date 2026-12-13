@@ -403,4 +403,13 @@ CREATE TABLE IF NOT EXISTS user_secrets (
 );
 `,
   },
+  {
+    version: "0003_reminder_sweep_index",
+    sql: `
+-- Align reminder sweep index with (enabled, next_retry_at) query predicate
+DROP INDEX IF EXISTS idx_reminder_settings_due;
+CREATE INDEX IF NOT EXISTS idx_reminder_settings_due
+  ON reminder_settings(enabled, next_retry_at);
+`,
+  },
 ];

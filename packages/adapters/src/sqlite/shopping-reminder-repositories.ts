@@ -219,7 +219,6 @@ interface ReminderSettingsRow {
 
 function mapReminderSettingsRow(row: ReminderSettingsRow): ReminderSettings {
   return {
-    id: "default",
     enabled: Boolean(row.enabled),
     channel: row.channel as ReminderChannel,
     withinDays: Number(row.within_days),
@@ -291,7 +290,6 @@ export class SqliteReminderSettingsRepository
       );
     return structuredClone({
       ...settings,
-      id: "default",
       nextRetryAt: settings.nextRetryAt ?? null,
       dailyFailCount: settings.dailyFailCount ?? 0,
     });

@@ -322,7 +322,6 @@ export const ReminderDeliveryStatusSchema = z.enum([
 export type ReminderDeliveryStatus = z.infer<typeof ReminderDeliveryStatusSchema>;
 
 export const ReminderSettingsSchema = z.object({
-  id: z.string().min(1),
   enabled: z.boolean(),
   channel: ReminderChannelSchema,
   withinDays: z.number().int().min(1).max(14),

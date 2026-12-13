@@ -13,17 +13,15 @@ import type {
   Clock,
   IdGenerator,
   ReminderSettingsRepository,
+  ReminderWebhookGateway,
   TransactionManager,
+  WebhookCredentialsSummary,
   WebhookExpiringItemSummary,
-  WebhookSecretStore,
-  WebhookSender,
 } from "../ports/index.js";
 import { redact, redactString } from "../security/redact.js";
-import { maskWebhookUrl } from "../security/webhook-guard.js";
 
-const DEFAULT_REMINDER_SETTINGS_ID = "default";
 const DEFAULT_REMINDER_TIMEZONE = "Asia/Shanghai";
-const MAX_DAILY_REMINDER_RETRIES = 3;
+export const MAX_DAILY_REMINDER_RETRIES = 3;
 const REMINDER_RETRY_BACKOFF_MS = [15 * 60 * 1000, 60 * 60 * 1000] as const;
 
 export function assertValidIanaTimezone(timezone: string): void {
@@ -175,9 +173,8 @@ export interface ScheduledReminderResult {
 export class ReminderService {
   constructor(
     private readonly repo: ReminderSettingsRepository,
-    private readonly secretStore: WebhookSecretStore,
+    private readonly webhookGateway: ReminderWebhookGateway,
     private readonly inventoryService: InventoryService,
-    private readonly webhookSender: WebhookSender,
     private readonly audit: AuditRepository,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
@@ -188,17 +185,8 @@ export class ReminderService {
     return this.tx ? this.tx.runInTransaction(fn) : fn();
   }
 
-  private getOrDefault(): ReminderSettings {
-    const existing = this.repo.get();
-    if (existing) {
-      return {
-        ...existing,
-        nextRetryAt: existing.nextRetryAt ?? null,
-        dailyFailCount: existing.dailyFailCount ?? 0,
-      };
-    }
+  private defaultSettings(): ReminderSettings {
     return {
-      id: DEFAULT_REMINDER_SETTINGS_ID,
       enabled: false,
       channel: "generic_json",
       withinDays: 3,
@@ -214,61 +202,85 @@ export class ReminderService {
     };
   }
 
-  private toView(settings: ReminderSettings): ReminderSettingsView {
-    const secrets = this.secretStore.getWebhookSecrets();
-    const hasUrl = Boolean(secrets?.webhookUrl && secrets.webhookUrl.trim().length > 0);
-    const hasAuthSecret = Boolean(
-      secrets?.authSecret && secrets.authSecret.trim().length > 0,
-    );
+  private getWithPersistedFlag(): {
+    settings: ReminderSettings;
+    persisted: boolean;
+  } {
+    const existing = this.repo.get();
+    if (existing) {
+      return {
+        persisted: true,
+        settings: {
+          ...existing,
+          nextRetryAt: existing.nextRetryAt ?? null,
+          dailyFailCount: existing.dailyFailCount ?? 0,
+        },
+      };
+    }
+    return {
+      persisted: false,
+      settings: this.defaultSettings(),
+    };
+  }
+
+  private toView(
+    settings: ReminderSettings,
+    persisted: boolean,
+    summary: WebhookCredentialsSummary = this.webhookGateway.getSummary(),
+  ): ReminderSettingsView {
     return {
       enabled: settings.enabled,
       channel: settings.channel,
       withinDays: settings.withinDays,
       remindHour: settings.remindHour,
       timezone: settings.timezone,
-      webhookUrlConfigured: hasUrl,
-      webhookUrlMasked: hasUrl ? maskWebhookUrl(secrets?.webhookUrl) : null,
-      authSecretConfigured: hasAuthSecret,
+      webhookUrlConfigured: summary.webhookUrlConfigured,
+      webhookUrlMasked: summary.webhookUrlMasked,
+      authSecretConfigured: summary.authSecretConfigured,
       lastSentLocalDate: settings.lastSentLocalDate,
       lastAttemptAt: settings.lastAttemptAt,
       lastStatus: settings.lastStatus,
       lastError: settings.lastError,
-      updatedAt: this.repo.get() ? settings.updatedAt : null,
+      updatedAt: persisted ? settings.updatedAt : null,
     };
   }
 
   getSettingsView(): ReminderSettingsView {
-    return this.toView(this.getOrDefault());
+    const { settings, persisted } = this.getWithPersistedFlag();
+    return this.toView(settings, persisted);
   }
 
   async updateSettings(
     rawInput: UpdateReminderSettingsInput,
   ): Promise<ReminderSettingsView> {
     const input = UpdateReminderSettingsInputSchema.parse(rawInput);
-    const existing = this.getOrDefault();
-    const existingSecrets = this.secretStore.getWebhookSecrets();
+    const { settings: existing } = this.getWithPersistedFlag();
+    const existingSummary = this.webhookGateway.getSummary();
     const nowIso = this.clock.now().toISOString();
 
     const nextTimezone = input.timezone ?? existing.timezone;
     assertValidIanaTimezone(nextTimezone);
 
-    let nextWebhookUrl = existingSecrets?.webhookUrl ?? null;
+    let nextWebhookUrlPatch: string | null | undefined;
+    let willHaveWebhookUrl = existingSummary.webhookUrlConfigured;
     if (input.clearWebhookUrl) {
-      nextWebhookUrl = null;
+      nextWebhookUrlPatch = null;
+      willHaveWebhookUrl = false;
     } else if (input.webhookUrl !== undefined) {
-      await this.webhookSender.validateUrl(input.webhookUrl);
-      nextWebhookUrl = input.webhookUrl.trim();
+      await this.webhookGateway.validateUrl(input.webhookUrl);
+      nextWebhookUrlPatch = input.webhookUrl.trim();
+      willHaveWebhookUrl = nextWebhookUrlPatch.length > 0;
     }
 
-    let nextAuthSecret = existingSecrets?.authSecret ?? null;
+    let nextAuthSecretPatch: string | null | undefined;
     if (input.clearAuthSecret) {
-      nextAuthSecret = null;
+      nextAuthSecretPatch = null;
     } else if (input.authSecret !== undefined) {
-      nextAuthSecret = input.authSecret.trim();
+      nextAuthSecretPatch = input.authSecret.trim();
     }
 
     const nextEnabled = input.enabled ?? existing.enabled;
-    if (nextEnabled && !nextWebhookUrl) {
+    if (nextEnabled && !willHaveWebhookUrl) {
       throw new AppError({
         code: "VALIDATION_ERROR",
         message: "启用临期推送前，请先配置有效的 HTTPS Webhook 地址。",
@@ -278,13 +290,10 @@ export class ReminderService {
     }
 
     const shouldWriteSecrets =
-      input.webhookUrl !== undefined ||
-      input.clearWebhookUrl ||
-      input.authSecret !== undefined ||
-      input.clearAuthSecret;
+      nextWebhookUrlPatch !== undefined || nextAuthSecretPatch !== undefined;
 
-    const saved = this.runInTx(() => {
-      const latest = this.getOrDefault();
+    const { saved, summary } = this.runInTx(() => {
+      const { settings: latest } = this.getWithPersistedFlag();
       const row = this.repo.save({
         ...latest,
         enabled: nextEnabled,
@@ -298,45 +307,48 @@ export class ReminderService {
         updatedAt: nowIso,
       });
 
+      const nextSummary = shouldWriteSecrets
+        ? this.webhookGateway.updateCredentials({
+            ...(nextWebhookUrlPatch !== undefined
+              ? { webhookUrl: nextWebhookUrlPatch }
+              : {}),
+            ...(nextAuthSecretPatch !== undefined
+              ? { authSecret: nextAuthSecretPatch }
+              : {}),
+            updatedAt: nowIso,
+          })
+        : existingSummary;
+
       this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "reminder.settings_updated",
         actor: "user",
         entityType: "ReminderSettings",
-        entityId: row.id,
+        entityId: null,
         payload: redact({
           enabled: row.enabled,
           channel: row.channel,
           withinDays: row.withinDays,
           remindHour: row.remindHour,
           timezone: row.timezone,
-          webhookUrlConfigured: Boolean(nextWebhookUrl),
-          webhookUrlMasked: maskWebhookUrl(nextWebhookUrl),
-          authSecretConfigured: Boolean(nextAuthSecret),
+          webhookUrlConfigured: nextSummary.webhookUrlConfigured,
+          webhookUrlMasked: nextSummary.webhookUrlMasked,
+          authSecretConfigured: nextSummary.authSecretConfigured,
         }),
         createdAt: nowIso,
       });
 
-      if (shouldWriteSecrets) {
-        this.secretStore.saveWebhookSecrets({
-          webhookUrl: nextWebhookUrl,
-          authSecret: nextAuthSecret,
-          updatedAt: nowIso,
-        });
-      }
-
-      return row;
+      return { saved: row, summary: nextSummary };
     });
 
-    return this.toView(saved);
+    return this.toView(saved, true, summary);
   }
 
   async sendTestReminder(): Promise<TestReminderOutput> {
-    const settings = this.getOrDefault();
-    const secrets = this.secretStore.getWebhookSecrets();
-    const webhookUrl = secrets?.webhookUrl?.trim() ?? "";
+    const { settings } = this.getWithPersistedFlag();
+    const summary = this.webhookGateway.getSummary();
 
-    if (!webhookUrl) {
+    if (!summary.webhookUrlConfigured) {
       throw new AppError({
         code: "VALIDATION_ERROR",
         message: "尚未配置 Webhook 地址，请先保存后再发送测试提醒。",
@@ -344,8 +356,6 @@ export class ReminderService {
         retryable: false,
       });
     }
-
-    await this.webhookSender.validateUrl(webhookUrl);
 
     const expiring = this.inventoryService
       .listExpiring({
@@ -368,13 +378,11 @@ export class ReminderService {
     });
 
     const nowIso = this.clock.now().toISOString();
-    const dispatch = await this.webhookSender.send({
-      url: webhookUrl,
+    const dispatch = await this.webhookGateway.dispatch({
       channel: settings.channel,
       title,
       body,
       items: expiring,
-      authSecret: secrets?.authSecret ?? null,
       isTest: true,
     });
 
@@ -400,7 +408,7 @@ export class ReminderService {
         eventType: dispatch.ok ? "reminder.test_sent" : "reminder.test_failed",
         actor: "user",
         entityType: "ReminderSettings",
-        entityId: row.id,
+        entityId: null,
         payload: redact({
           channel: row.channel,
           expiringCount: expiring.length,
@@ -429,19 +437,18 @@ export class ReminderService {
         expiring.length > 0
           ? `测试提醒已发送，包含 ${expiring.length} 项临期食材摘要。`
           : "测试提醒已发送（当前暂无临期食材，已发送通道连通测试消息）。",
-      settings: this.toView(updated),
+      settings: this.toView(updated, true, summary),
     };
   }
 
-  async runScheduledCheck(): Promise<ScheduledReminderResult> {
+  async runScheduledCheck(signal?: AbortSignal): Promise<ScheduledReminderResult> {
     const existing = this.repo.get();
     if (!existing || !existing.enabled) {
       return { action: "disabled", expiringCount: 0 };
     }
 
-    const secrets = this.secretStore.getWebhookSecrets();
-    const webhookUrl = secrets?.webhookUrl?.trim() ?? "";
-    if (!webhookUrl) {
+    const summary = this.webhookGateway.getSummary();
+    if (!summary.webhookUrlConfigured) {
       return { action: "no_webhook", expiringCount: 0 };
     }
 
@@ -518,12 +525,27 @@ export class ReminderService {
       return { action: "skipped_empty", expiringCount: 0 };
     }
 
+    const { title, body } = formatReminderMessage({
+      withinDays: existing.withinDays,
+      items: expiring,
+      isTest: false,
+    });
+
+    let dispatch;
     try {
-      await this.webhookSender.validateUrl(webhookUrl);
+      dispatch = await this.webhookGateway.dispatch({
+        channel: existing.channel,
+        title,
+        body,
+        items: expiring,
+        isTest: false,
+        signal,
+      });
     } catch (err) {
       const safeError = redactString(
         err instanceof Error ? err.message : String(err),
       ).slice(0, 450);
+      const isSsrfBlocked = err instanceof AppError && err.code === "SSRF_BLOCKED";
       const backoff = computeFailureBackoff(currentDailyFails + 1);
       this.runInTx(() => {
         this.repo.recordDeliveryOutcome({
@@ -536,11 +558,14 @@ export class ReminderService {
         });
         this.audit.append({
           id: this.ids.nextId("aud"),
-          eventType: "webhook.ssrf_blocked",
+          eventType: isSsrfBlocked ? "webhook.ssrf_blocked" : "reminder.failed",
           actor: "system",
           entityType: "ReminderSettings",
-          entityId: existing.id,
+          entityId: null,
           payload: redact({
+            localDate,
+            channel: existing.channel,
+            expiringCount: expiring.length,
             error: safeError,
             dailyFailCount: backoff.dailyFailCount,
             nextRetryAt: backoff.nextRetryAt,
@@ -554,22 +579,6 @@ export class ReminderService {
         errorMessage: safeError,
       };
     }
-
-    const { title, body } = formatReminderMessage({
-      withinDays: existing.withinDays,
-      items: expiring,
-      isTest: false,
-    });
-
-    const dispatch = await this.webhookSender.send({
-      url: webhookUrl,
-      channel: existing.channel,
-      title,
-      body,
-      items: expiring,
-      authSecret: secrets?.authSecret ?? null,
-      isTest: false,
-    });
 
     if (dispatch.ok) {
       this.runInTx(() => {
@@ -587,7 +596,7 @@ export class ReminderService {
           eventType: "reminder.sent",
           actor: "system",
           entityType: "ReminderSettings",
-          entityId: existing.id,
+          entityId: null,
           payload: redact({
             localDate,
             channel: existing.channel,
@@ -618,7 +627,7 @@ export class ReminderService {
         eventType: "reminder.failed",
         actor: "system",
         entityType: "ReminderSettings",
-        entityId: existing.id,
+        entityId: null,
         payload: redact({
           localDate,
           channel: existing.channel,

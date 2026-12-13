@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import type {
   AuditEvent,
   ContextSummary,
@@ -15,6 +14,7 @@ import type {
   ReceiptImage,
   ReceiptSourceType,
   ReceiptStorageStats,
+  ReminderChannel,
   ReminderSettings,
   ShoppingListItem,
   UserProfile,
@@ -22,6 +22,7 @@ import type {
 } from "@agent-meal/protocol";
 import {
   AppError,
+  maskWebhookUrl,
   validateWebhookUrlSyntax,
   type AuditRepository,
   type Clock,
@@ -35,6 +36,7 @@ import {
   type ProfileRepository,
   type ReminderDeliveryOutcomePatch,
   type ReminderSettingsRepository,
+  type ReminderWebhookGateway,
   type SavedImageInfo,
   type SecretStore,
   type ShoppingListRepository,
@@ -42,8 +44,11 @@ import {
   type StoredWebhookSecrets,
   type TransactionManager,
   type VisionIntakeProvider,
+  type WebhookCredentialsPatch,
+  type WebhookCredentialsSummary,
   type WebhookDispatchRequest,
   type WebhookDispatchResult,
+  type WebhookExpiringItemSummary,
   type WebhookSecretStore,
   type WebhookSender,
 } from "@agent-meal/core";
@@ -74,12 +79,6 @@ export class SequentialIdGenerator implements IdGenerator {
   nextId(prefix = "id"): string {
     this.seq += 1;
     return `${prefix}_${String(this.seq).padStart(4, "0")}`;
-  }
-}
-
-export class RandomIdGenerator implements IdGenerator {
-  nextId(prefix = "id"): string {
-    return `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
   }
 }
 
@@ -832,7 +831,6 @@ export class InMemoryReminderSettingsRepository
 
   recordDeliveryOutcome(patch: ReminderDeliveryOutcomePatch): ReminderSettings {
     const base: ReminderSettings = this.db.reminderSettings ?? {
-      id: "default",
       enabled: false,
       channel: "generic_json",
       withinDays: 3,
@@ -891,6 +889,85 @@ export class FakeWebhookSender implements WebhookSender {
     await this.validateUrl(request.url);
     this.sentRequests.push(structuredClone(request));
     return { ...this.nextResult };
+  }
+}
+
+export class InMemoryReminderWebhookGateway implements ReminderWebhookGateway {
+  constructor(
+    private readonly secretStore: WebhookSecretStore,
+    private readonly sender: WebhookSender,
+  ) {}
+
+  private summarize(
+    webhookUrl: string | null | undefined,
+    authSecret: string | null | undefined,
+  ): WebhookCredentialsSummary {
+    const hasUrl = Boolean(webhookUrl && webhookUrl.trim().length > 0);
+    const hasAuthSecret = Boolean(authSecret && authSecret.trim().length > 0);
+    return {
+      webhookUrlConfigured: hasUrl,
+      webhookUrlMasked: hasUrl ? maskWebhookUrl(webhookUrl) : null,
+      authSecretConfigured: hasAuthSecret,
+    };
+  }
+
+  getSummary(): WebhookCredentialsSummary {
+    const secrets = this.secretStore.getWebhookSecrets();
+    return this.summarize(secrets?.webhookUrl, secrets?.authSecret);
+  }
+
+  async validateUrl(url: string): Promise<void> {
+    await this.sender.validateUrl(url);
+  }
+
+  updateCredentials(patch: WebhookCredentialsPatch): WebhookCredentialsSummary {
+    const existing = this.secretStore.getWebhookSecrets();
+    const nextWebhookUrl =
+      patch.webhookUrl !== undefined
+        ? patch.webhookUrl?.trim() || null
+        : (existing?.webhookUrl ?? null);
+    const nextAuthSecret =
+      patch.authSecret !== undefined
+        ? patch.authSecret?.trim() || null
+        : (existing?.authSecret ?? null);
+
+    this.secretStore.saveWebhookSecrets({
+      webhookUrl: nextWebhookUrl,
+      authSecret: nextAuthSecret,
+      updatedAt: patch.updatedAt,
+    });
+    return this.summarize(nextWebhookUrl, nextAuthSecret);
+  }
+
+  async dispatch(input: {
+    channel: ReminderChannel;
+    title: string;
+    body: string;
+    items: WebhookExpiringItemSummary[];
+    isTest: boolean;
+    signal?: AbortSignal;
+  }): Promise<WebhookDispatchResult> {
+    const secrets = this.secretStore.getWebhookSecrets();
+    const webhookUrl = secrets?.webhookUrl?.trim() ?? "";
+    if (!webhookUrl) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "尚未配置 Webhook 地址，请先保存后再发送提醒。",
+        statusCode: 400,
+        retryable: false,
+      });
+    }
+    await this.sender.validateUrl(webhookUrl);
+    return this.sender.send({
+      url: webhookUrl,
+      channel: input.channel,
+      title: input.title,
+      body: input.body,
+      items: input.items,
+      authSecret: secrets?.authSecret ?? null,
+      isTest: input.isTest,
+      signal: input.signal,
+    });
   }
 }
 

@@ -130,7 +130,6 @@ describe("Unified SqliteDatabase, SqliteControlRepository, and ScryptPasswordHas
       const repos2 = createTenantRepositories(sqlite, user2.id);
 
       repos1.reminderSettings.save({
-        id: "default",
         enabled: true,
         channel: "feishu",
         withinDays: 3,
@@ -145,7 +144,6 @@ describe("Unified SqliteDatabase, SqliteControlRepository, and ScryptPasswordHas
         updatedAt: "2026-12-06T00:00:00.000Z",
       });
       repos2.reminderSettings.save({
-        id: "default",
         enabled: true,
         channel: "feishu",
         withinDays: 3,
@@ -160,10 +158,42 @@ describe("Unified SqliteDatabase, SqliteControlRepository, and ScryptPasswordHas
         updatedAt: "2026-12-06T10:00:00.000Z",
       });
 
+      // Before 18:00 Asia/Shanghai (09:50Z = 17:50 CST) -> neither user is due
+      expect(repo.listDueReminderUserIds("2026-12-06T09:50:00.000Z")).toEqual(
+        [],
+      );
       expect(repo.listDueReminderUserIds("2026-12-06T10:10:00.000Z")).toEqual([
         user.id,
       ]);
       expect(repo.listDueReminderUserIds("2026-12-06T10:30:00.000Z")).toEqual([
+        user.id,
+        user2.id,
+      ]);
+
+      // Already sent today -> excluded for the rest of the local day
+      repos1.reminderSettings.recordDeliveryOutcome({
+        lastSentLocalDate: "2026-12-06",
+        lastAttemptAt: "2026-12-06T10:35:00.000Z",
+        lastStatus: "sent",
+        lastError: null,
+        nextRetryAt: null,
+        dailyFailCount: 0,
+        updatedAt: "2026-12-06T10:35:00.000Z",
+      });
+      // Reached daily retry cap (3) today -> excluded today, due again next day
+      repos2.reminderSettings.recordDeliveryOutcome({
+        lastAttemptAt: "2026-12-06T11:30:00.000Z",
+        lastStatus: "failed",
+        lastError: "503",
+        nextRetryAt: null,
+        dailyFailCount: 3,
+        updatedAt: "2026-12-06T11:30:00.000Z",
+      });
+      expect(repo.listDueReminderUserIds("2026-12-06T12:00:00.000Z")).toEqual(
+        [],
+      );
+      // Next local day at 18:05 Asia/Shanghai (10:05Z) -> both eligible again
+      expect(repo.listDueReminderUserIds("2026-12-07T10:05:00.000Z")).toEqual([
         user.id,
         user2.id,
       ]);

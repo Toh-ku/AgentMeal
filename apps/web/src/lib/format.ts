@@ -28,7 +28,7 @@ export const MEAL_SLOT_LABELS: Record<MealSlot, string> = {
   unspecified: "未指定餐次",
 };
 
-export const TOOL_LABELS: Record<string, string> = {
+const TOOL_LABELS: Record<string, string> = {
   inventory_search: "搜索库存",
   inventory_list_expiring: "查询临期食材",
   meal_log_recent: "查阅近期餐史",

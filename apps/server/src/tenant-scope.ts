@@ -32,6 +32,10 @@ import {
   PiContextSummarizer,
   PiVisionIntakeProvider,
   SAFE_USER_ID_REGEX,
+  SqliteAuditRepository,
+  SqliteInventoryRepository,
+  SqliteReminderSettingsRepository,
+  StoredWebhookGateway,
   type PiAgentRuntimeOptions,
   type SqliteDatabase,
 } from "@agent-meal/adapters";
@@ -87,12 +91,14 @@ export interface TenantScopeManagerOptions {
  */
 export class TenantScopeManager {
   private readonly imageStore: LocalImageStore;
+  private readonly webhookSender: WebhookSender;
   private readonly activeConversations = new Set<string>();
   private readonly idleWaiters: Array<() => void> = [];
   private inFlightRequests = 0;
 
   constructor(private readonly options: TenantScopeManagerOptions) {
     this.imageStore = new LocalImageStore(options.dataDir);
+    this.webhookSender = options.webhookSender ?? new HttpWebhookSender();
   }
 
   getInFlightCount(): number {
@@ -101,6 +107,48 @@ export class TenantScopeManager {
 
   getImageStore(): LocalImageStore {
     return this.imageStore;
+  }
+
+  createReminderService(userId: string): ReminderService {
+    assertSafeUserId(userId);
+    const { sqlite, clock, ids } = this.options;
+    const auditRepo = new SqliteAuditRepository(sqlite, userId);
+    const inventoryRepo = new SqliteInventoryRepository(sqlite, userId);
+    const reminderRepo = new SqliteReminderSettingsRepository(sqlite, userId);
+    const inventoryService = new InventoryService(
+      inventoryRepo,
+      auditRepo,
+      clock,
+      ids,
+      sqlite,
+    );
+    const webhookGateway = new StoredWebhookGateway(
+      this.options.createWebhookSecretStore(userId),
+      this.webhookSender,
+    );
+    return new ReminderService(
+      reminderRepo,
+      webhookGateway,
+      inventoryService,
+      auditRepo,
+      clock,
+      ids,
+      sqlite,
+    );
+  }
+
+  async withReminderService<T>(
+    userId: string,
+    fn: (reminderService: ReminderService) => Promise<T> | T,
+  ): Promise<T> {
+    const reminderService = this.createReminderService(userId);
+    this.inFlightRequests += 1;
+    try {
+      return await fn(reminderService);
+    } finally {
+      this.inFlightRequests = Math.max(0, this.inFlightRequests - 1);
+      this.notifyIdleIfZero();
+    }
   }
 
   createScope(userId: string): TenantScope {
@@ -130,13 +178,14 @@ export class TenantScopeManager {
       ids,
       sqlite,
     );
-    const webhookSender: WebhookSender =
-      this.options.webhookSender ?? new HttpWebhookSender();
+    const webhookGateway = new StoredWebhookGateway(
+      webhookSecretStore,
+      this.webhookSender,
+    );
     const reminderService = new ReminderService(
       repos.reminderSettings,
-      webhookSecretStore,
+      webhookGateway,
       inventoryService,
-      webhookSender,
       repos.audit,
       clock,
       ids,
