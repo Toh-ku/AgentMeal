@@ -29,11 +29,17 @@
 | 当你修改了 | 必须在同一次提交中同步更新 |
 | --- | --- |
 | 系统行为或对外契约 | 对应的 `docs/spec/` 规范页与 `packages/protocol` |
-| 架构边界、依赖方向或难以逆转的技术选型 | 新增一篇 ADR（`docs/adr/NNNN-*.md`）并更新 `docs/adr/README.md` |
+| 架构边界、依赖方向或难以逆转的技术选型 | 按最小原子原则新增 ADR（`docs/adr/NNNN-*.md`）并更新 `docs/adr/README.md` |
 | 用户可见或协议可见的行为 | `docs/spec/04-delivery.md` 中的 E2E 场景表及其对应测试 |
 | 某个未决问题背后的已验证事实 | `docs/spec/open-questions.md`（写明结论与验证证据） |
 | 实施计划的推进状态 | `docs/plans/README.md` 中对应行的状态 |
 | 对外使用方式、安装步骤或项目定位 | `README.md` |
+
+### ADR 编写原则
+
+- **最简最小原子决策：** 每篇 ADR 只聚焦**一个**独立、不可再分的关键决策，严禁将多个可独立采纳、拒绝或分阶段落地的主题打包进同一篇 ADR。
+- **边界正交、可独立评审：** 触及不同关注面或信任边界的改动必须拆分为多篇 ADR，并在元数据 `关联` 中声明依赖关系，确保单篇可独立 `Accepted`、`Rejected` 或 `Superseded`。
+- **直给结论、克制篇幅：** 遵循 `docs/adr/TEMPLATE.md` 固定四节，决策条款短句且可直接检验；具体分步改动写入 `docs/plans/`，不在 ADR 中堆砌实现细节。
 
 ### 代码与验证
 
