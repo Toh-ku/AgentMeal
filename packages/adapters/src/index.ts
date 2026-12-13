@@ -3,6 +3,8 @@ export * from "./sqlite/database.js";
 export * from "./sqlite/repositories.js";
 export * from "./sqlite/agent-repositories.js";
 export * from "./sqlite/shopping-reminder-repositories.js";
+export * from "./sqlite/secret-cipher.js";
+export * from "./sqlite/secret-repositories.js";
 export * from "./sqlite/tenant-repositories.js";
 export * from "./sqlite/control-repositories.js";
 export * from "./storage/local-image-store.js";

@@ -6,6 +6,7 @@ import {
 } from "@agent-meal/server";
 import type { UserAccount } from "@agent-meal/protocol";
 import type { AuditRepository } from "@agent-meal/core";
+import { TEST_SECRETS_MASTER_KEY } from "@agent-meal/fakes";
 
 export interface AuthenticatedTestServer {
   ctx: ServerAppContext;
@@ -21,7 +22,13 @@ export interface AuthenticatedTestServer {
 export async function createAuthenticatedServer(
   options: CreateServerAppOptions,
 ): Promise<AuthenticatedTestServer> {
-  const ctx = createServerApp(options);
+  const ctx = createServerApp({
+    ...options,
+    secretsMasterKey:
+      options.secretsMasterKey !== undefined
+        ? options.secretsMasterKey
+        : TEST_SECRETS_MASTER_KEY,
+  });
   await ctx.ready;
   const { user, sessionToken } = await ctx.authService.bootstrapAdmin({
     username: "test_admin",

@@ -881,16 +881,20 @@ export function ChatView({
               <div className="flex items-center gap-2.5">
                 <span className="h-2 w-2 shrink-0 rounded-full bg-warn" />
                 <span>
-                  尚未配置模型 API Key，请先在「画像与设置」填写 DeepSeek Key 后开始对话。
+                  {isAdmin
+                    ? "尚未配置共享模型服务，请前往「管理后台」完成模型配置后开始对话。"
+                    : "管理员尚未配置 AI 模型服务，请联系管理员在管理后台完成配置；本地库存与画像功能可正常使用。"}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={onGoToSettings}
-                className="btn btn-secondary btn-sm"
-              >
-                去配置
-              </button>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={onGoToSettings}
+                  className="btn btn-secondary btn-sm"
+                >
+                  去管理后台
+                </button>
+              ) : null}
             </div>
           ) : null}
 

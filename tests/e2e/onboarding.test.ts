@@ -7,6 +7,7 @@ import {
   FakeClock,
   FakeVisionIntakeProvider,
   SequentialIdGenerator,
+  TEST_SECRETS_MASTER_KEY,
 } from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
 import { extractCookiePair } from "./helpers/auth-client.js";
@@ -25,6 +26,7 @@ describe("E2E-ONBOARDING-PROFILE (ADR 0017)", () => {
     const clock = new FakeClock("2026-12-09T10:00:00.000Z");
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       visionProvider: new FakeVisionIntakeProvider(),
       clock,
       ids: new SequentialIdGenerator(),

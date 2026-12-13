@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServerApp } from "../src/app.js";
 
+const TEST_MASTER_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const backupScriptPath = path.resolve(
   currentDir,
@@ -30,20 +33,26 @@ describe("scripts/backup-data.mjs WAL-consistent hot backup", () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-bk-out-"));
     tempDirs.push(dataDir, outDir);
 
-    const ctx = createServerApp({ dataDir });
+    const ctx = createServerApp({
+      dataDir,
+      secretsMasterKey: TEST_MASTER_KEY,
+    });
     try {
       const { user } = await ctx.authService.bootstrapAdmin({
         username: "admin_backup",
         password: "AdminPassword123!",
       });
 
-      // Write shared secret (must NOT be copied by default)
+      // Write shared secret (encrypted in SQLite system_secrets, zero secrets.json files)
+      const sharedSecret = "sk-secret-encrypted-in-sqlite-9988";
       ctx.adminService.updateSharedProviderSettings(user, {
         provider: "deepseek",
         chatModel: "deepseek-chat",
         visionModel: "deepseek-flash",
-        apiKey: "sk-secret-never-backup-by-default",
+        apiKey: sharedSecret,
       });
+      expect(fs.existsSync(path.join(dataDir, "secrets.json"))).toBe(false);
+      expect(fs.existsSync(path.join(dataDir, "secrets"))).toBe(false);
 
       // Write tenant inventory data while keeping WAL handle open & active
       await ctx.tenantScope.withTenant(user.id, (tenant) => {
@@ -94,9 +103,21 @@ describe("scripts/backup-data.mjs WAL-consistent hot backup", () => {
           )
           .get(user.id) as { name: string; quantity: number } | undefined;
         expect(itemRow).toEqual({ name: "有机鸡蛋", quantity: 10 });
+
+        const secretRow = snap
+          .prepare("SELECT format, key_id, ciphertext FROM system_secrets WHERE id = 'default'")
+          .get() as { format: string; key_id: string; ciphertext: string } | undefined;
+        expect(secretRow?.format).toBe("v1:aes-256-gcm");
+        expect(secretRow?.ciphertext).toBeTruthy();
       } finally {
         snap.close();
       }
+
+      // Raw backed-up DB must never contain plaintext API key
+      const rawSnap = fs
+        .readFileSync(path.join(outDir, "agentmeal.db"))
+        .toString("latin1");
+      expect(rawSnap).not.toContain(sharedSecret);
     } finally {
       ctx.close();
     }

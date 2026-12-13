@@ -27,14 +27,18 @@ import {
   type ContextSummarizer,
   type IdGenerator,
   type QuotaReservation,
+  type StoredWebhookSecrets,
   type VisionIntakeProvider,
   type WebhookSender,
 } from "@agent-meal/core";
 import {
-  FileSecretStore,
   ScryptPasswordHasher,
+  SecretEnvelopeCipher,
+  SecretMemoryCache,
   SqliteControlRepository,
   SqliteDatabase,
+  SqliteSystemSecretStore,
+  SqliteUserWebhookSecretStore,
   detectImageMimeFromMagicBytes,
   type PiAgentRuntimeOptions,
 } from "@agent-meal/adapters";
@@ -82,6 +86,8 @@ export interface CreateServerAppOptions {
   jsonBodyLimitBytes?: number;
   uploadBodyLimitBytes?: number;
   receiptRetentionDays?: number | null;
+  secretsMasterKey?: string | null;
+  previousSecretsMasterKeys?: string | string[] | null;
   authRateLimit?: Partial<RateLimitConfig>;
   reminderTestRateLimit?: Partial<RateLimitConfig>;
   bootstrapAdmin?: { username: string; password: string };
@@ -106,6 +112,7 @@ export interface ServerAppContext {
   quotaService: QuotaService;
   adminService: AdminService;
   tenantScope: TenantScopeManager;
+  hasSecretsMasterKey: boolean;
   logSink: LogSink;
   ready: Promise<void>;
   runMaintenanceSweep: () => Promise<{
@@ -180,9 +187,15 @@ export function createServerApp(
   const controlRepo = new SqliteControlRepository(sqlite);
   const passwordHasher = new ScryptPasswordHasher();
 
-  const sharedSecretStore = new FileSecretStore(options.dataDir, {
+  const secretCipher = new SecretEnvelopeCipher({
+    masterKey: options.secretsMasterKey,
+    previousMasterKeys: options.previousSecretsMasterKeys,
+  });
+  const sharedSecretStore = new SqliteSystemSecretStore(sqlite, secretCipher, {
     allowEnvFallback: true,
   });
+  const userWebhookSecretCache =
+    new SecretMemoryCache<StoredWebhookSecrets | null>();
 
   const adminAuditAdapter: AuditRepository = {
     append: (event) => controlRepo.appendAdminAudit(event),
@@ -194,12 +207,20 @@ export function createServerApp(
     adminAuditAdapter,
     clock,
     ids,
+    sqlite,
   );
 
   const tenantScope = new TenantScopeManager({
     dataDir: options.dataDir,
     sqlite,
     sharedSecretStore,
+    createWebhookSecretStore: (userId) =>
+      new SqliteUserWebhookSecretStore(
+        sqlite,
+        userId,
+        secretCipher,
+        userWebhookSecretCache,
+      ),
     visionProvider: options.visionProvider,
     agentRuntime: options.agentRuntime,
     piStreamFn: options.piStreamFn,
@@ -233,10 +254,7 @@ export function createServerApp(
       });
     },
   });
-  const storageInspector = new SqliteTenantStorageInspector(
-    sqlite,
-    options.dataDir,
-  );
+  const storageInspector = new SqliteTenantStorageInspector(sqlite);
   const adminService = new AdminService(
     controlRepo,
     sqlite,
@@ -244,7 +262,9 @@ export function createServerApp(
     storageInspector,
     clock,
     ids,
-    undefined,
+    (disabledUserId) => {
+      userWebhookSecretCache.delete(disabledUserId);
+    },
     quotaService.timeZone,
   );
 
@@ -671,18 +691,18 @@ export function createServerApp(
     }
 
     const draft = await tenantScope.withTenant(user.id, async (tenant) => {
-      if (!options.visionProvider && !tenant.hasEffectiveApiKey()) {
+      if (!options.visionProvider && !tenant.hasSharedApiKey()) {
         throw new AppError({
           code: "VALIDATION_ERROR",
-          message: "未配置模型 API Key，请先在设置页配置或联系管理员配置共享密钥。",
+          message: "管理员尚未配置模型服务，请联系管理员在管理后台完成配置。",
           statusCode: 400,
         });
       }
 
-      let reservation: QuotaReservation | null = null;
-      if (!tenant.hasPersonalApiKey()) {
-        reservation = quotaService.reserveSharedQuota(user, "vision");
-      }
+      const reservation: QuotaReservation = quotaService.reserveSharedQuota(
+        user,
+        "vision",
+      );
 
       try {
         const created = await tenant.intakeService.createDraftFromImages({
@@ -690,7 +710,7 @@ export function createServerApp(
           sourceType: meta.sourceType,
           signal: c.req.raw.signal,
         });
-        if (created.status === "failed" && reservation) {
+        if (created.status === "failed") {
           quotaService.refundSharedQuota(reservation);
           logSink.write({
             level: "info",
@@ -703,17 +723,15 @@ export function createServerApp(
         }
         return created;
       } catch (err) {
-        if (reservation) {
-          quotaService.refundSharedQuota(reservation);
-          logSink.write({
-            level: "info",
-            timestamp: clock.now().toISOString(),
-            path: c.req.path,
-            code: "QUOTA_REFUNDED",
-            message: "小票识别上游失败或超时，已回滚本次共享视觉配额。",
-            details: { userId: user.id, kind: "vision" },
-          });
-        }
+        quotaService.refundSharedQuota(reservation);
+        logSink.write({
+          level: "info",
+          timestamp: clock.now().toISOString(),
+          path: c.req.path,
+          code: "QUOTA_REFUNDED",
+          message: "小票识别上游失败或超时，已回滚本次共享视觉配额。",
+          details: { userId: user.id, kind: "vision" },
+        });
         throw err;
       }
     });
@@ -947,18 +965,16 @@ export function createServerApp(
       if (
         !options.agentRuntime &&
         !options.piStreamFn &&
-        !tenant.hasEffectiveApiKey()
+        !tenant.hasSharedApiKey()
       ) {
         throw new AppError({
           code: "VALIDATION_ERROR",
-          message: "未配置模型 API Key，请先在设置页配置或联系管理员配置共享密钥。",
+          message: "管理员尚未配置模型服务，请联系管理员在管理后台完成配置。",
           statusCode: 400,
         });
       }
 
-      if (!tenant.hasPersonalApiKey()) {
-        reservation = quotaService.reserveSharedQuota(user, "chat");
-      }
+      reservation = quotaService.reserveSharedQuota(user, "chat");
     } catch (err) {
       lease.release();
       throw err;
@@ -1099,37 +1115,20 @@ export function createServerApp(
     return c.json(result);
   });
 
+  // Read-only model availability & quota status (ADR 0025: ordinary users never configure model keys)
   app.get("/api/v1/settings/provider", async (c) => {
     const user = c.get("user");
-    const settings = await tenantScope.withTenant(user.id, (tenant) => {
-      const personalView = tenant.personalProviderSettingsService.getView();
-      const hasSharedKey =
-        sharedProviderSettingsService.getView().apiKeyConfigured;
-      const quota = quotaService.getQuotaStatus({
-        user,
-        hasPersonalKey: tenant.hasPersonalApiKey(),
-        hasSharedKey,
-      });
-      return { ...personalView, quota };
+    const hasSharedKey = sharedProviderSettingsService.getView().apiKeyConfigured;
+    const quota = quotaService.getQuotaStatus({
+      user,
+      hasSharedKey,
     });
-    return c.json({ settings });
-  });
-
-  app.put("/api/v1/settings/provider", async (c) => {
-    const user = c.get("user");
-    const body = await c.req.json();
-    const settings = await tenantScope.withTenant(user.id, (tenant) => {
-      const personalView = tenant.personalProviderSettingsService.update(body);
-      const hasSharedKey =
-        sharedProviderSettingsService.getView().apiKeyConfigured;
-      const quota = quotaService.getQuotaStatus({
-        user,
-        hasPersonalKey: tenant.hasPersonalApiKey(),
-        hasSharedKey,
-      });
-      return { ...personalView, quota };
+    return c.json({
+      settings: {
+        configured: hasSharedKey,
+        quota,
+      },
     });
-    return c.json({ settings });
   });
 
   app.get("/api/v1/privacy/receipts", async (c) => {
@@ -1324,6 +1323,7 @@ export function createServerApp(
     quotaService,
     adminService,
     tenantScope,
+    hasSecretsMasterKey: secretCipher.hasCurrentMasterKey(),
     logSink,
     ready,
     runMaintenanceSweep,

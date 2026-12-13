@@ -523,11 +523,13 @@ describe("Single-DB SQLite multi-tenant isolation, PRAGMAs, and schema hardening
       "schema_migrations",
       "sessions",
       "shopping_list_items",
+      "system_secrets",
       "user_profiles",
+      "user_secrets",
       "users",
       "working_contexts",
     ]);
-    expect(tables).toHaveLength(21);
+    expect(tables).toHaveLength(23);
 
     expect(() => sqlite.runIncrementalVacuum(16)).not.toThrow();
   });

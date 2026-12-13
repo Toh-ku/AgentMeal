@@ -6,9 +6,9 @@ import type {
   Conversation,
   InviteCode,
   MealLog,
-  ProviderSettingsView,
   ReminderSettingsView,
   UserAccount,
+  UserModelStatusView,
 } from "@agent-meal/protocol";
 import { createFakePiStreamFn } from "@agent-meal/adapters";
 import {
@@ -17,6 +17,7 @@ import {
   FakeWebhookSender,
   SAMPLE_JPEG_BYTES,
   SequentialIdGenerator,
+  TEST_SECRETS_MASTER_KEY,
 } from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
 import { extractCookiePair } from "./helpers/auth-client.js";
@@ -105,6 +106,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
     ]);
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       piStreamFn: streamFn,
       clock,
       ids: new SequentialIdGenerator(),
@@ -187,6 +189,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
     ]);
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       piStreamFn: streamFn,
       clock: new FakeClock("2026-12-07T04:00:00.000Z"),
       ids: new SequentialIdGenerator(),
@@ -242,7 +245,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
       headers: { cookie: memberCookie },
     });
     const { settings } = (await settingsRes.json()) as {
-      settings: ProviderSettingsView;
+      settings: UserModelStatusView;
     };
     expect(settings.quota?.dailyChatUsed).toBe(1);
 
@@ -260,6 +263,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-http-"));
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       trustProxy: true,
       clock: new FakeClock("2026-12-07T04:00:00.000Z"),
       ids: new SequentialIdGenerator(),
@@ -379,6 +383,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
 
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       quotaTimeZone: "Asia/Shanghai",
       visionProvider: new FakeVisionIntakeProvider(async () => {
         throw new Error("VLM timeout");
@@ -401,7 +406,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
       const res = await ctx.app.request("/api/v1/settings/provider", {
         headers: { cookie: memberCookie },
       });
-      const body = (await res.json()) as { settings: ProviderSettingsView };
+      const body = (await res.json()) as { settings: UserModelStatusView };
       return body.settings.quota!;
     };
 
@@ -510,6 +515,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
     ]);
     const ctxA = createServerApp({
       dataDir: dataDirA,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       sseKeepaliveMs: 50,
       chatTimeoutMs: 5_000,
       piStreamFn: slowStreamA,
@@ -550,6 +556,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
     const { streamFn: hangingStreamB } = createFakePiStreamFn([{ hang: true }]);
     const ctxB = createServerApp({
       dataDir: dataDirB,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       chatTimeoutMs: 60,
       sseKeepaliveMs: 500,
       piStreamFn: hangingStreamB,
@@ -595,7 +602,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
       headers: { cookie: cookieB },
     });
     const { settings } = (await settingsB.json()) as {
-      settings: ProviderSettingsView;
+      settings: UserModelStatusView;
     };
     expect(settings.quota?.dailyChatUsed).toBe(0);
   });
@@ -607,6 +614,7 @@ describe("P0 Production Hardening E2E (ADR 0008-0010)", () => {
     const webhookSender = new FakeWebhookSender();
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       webhookSender,
       clock,
       ids: new SequentialIdGenerator(),

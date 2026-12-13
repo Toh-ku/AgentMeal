@@ -69,7 +69,7 @@ test.describe("Web UI First-Run Onboarding E2E (ADR 0017)", () => {
 
       // Admin sees non-blocking onboarding guide AND can still click Admin tab directly
       await expect(page.getByTestId("onboarding-guide")).toBeVisible();
-      await page.getByRole("button", { name: "管理后台" }).click();
+      await page.getByRole("button", { name: "管理后台", exact: true }).click();
       await page.locator("#invite-note").fill("Onboarding用户");
       await page.getByRole("button", { name: "生成邀请码" }).click();
       const codeEl = page.locator("code", { hasText: /^INV-/ }).first();

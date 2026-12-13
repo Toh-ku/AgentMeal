@@ -3,14 +3,19 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  FileSecretStore,
+  SecretEnvelopeCipher,
   SqliteControlRepository,
   SqliteDatabase,
+  SqliteSystemSecretStore,
+  SqliteUserWebhookSecretStore,
 } from "@agent-meal/adapters";
 import {
   SqliteTenantStorageInspector,
   TenantScopeManager,
 } from "../src/tenant-scope.js";
+
+const TEST_MASTER_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 const tempDirs: string[] = [];
 
@@ -52,17 +57,22 @@ describe("TenantScopeManager single-DB scoping and graceful drain", () => {
     const clock = { now: () => new Date("2026-12-07T00:00:00.000Z") };
     let seq = 0;
     const ids = { nextId: (prefix = "id") => `${prefix}_${++seq}` };
-    const sharedSecretStore = new FileSecretStore(dataDir, {
+    const cipher = new SecretEnvelopeCipher({
+      masterKey: TEST_MASTER_KEY,
+    });
+    const sharedSecretStore = new SqliteSystemSecretStore(sqlite, cipher, {
       allowEnvFallback: false,
     });
     const manager = new TenantScopeManager({
       dataDir,
       sqlite,
       sharedSecretStore,
+      createWebhookSecretStore: (userId) =>
+        new SqliteUserWebhookSecretStore(sqlite, userId, cipher),
       clock,
       ids,
     });
-    const inspector = new SqliteTenantStorageInspector(sqlite, dataDir);
+    const inspector = new SqliteTenantStorageInspector(sqlite);
     return { dataDir, sqlite, manager, inspector, userA, userB };
   }
 
@@ -90,22 +100,9 @@ describe("TenantScopeManager single-DB scoping and graceful drain", () => {
       expect(fs.existsSync(path.join(dataDir, "control.db"))).toBe(false);
       expect(fs.existsSync(path.join(dataDir, "agentmeal.db"))).toBe(true);
 
-      // Personal secret saved into flat secrets/<userId>.json (transitional until Plan 014)
-      leaseA.tenant.personalProviderSettingsService.update({
-        provider: "deepseek",
-        chatModel: "deepseek-chat",
-        visionModel: "deepseek-flash",
-        apiKey: "sk-personal-test-key-123456",
-      });
-      expect(fs.existsSync(path.join(dataDir, "users"))).toBe(false);
-      expect(inspector.inspectUser(userA)).toEqual({
-        storageBytes: 0,
-        hasPersonalApiKey: true,
-      });
-      expect(inspector.inspectUser(userB)).toEqual({
-        storageBytes: 0,
-        hasPersonalApiKey: false,
-      });
+      // Storage inspector reads SQLite receipt aggregation with zero disk scan
+      expect(inspector.inspectUser(userA)).toEqual({ storageBytes: 0 });
+      expect(inspector.inspectUser(userB)).toEqual({ storageBytes: 0 });
 
       // waitForIdle waits until all leases release
       expect(await manager.waitForIdle(20)).toBe(false);

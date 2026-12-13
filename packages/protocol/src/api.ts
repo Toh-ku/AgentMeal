@@ -189,11 +189,7 @@ export type UpdateProviderSettingsInput = z.infer<
   typeof UpdateProviderSettingsInputSchema
 >;
 
-export const QuotaSourceSchema = z.enum([
-  "personal_key",
-  "shared_quota",
-  "unconfigured",
-]);
+export const QuotaSourceSchema = z.enum(["shared_quota", "unconfigured"]);
 export type QuotaSource = z.infer<typeof QuotaSourceSchema>;
 
 export const QuotaStatusViewSchema = z.object({
@@ -206,6 +202,12 @@ export const QuotaStatusViewSchema = z.object({
   timezone: z.string().min(1),
 });
 export type QuotaStatusView = z.infer<typeof QuotaStatusViewSchema>;
+
+export const UserModelStatusViewSchema = z.object({
+  configured: z.boolean(),
+  quota: QuotaStatusViewSchema,
+});
+export type UserModelStatusView = z.infer<typeof UserModelStatusViewSchema>;
 
 export const ProviderSettingsViewSchema = z.object({
   provider: ProviderKindSchema,
@@ -279,7 +281,6 @@ export const AdminUserSummarySchema = UserAccountSchema.extend({
   storageBytes: z.number().int().min(0),
   todayChatUsed: z.number().int().min(0),
   todayVisionUsed: z.number().int().min(0),
-  hasPersonalApiKey: z.boolean(),
 });
 export type AdminUserSummary = z.infer<typeof AdminUserSummarySchema>;
 

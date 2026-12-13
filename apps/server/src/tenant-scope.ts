@@ -1,4 +1,3 @@
-import path from "node:path";
 import {
   AgentService,
   ContextCompactor,
@@ -10,7 +9,6 @@ import {
   MealLogService,
   PendingActionService,
   ProfileService,
-  ProviderSettingsService,
   ReminderService,
   ShoppingListService,
   type AgentRuntime,
@@ -20,15 +18,14 @@ import {
   type ContextSummarizer,
   type IdGenerator,
   type SecretStore,
-  type StoredProviderSettings,
   type TenantStorageInspector,
   type VisionIntakeProvider,
+  type WebhookSecretStore,
   type WebhookSender,
 } from "@agent-meal/core";
 import {
   assertSafeUserId,
   createTenantRepositories,
-  FileSecretStore,
   HttpWebhookSender,
   LocalImageStore,
   PiAgentRuntime,
@@ -41,50 +38,6 @@ import {
 
 export { SAFE_USER_ID_REGEX, assertSafeUserId };
 
-/**
- * Transitional per-user flat secret store path (`<DATA_DIR>/secrets/<userId>.json`)
- * used in Plan 013 so zero `<DATA_DIR>/users/<userId>/` directories are created
- * prior to Plan 014's encrypted DB secret tables (ADR 0022).
- */
-export function createPersonalSecretStore(
-  dataDir: string,
-  userId: string,
-): FileSecretStore {
-  assertSafeUserId(userId);
-  return new FileSecretStore(path.resolve(dataDir, "secrets"), {
-    fileName: `${userId}.json`,
-    allowEnvFallback: false,
-  });
-}
-
-/**
- * Resolves model credentials with personal BYOK precedence and admin shared fallback.
- * Writes are strictly isolated to the user's personal secret store.
- */
-class EffectiveSecretStore implements SecretStore {
-  constructor(
-    private readonly personalStore: FileSecretStore,
-    private readonly sharedStore: FileSecretStore,
-  ) {}
-
-  hasPersonalApiKey(): boolean {
-    const personal = this.personalStore.getProviderSettings();
-    return Boolean(personal?.apiKey && personal.apiKey.trim().length > 0);
-  }
-
-  getProviderSettings(): StoredProviderSettings | null {
-    const personal = this.personalStore.getProviderSettings();
-    if (personal?.apiKey && personal.apiKey.trim().length > 0) {
-      return personal;
-    }
-    return this.sharedStore.getProviderSettings();
-  }
-
-  saveProviderSettings(settings: StoredProviderSettings): void {
-    this.personalStore.saveProviderSettings(settings);
-  }
-}
-
 export interface TenantScope {
   readonly userId: string;
   readonly dbPath: string;
@@ -96,12 +49,10 @@ export interface TenantScope {
   readonly profileService: ProfileService;
   readonly mealLogService: MealLogService;
   readonly intakeService: IntakeService;
-  readonly personalProviderSettingsService: ProviderSettingsService;
   readonly conversationService: ConversationService;
   readonly pendingActionService: PendingActionService;
   readonly agentService: AgentService;
-  hasPersonalApiKey: () => boolean;
-  hasEffectiveApiKey: () => boolean;
+  hasSharedApiKey: () => boolean;
 }
 
 export interface TenantScopeLease {
@@ -112,7 +63,8 @@ export interface TenantScopeLease {
 export interface TenantScopeManagerOptions {
   dataDir: string;
   sqlite: SqliteDatabase;
-  sharedSecretStore: FileSecretStore;
+  sharedSecretStore: SecretStore;
+  createWebhookSecretStore: (userId: string) => WebhookSecretStore;
   visionProvider?: VisionIntakeProvider;
   agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
@@ -129,7 +81,8 @@ export interface TenantScopeManagerOptions {
 
 /**
  * Lightweight per-request tenant scope factory over the unified single SQLite
- * database and flat receipt image store (ADR 0021). Replaces TenantRuntimePool.
+ * database and flat receipt image store (ADR 0021 & ADR 0025).
+ * All tenants uniformly use the admin-configured shared model provider.
  */
 export class TenantScopeManager {
   private readonly imageStore: LocalImageStore;
@@ -147,21 +100,14 @@ export class TenantScopeManager {
 
   createScope(userId: string): TenantScope {
     assertSafeUserId(userId);
-    const { sqlite, clock, ids } = this.options;
+    const { sqlite, clock, ids, sharedSecretStore } = this.options;
     const repos = createTenantRepositories(sqlite, userId);
 
-    const personalSecretStore = createPersonalSecretStore(
-      this.options.dataDir,
-      userId,
-    );
-    const effectiveSecretStore = new EffectiveSecretStore(
-      personalSecretStore,
-      this.options.sharedSecretStore,
-    );
+    const webhookSecretStore = this.options.createWebhookSecretStore(userId);
 
     const visionProvider =
       this.options.visionProvider ??
-      new PiVisionIntakeProvider(effectiveSecretStore, {
+      new PiVisionIntakeProvider(sharedSecretStore, {
         visionTimeoutMs: this.options.visionTimeoutMs,
       });
 
@@ -183,7 +129,7 @@ export class TenantScopeManager {
       this.options.webhookSender ?? new HttpWebhookSender();
     const reminderService = new ReminderService(
       repos.reminderSettings,
-      personalSecretStore,
+      webhookSecretStore,
       inventoryService,
       webhookSender,
       repos.audit,
@@ -216,12 +162,6 @@ export class TenantScopeManager {
       ids,
       shoppingListService,
     );
-    const personalProviderSettingsService = new ProviderSettingsService(
-      personalSecretStore,
-      repos.audit,
-      clock,
-      ids,
-    );
     const conversationService = new ConversationService(
       repos.conversations,
       repos.pendingActions,
@@ -247,7 +187,7 @@ export class TenantScopeManager {
       this.options.contextSummarizer ??
       (this.options.summarizerStreamFn || !this.options.piStreamFn
         ? new FallbackContextSummarizer(
-            new PiContextSummarizer(effectiveSecretStore, {
+            new PiContextSummarizer(sharedSecretStore, {
               streamFn: this.options.summarizerStreamFn,
               timeoutMs: this.options.summarizerTimeoutMs,
             }),
@@ -265,7 +205,7 @@ export class TenantScopeManager {
     const agentRuntime: AgentRuntime =
       this.options.agentRuntime ??
       new PiAgentRuntime({
-        secretStore: effectiveSecretStore,
+        secretStore: sharedSecretStore,
         streamFn: this.options.piStreamFn,
         chatTimeoutMs: this.options.chatTimeoutMs,
         audit: repos.audit,
@@ -302,13 +242,11 @@ export class TenantScopeManager {
       profileService,
       mealLogService,
       intakeService,
-      personalProviderSettingsService,
       conversationService,
       pendingActionService,
       agentService,
-      hasPersonalApiKey: () => effectiveSecretStore.hasPersonalApiKey(),
-      hasEffectiveApiKey: () => {
-        const eff = effectiveSecretStore.getProviderSettings();
+      hasSharedApiKey: () => {
+        const eff = sharedSecretStore.getProviderSettings();
         return Boolean(
           (eff?.apiKey && eff.apiKey.trim().length > 0) ||
             (eff?.visionApiKey && eff.visionApiKey.trim().length > 0),
@@ -380,15 +318,9 @@ export class TenantScopeManager {
 }
 
 export class SqliteTenantStorageInspector implements TenantStorageInspector {
-  constructor(
-    private readonly sqlite: SqliteDatabase,
-    private readonly dataDir: string,
-  ) {}
+  constructor(private readonly sqlite: SqliteDatabase) {}
 
-  inspectUser(userId: string): {
-    storageBytes: number;
-    hasPersonalApiKey: boolean;
-  } {
+  inspectUser(userId: string): { storageBytes: number } {
     assertSafeUserId(userId);
     const row = this.sqlite
       .prepareCached(
@@ -397,15 +329,8 @@ export class SqliteTenantStorageInspector implements TenantStorageInspector {
          WHERE user_id = ? AND purged_at IS NULL`,
       )
       .get(userId) as { total_bytes: number } | undefined;
-    const storageBytes = Number(row?.total_bytes ?? 0);
-
-    const personalStore = createPersonalSecretStore(this.dataDir, userId);
-    const stored = personalStore.getProviderSettings();
     return {
-      storageBytes,
-      hasPersonalApiKey: Boolean(
-        stored?.apiKey && stored.apiKey.trim().length > 0,
-      ),
+      storageBytes: Number(row?.total_bytes ?? 0),
     };
   }
 }

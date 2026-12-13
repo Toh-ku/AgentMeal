@@ -22,6 +22,7 @@ import {
   FakeWebhookSender,
   SAMPLE_JPEG_BYTES,
   SequentialIdGenerator,
+  TEST_SECRETS_MASTER_KEY,
 } from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
 import { extractCookiePair } from "./helpers/auth-client.js";
@@ -40,6 +41,7 @@ describe("E2E-MULTI-USER-ISOLATION & E2E-SINGLE-DB-TENANT-ISOLATION", () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-iso-"));
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       visionProvider: new FakeVisionIntakeProvider(),
       clock: new FakeClock("2026-12-06T10:00:00.000Z"),
       ids: new SequentialIdGenerator(),
@@ -199,6 +201,7 @@ describe("E2E-MULTI-USER-ISOLATION & E2E-SINGLE-DB-TENANT-ISOLATION", () => {
 
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       visionProvider: new FakeVisionIntakeProvider(),
       webhookSender: new FakeWebhookSender(),
       piStreamFn: streamFn,

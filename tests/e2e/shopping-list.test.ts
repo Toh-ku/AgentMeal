@@ -14,6 +14,7 @@ import {
   FakeVisionIntakeProvider,
   SAMPLE_PNG_BYTES,
   SequentialIdGenerator,
+  TEST_SECRETS_MASTER_KEY,
 } from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
 import { extractCookiePair } from "./helpers/auth-client.js";
@@ -111,6 +112,7 @@ describe("E2E-SHOPPING-LIST-RECONCILE (ADR 0019)", () => {
 
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       visionProvider: new FakeVisionIntakeProvider(),
       piStreamFn: streamFn,
       clock,

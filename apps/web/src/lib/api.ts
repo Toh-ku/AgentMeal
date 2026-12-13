@@ -44,6 +44,7 @@ import {
   type UpdateReminderSettingsInput,
   type UpdateShoppingListItemInput,
   type UpdateUserProfileInput,
+  type UserModelStatusView,
   type UserProfile,
   type WorkingContext,
 } from "@agent-meal/protocol";
@@ -563,23 +564,9 @@ export const api = {
     );
   },
 
-  async getProviderSettings(): Promise<ProviderSettingsView> {
-    const res = await requestJson<{ settings: ProviderSettingsView }>(
+  async getProviderSettings(): Promise<UserModelStatusView> {
+    const res = await requestJson<{ settings: UserModelStatusView }>(
       "/api/v1/settings/provider",
-    );
-    return res.settings;
-  },
-
-  async updateProviderSettings(
-    input: UpdateProviderSettingsInput,
-  ): Promise<ProviderSettingsView> {
-    const res = await requestJson<{ settings: ProviderSettingsView }>(
-      "/api/v1/settings/provider",
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
     );
     return res.settings;
   },

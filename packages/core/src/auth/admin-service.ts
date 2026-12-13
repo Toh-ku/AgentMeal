@@ -194,7 +194,6 @@ export class AdminService {
         storageBytes: storage.storageBytes,
         todayChatUsed: usage?.chatCount ?? 0,
         todayVisionUsed: usage?.visionCount ?? 0,
-        hasPersonalApiKey: storage.hasPersonalApiKey,
       };
     });
   }
@@ -273,7 +272,6 @@ export class AdminService {
       storageBytes: storage.storageBytes,
       todayChatUsed: usage.chatCount,
       todayVisionUsed: usage.visionCount,
-      hasPersonalApiKey: storage.hasPersonalApiKey,
     };
   }
 

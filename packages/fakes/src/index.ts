@@ -880,3 +880,9 @@ export class FakeWebhookSender implements WebhookSender {
     return { ...this.nextResult };
   }
 }
+
+export const TEST_SECRETS_MASTER_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+export const TEST_SECRETS_MASTER_KEY_V2 =
+  "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";

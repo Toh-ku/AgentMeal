@@ -370,6 +370,5 @@ export interface PasswordHasher {
 export interface TenantStorageInspector {
   inspectUser(userId: string): {
     storageBytes: number;
-    hasPersonalApiKey: boolean;
   };
 }

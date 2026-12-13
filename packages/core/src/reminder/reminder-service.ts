@@ -277,18 +277,11 @@ export class ReminderService {
       });
     }
 
-    if (
+    const shouldWriteSecrets =
       input.webhookUrl !== undefined ||
       input.clearWebhookUrl ||
       input.authSecret !== undefined ||
-      input.clearAuthSecret
-    ) {
-      this.secretStore.saveWebhookSecrets({
-        webhookUrl: nextWebhookUrl,
-        authSecret: nextAuthSecret,
-        updatedAt: nowIso,
-      });
-    }
+      input.clearAuthSecret;
 
     const saved = this.runInTx(() => {
       const latest = this.getOrDefault();
@@ -323,6 +316,15 @@ export class ReminderService {
         }),
         createdAt: nowIso,
       });
+
+      if (shouldWriteSecrets) {
+        this.secretStore.saveWebhookSecrets({
+          webhookUrl: nextWebhookUrl,
+          authSecret: nextAuthSecret,
+          updatedAt: nowIso,
+        });
+      }
+
       return row;
     });
 

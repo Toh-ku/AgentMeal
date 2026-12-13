@@ -12,6 +12,7 @@ import {
   FakeVisionIntakeProvider,
   FakeWebhookSender,
   SequentialIdGenerator,
+  TEST_SECRETS_MASTER_KEY,
 } from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
 import { extractCookiePair } from "./helpers/auth-client.js";
@@ -48,6 +49,7 @@ describe("E2E-EXPIRING-WEBHOOK-REMINDER & E2E-WEBHOOK-SSRF-BLOCK (ADR 0020)", ()
 
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       visionProvider: new FakeVisionIntakeProvider(),
       webhookSender,
       reminderTestRateLimit: { maxRequests: 2, windowMs: 60_000 },
@@ -189,6 +191,7 @@ describe("E2E-EXPIRING-WEBHOOK-REMINDER & E2E-WEBHOOK-SSRF-BLOCK (ADR 0020)", ()
 
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       visionProvider: new FakeVisionIntakeProvider(),
       webhookSender: guardedSender,
       clock: new FakeClock("2026-12-11T10:00:00.000Z"),

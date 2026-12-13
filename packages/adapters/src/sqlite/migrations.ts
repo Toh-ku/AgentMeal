@@ -374,4 +374,33 @@ CREATE TABLE IF NOT EXISTS audit_events (
 CREATE INDEX IF NOT EXISTS idx_audit_events_user_created_at ON audit_events(user_id, created_at DESC);
 `,
   },
+  {
+    version: "0002_encrypted_secret_tables",
+    sql: `
+-- ============================================================================
+-- Encrypted Secret Envelope Tables (2) — ADR 0022 & ADR 0025
+-- Plaintext API keys, webhook URLs, and webhook secrets MUST NEVER be stored.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS system_secrets (
+  id TEXT PRIMARY KEY CHECK (id = 'default'),
+  key_id TEXT NOT NULL,
+  format TEXT NOT NULL CHECK (format = 'v1:aes-256-gcm'),
+  iv TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  ciphertext TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_secrets (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  key_id TEXT NOT NULL,
+  format TEXT NOT NULL CHECK (format = 'v1:aes-256-gcm'),
+  iv TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  ciphertext TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`,
+  },
 ];

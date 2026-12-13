@@ -247,7 +247,6 @@ describe("@agent-meal/protocol schemas", () => {
       storageBytes: 4096,
       todayChatUsed: 2,
       todayVisionUsed: 1,
-      hasPersonalApiKey: false,
     });
     expect(userSummary.storageBytes).toBe(4096);
 

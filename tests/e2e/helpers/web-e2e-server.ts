@@ -10,6 +10,7 @@ import {
   FakeVisionIntakeProvider,
   FakeWebhookSender,
   SequentialIdGenerator,
+  TEST_SECRETS_MASTER_KEY,
 } from "../../../packages/fakes/src/index.js";
 import {
   createServerApp,
@@ -198,6 +199,7 @@ async function main() {
   const ctx = createServerApp({
     dataDir,
     webDistDir,
+    secretsMasterKey: TEST_SECRETS_MASTER_KEY,
     bootstrapAdmin: skipBootstrap
       ? undefined
       : {

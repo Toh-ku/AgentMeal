@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type {
   Conversation,
   InviteCode,
-  ProviderSettingsView,
   UserAccount,
+  UserModelStatusView,
 } from "@agent-meal/protocol";
 import { createFakePiStreamFn } from "@agent-meal/adapters";
 import {
@@ -14,6 +14,7 @@ import {
   FakeVisionIntakeProvider,
   SAMPLE_JPEG_BYTES,
   SequentialIdGenerator,
+  TEST_SECRETS_MASTER_KEY,
 } from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
 import { extractCookiePair } from "./helpers/auth-client.js";
@@ -28,10 +29,9 @@ afterEach(() => {
 });
 
 describe("E2E-INVITE-AUTH-QUOTA", () => {
-  it("enforces invite registration, login rate limiting, HTTPS Secure cookies under trustProxy, daily shared quota, BYOK override, and zero shared-key exposure", async () => {
+  it("enforces invite registration, login rate limiting, HTTPS Secure cookies under trustProxy, unified shared quota, removed user BYOK write endpoint, and zero shared-key exposure", async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-quota-"));
     const adminSharedSecret = "sk-admin-shared-secret-99887766";
-    const userPersonalSecret = "sk-user-personal-byok-11223344";
 
     const { streamFn } = createFakePiStreamFn((_, idx) => ({
       text: `推荐回复 #${idx + 1}`,
@@ -39,6 +39,7 @@ describe("E2E-INVITE-AUTH-QUOTA", () => {
 
     const ctx = createServerApp({
       dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       trustProxy: true,
       authRateLimit: { windowMs: 60_000, maxRequests: 3 },
       visionProvider: new FakeVisionIntakeProvider(),
@@ -132,19 +133,34 @@ describe("E2E-INVITE-AUTH-QUOTA", () => {
       body: JSON.stringify({ dailyChatQuota: 1, dailyVisionQuota: 1 }),
     });
 
-    // Regular user's /settings/provider shows shared_quota and ZERO admin secret/mask!
+    // Regular user's /settings/provider is read-only: returns configured + quota and ZERO admin secret/mask/provider config
     const settingsRes = await ctx.app.request("/api/v1/settings/provider", {
       headers: { cookie: memberCookie },
     });
+    expect(settingsRes.status).toBe(200);
     const settingsText = await settingsRes.text();
     expect(settingsText).not.toContain(adminSharedSecret);
     expect(settingsText).not.toContain("7766");
+    expect(settingsText).not.toContain("deepseek");
     const parsedSettings = JSON.parse(settingsText) as {
-      settings: ProviderSettingsView;
+      settings: UserModelStatusView;
     };
-    expect(parsedSettings.settings.apiKeyConfigured).toBe(false);
-    expect(parsedSettings.settings.quota?.source).toBe("shared_quota");
-    expect(parsedSettings.settings.quota?.dailyChatLimit).toBe(1);
+    expect(parsedSettings.settings.configured).toBe(true);
+    expect(parsedSettings.settings.quota.source).toBe("shared_quota");
+    expect(parsedSettings.settings.quota.dailyChatLimit).toBe(1);
+
+    // ADR 0025: ordinary user cannot PUT /api/v1/settings/provider anymore
+    const removedPut = await ctx.app.request("/api/v1/settings/provider", {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie: memberCookie },
+      body: JSON.stringify({
+        provider: "deepseek",
+        chatModel: "deepseek-chat",
+        visionModel: "deepseek-flash",
+        apiKey: "sk-user-byok-should-not-exist",
+      }),
+    });
+    expect(removedPut.status).toBe(404);
 
     // 1st chat consumes shared quota (1/1)
     const convRes = await ctx.app.request("/api/v1/conversations", {
@@ -169,7 +185,7 @@ describe("E2E-INVITE-AUTH-QUOTA", () => {
       true,
     );
 
-    // 2nd chat exceeds daily shared quota -> 429 QUOTA_EXCEEDED
+    // 2nd chat exceeds daily shared quota -> 429 QUOTA_EXCEEDED (guides contacting admin, never mentions BYOK)
     const chat2 = await ctx.app.request(
       `/api/v1/conversations/${conversation.id}/messages`,
       {
@@ -179,9 +195,11 @@ describe("E2E-INVITE-AUTH-QUOTA", () => {
       },
     );
     expect(chat2.status).toBe(429);
-    expect(await chat2.json()).toMatchObject({
-      error: { code: "QUOTA_EXCEEDED" },
-    });
+    const quotaErr = (await chat2.json()) as {
+      error: { code: string; message: string };
+    };
+    expect(quotaErr.error.code).toBe("QUOTA_EXCEEDED");
+    expect(quotaErr.error.message).toContain("联系管理员");
 
     // Local inventory CRUD remains 100% available even when shared AI quota is exhausted!
     const invCreate = await ctx.app.request("/api/v1/inventory", {
@@ -196,30 +214,20 @@ describe("E2E-INVITE-AUTH-QUOTA", () => {
     });
     expect(invCreate.status).toBe(201);
 
-    // Member configures personal BYOK key -> bypasses shared quota!
-    const byokPut = await ctx.app.request("/api/v1/settings/provider", {
-      method: "PUT",
-      headers: { "content-type": "application/json", cookie: memberCookie },
-      body: JSON.stringify({
-        provider: "deepseek",
-        chatModel: "deepseek-chat",
-        visionModel: "deepseek-flash",
-        apiKey: userPersonalSecret,
-      }),
+    // Admin increases member's daily quota -> member immediately regains chat & vision access
+    const raiseRes = await ctx.app.request(`/api/v1/admin/users/${member.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ dailyChatQuota: 5, dailyVisionQuota: 2 }),
     });
-    expect(byokPut.status).toBe(200);
-    const byokJson = (await byokPut.json()) as {
-      settings: ProviderSettingsView;
-    };
-    expect(byokJson.settings.quota?.source).toBe("personal_key");
+    expect(raiseRes.status).toBe(200);
 
-    // Chat and vision now succeed without consuming shared quota
     const chat3 = await ctx.app.request(
       `/api/v1/conversations/${conversation.id}/messages`,
       {
         method: "POST",
         headers: { "content-type": "application/json", cookie: memberCookie },
-        body: JSON.stringify({ content: "用个人 Key 继续聊" }),
+        body: JSON.stringify({ content: "提额后继续聊" }),
       },
     );
     expect(chat3.status).toBe(200);
@@ -238,13 +246,13 @@ describe("E2E-INVITE-AUTH-QUOTA", () => {
     );
     expect(visionRes.status).toBe(201);
 
-    // Verify shared vision usage remained 0 (BYOK bypassed shared quota)
     const afterSettings = (await (
       await ctx.app.request("/api/v1/settings/provider", {
         headers: { cookie: memberCookie },
       })
-    ).json()) as { settings: ProviderSettingsView };
-    expect(afterSettings.settings.quota?.dailyVisionUsed).toBe(0);
+    ).json()) as { settings: UserModelStatusView };
+    expect(afterSettings.settings.quota.dailyChatUsed).toBe(2);
+    expect(afterSettings.settings.quota.dailyVisionUsed).toBe(1);
 
     // Brute-force login from same CF-Connecting-IP triggers 429 RATE_LIMITED
     for (let i = 0; i < 3; i += 1) {

@@ -6,7 +6,7 @@ import type {
   ContextSummary,
   Conversation,
   IntakeDraft,
-  ProviderSettingsView,
+  UserModelStatusView,
 } from "@agent-meal/protocol";
 import { createFakePiStreamFn } from "@agent-meal/adapters";
 import {
@@ -109,7 +109,7 @@ describe("P1 Quality & Ops Governance E2E (ADR 0011-0013)", () => {
     // Compaction did NOT consume any extra chat quota (2 chat turns => 2 used)
     const settingsRes = await ctx.request("/api/v1/settings/provider");
     const { settings } = (await settingsRes.json()) as {
-      settings: ProviderSettingsView;
+      settings: UserModelStatusView;
     };
     expect(settings.quota?.dailyChatUsed).toBe(2);
 

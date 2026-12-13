@@ -84,17 +84,17 @@ test.describe("Web UI Multi-User & Admin Browser E2E", () => {
 
       await expect(page.getByText("本地服务已连接")).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "管理后台" }),
+        page.getByRole("button", { name: "管理后台", exact: true }),
       ).toBeVisible();
 
       // 2. Admin configures shared DeepSeek key & creates 1-use invite code
-      await page.getByRole("button", { name: "管理后台" }).click();
+      await page.getByRole("button", { name: "管理后台", exact: true }).click();
       await expect(page.getByText("管理员轻运维后台")).toBeVisible();
 
       await page.locator("#admin-shared-api-key").fill("sk-admin-shared-e2e-8899");
       await page.getByRole("button", { name: "保存共享配置" }).click();
       await expect(
-        page.getByText("管理员共享模型配置已安全保存至 secrets.json"),
+        page.getByText("管理员共享模型配置已加密保存"),
       ).toBeVisible();
 
       await page.locator("#invite-note").fill("E2E亲友");
@@ -121,7 +121,9 @@ test.describe("Web UI Multi-User & Admin Browser E2E", () => {
       await expect(page.getByText("本地服务已连接")).toBeVisible();
       // Invite query param cleaned from URL, and regular user cannot see Admin tab
       expect(page.url()).not.toContain("invite=");
-      await expect(page.getByRole("button", { name: "管理后台" })).toBeHidden();
+      await expect(
+        page.getByRole("button", { name: "管理后台", exact: true }),
+      ).toBeHidden();
 
       // 4. Regular user checks shared quota & confirms zero admin key/mask exposure
       await page.getByRole("button", { name: "画像与设置" }).click();
@@ -133,6 +135,8 @@ test.describe("Web UI Multi-User & Admin Browser E2E", () => {
       const settingsBodyText = await page.locator("main").innerText();
       expect(settingsBodyText).not.toContain("8899");
       expect(settingsBodyText).not.toContain("sk-admin-shared");
+      // ADR 0025: ordinary users have no personal API key input form
+      await expect(page.locator("#section-provider input")).toHaveCount(0);
 
       // 5. Regular user uploads receipt (consumes 1 vision quota) & chats (consumes 1 chat quota)
       await page.getByRole("button", { name: "食材库存" }).click();

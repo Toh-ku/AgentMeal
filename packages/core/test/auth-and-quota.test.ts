@@ -42,7 +42,7 @@ describe("AuthService, QuotaService, and AdminService", () => {
       controlDb,
       sharedProviderSettings,
       {
-        inspectUser: () => ({ storageBytes: 2048, hasPersonalApiKey: false }),
+        inspectUser: () => ({ storageBytes: 2048 }),
       },
       clock,
       ids,
@@ -156,7 +156,6 @@ describe("AuthService, QuotaService, and AdminService", () => {
 
     const statusToday = quota.getQuotaStatus({
       user: updatedBob,
-      hasPersonalKey: false,
       hasSharedKey: true,
     });
     expect(statusToday.dailyChatUsed).toBe(2);

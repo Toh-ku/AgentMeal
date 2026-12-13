@@ -55,6 +55,11 @@ const httpServer = serve(
         "[首次启动] 尚未初始化管理员账号，请在浏览器打开首页完成管理员创建，或通过 AGENTMEAL_ADMIN_USERNAME / AGENTMEAL_ADMIN_PASSWORD 环境变量自动初始化。",
       );
     }
+    if (!server.hasSecretsMasterKey) {
+      console.warn(
+        "[安全提示] 未配置 AGENTMEAL_SECRETS_MASTER_KEY，写入管理员模型配置或用户 Webhook 凭据将被安全拒绝。请执行 `node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"` 生成 64 位十六进制主密钥并写入环境变量。",
+      );
+    }
   },
 );
 

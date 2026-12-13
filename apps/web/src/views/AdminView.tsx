@@ -141,7 +141,7 @@ export function AdminView({
       setSharedApiKey("");
       onSharedSettingsUpdated();
       await loadAll();
-      showToast("管理员共享模型配置已安全保存至 secrets.json");
+      showToast("管理员共享模型配置已加密保存");
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "保存共享模型配置失败。",
@@ -351,10 +351,10 @@ export function AdminView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="section-title">
-                  管理员共享模型 Key（供未填个人 Key 的受邀用户使用）
+                  管理员共享模型配置（全站统一模型源）
                 </h3>
                 <p className="section-desc">
-                  写入主机根目录 secrets.json（权限 0600），普通用户完全不可见。
+                  以 AES-256-GCM 加密存储于数据库 system_secrets 表，供全部受邀用户使用，普通用户无须且无法查看或配置 API Key。
                 </p>
               </div>
               <span
@@ -650,9 +650,6 @@ export function AdminView({
                         >
                           {u.status === "active" ? "正常" : "已禁用"}
                         </span>
-                        {u.hasPersonalApiKey ? (
-                          <span className="badge badge-info">个人 BYOK</span>
-                        ) : null}
                       </div>
                       <p className="text-[11px] text-ink-3 tabular-nums">
                         目录占用：{formatBytes(u.storageBytes)} · 今日共享消耗：对话{" "}

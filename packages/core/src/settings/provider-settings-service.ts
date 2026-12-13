@@ -9,6 +9,7 @@ import type {
   IdGenerator,
   SecretStore,
   StoredProviderSettings,
+  TransactionManager,
 } from "../ports/index.js";
 import { maskSecret, redact } from "../security/redact.js";
 
@@ -30,7 +31,12 @@ export class ProviderSettingsService {
     private readonly audit: AuditRepository,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly tx?: TransactionManager,
   ) {}
+
+  private runInTx<T>(fn: () => T): T {
+    return this.tx ? this.tx.runInTransaction(fn) : fn();
+  }
 
   getView(): ProviderSettingsView {
     const stored = this.secretStore.getProviderSettings() ?? DEFAULT_SETTINGS;
@@ -68,22 +74,24 @@ export class ProviderSettingsService {
       updatedAt: nowIso,
     };
 
-    this.secretStore.saveProviderSettings(next);
+    this.runInTx(() => {
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "settings.provider_updated",
+        actor: "user",
+        entityType: "ProviderSettings",
+        entityId: "default",
+        payload: redact({
+          provider: next.provider,
+          chatModel: next.chatModel,
+          visionModel: next.visionModel,
+          apiKey: next.apiKey,
+          visionApiKey: next.visionApiKey,
+        }),
+        createdAt: nowIso,
+      });
 
-    this.audit.append({
-      id: this.ids.nextId("aud"),
-      eventType: "settings.provider_updated",
-      actor: "user",
-      entityType: "ProviderSettings",
-      entityId: "default",
-      payload: redact({
-        provider: next.provider,
-        chatModel: next.chatModel,
-        visionModel: next.visionModel,
-        apiKey: next.apiKey,
-        visionApiKey: next.visionApiKey,
-      }),
-      createdAt: nowIso,
+      this.secretStore.saveProviderSettings(next);
     });
 
     return this.toView(next);

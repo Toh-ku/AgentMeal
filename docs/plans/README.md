@@ -50,5 +50,5 @@
 | [011](011-atomic-meal-adopt-composite-action-and-batch-confirm.md) | 落地「就做这道菜」单事务复合动作 meal_adopt 与多卡批量确认 | M8 | M | ADR 0016, plan 010 | DONE |
 | [012](012-shopping-list-reconciliation-and-expiring-webhook.md) | 落地采购清单自动核销联动与临期 Webhook 轻推送（含 SSRF 防护） | M10 | L | ADR 0019, ADR 0020, 基线 0.4.0 | DONE |
 | [013](013-single-sqlite-database-flat-storage-and-schema-hardening.md) | 落地单一 SQLite 数据库、扁平化附件存储与约束/查询/认证加固 | M11 | L | ADR 0021, ADR 0023, 基线 0.5.0 | DONE |
-| [014](014-encrypted-secret-tables-and-master-key-rotation.md) | 移除普通用户 BYOK 并落地敏感密钥强制信封加密入库与主密钥轮换 | M11 | M | ADR 0022, ADR 0025, 基线 0.5.1, plan 013 | TODO |
+| [014](014-encrypted-secret-tables-and-master-key-rotation.md) | 移除普通用户 BYOK 并落地敏感密钥强制信封加密入库与主密钥轮换 | M11 | M | ADR 0022, ADR 0025, 基线 0.5.1, plan 013 | DONE |
 | [015](015-consistent-backup-restore-orphan-cleanup-and-legacy-migration.md) | 落地一致性热备恢复、孤儿原图/配额治理与 v0.4 存量合库升级 | M11 | M | ADR 0024, plan 013, plan 014 | TODO |

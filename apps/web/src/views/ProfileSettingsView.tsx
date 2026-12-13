@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   KeyRound,
   Loader2,
   Plus,
@@ -20,11 +18,10 @@ import type {
   MealLog,
   MealSlot,
   PantryStaple,
-  ProviderKind,
-  ProviderSettingsView,
   ReceiptStorageStats,
   ReminderChannel,
   ReminderSettingsView,
+  UserModelStatusView,
   UserProfile,
 } from "@agent-meal/protocol";
 import { api } from "../lib/api";
@@ -35,16 +32,8 @@ import {
 } from "../lib/format";
 
 interface ProfileSettingsViewProps {
-  onSettingsUpdated: () => void;
   onReplayOnboarding?: () => Promise<void>;
 }
-
-const PROVIDER_LABELS: Record<ProviderKind, string> = {
-  deepseek: "DeepSeek（默认推荐）",
-  openai_compatible: "OpenAI 兼容接口",
-  gemini: "Google Gemini",
-  anthropic: "Anthropic Claude",
-};
 
 const QUICK_APPLIANCES = [
   "燃气灶",
@@ -162,7 +151,6 @@ function TagEditor({
 }
 
 export function ProfileSettingsView({
-  onSettingsUpdated,
   onReplayOnboarding,
 }: ProfileSettingsViewProps) {
   const [loading, setLoading] = useState(true);
@@ -182,19 +170,9 @@ export function ProfileSettingsView({
   const [mealNotes, setMealNotes] = useState("");
   const [addingMeal, setAddingMeal] = useState(false);
 
-  // Provider settings state (write-only API key inputs; never stored in browser storage)
-  const [providerView, setProviderView] =
-    useState<ProviderSettingsView | null>(null);
-  const [providerKind, setProviderKind] = useState<ProviderKind>("deepseek");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [chatModel, setChatModel] = useState("deepseek-chat");
-  const [visionModel, setVisionModel] = useState("deepseek-flash");
-  const [apiKeyInput, setApiKeyInput] = useState("");
-  const [showVisionOverride, setShowVisionOverride] = useState(false);
-  const [visionProvider, setVisionProvider] = useState<ProviderKind | "">("");
-  const [visionBaseUrl, setVisionBaseUrl] = useState("");
-  const [visionApiKeyInput, setVisionApiKeyInput] = useState("");
-  const [savingProvider, setSavingProvider] = useState(false);
+  // Read-only AI service availability & daily quota status (ADR 0025)
+  const [modelStatus, setModelStatus] =
+    useState<UserModelStatusView | null>(null);
 
   // Privacy / receipt storage state
   const [receiptStats, setReceiptStats] = useState<ReceiptStorageStats | null>(
@@ -236,7 +214,7 @@ export function ProfileSettingsView({
       ]);
       setProfile(p);
       setMealLogs(logs);
-      setProviderView(settings);
+      setModelStatus(settings);
       setReceiptStats(stats);
       setReminderView(reminders);
       setReminderEnabled(reminders.enabled);
@@ -244,19 +222,6 @@ export function ProfileSettingsView({
       setReminderWithinDays(reminders.withinDays);
       setReminderHour(reminders.remindHour);
       setReminderTimezone(reminders.timezone);
-      setProviderKind(settings.provider);
-      setBaseUrl(settings.baseUrl ?? "");
-      setChatModel(settings.chatModel);
-      setVisionModel(settings.visionModel);
-      setVisionProvider(settings.visionProvider ?? "");
-      setVisionBaseUrl(settings.visionBaseUrl ?? "");
-      setShowVisionOverride(
-        Boolean(
-          settings.visionProvider ||
-            settings.visionBaseUrl ||
-            settings.visionApiKeyConfigured,
-        ),
-      );
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "加载画像与设置失败。",
@@ -358,38 +323,6 @@ export function ProfileSettingsView({
     }
   }
 
-  async function handleSaveProvider(e: React.FormEvent) {
-    e.preventDefault();
-    setSavingProvider(true);
-    setErrorMsg(null);
-    try {
-      const updated = await api.updateProviderSettings({
-        provider: providerKind,
-        baseUrl: baseUrl.trim() || undefined,
-        chatModel: chatModel.trim() || "deepseek-chat",
-        visionModel: visionModel.trim() || "deepseek-flash",
-        apiKey: apiKeyInput.trim() || undefined,
-        visionProvider: showVisionOverride ? visionProvider || null : null,
-        visionBaseUrl: showVisionOverride
-          ? visionBaseUrl.trim() || null
-          : null,
-        visionApiKey:
-          showVisionOverride && visionApiKeyInput.trim()
-            ? visionApiKeyInput.trim()
-            : undefined,
-      });
-      setProviderView(updated);
-      setApiKeyInput("");
-      setVisionApiKeyInput("");
-      onSettingsUpdated();
-      showToast("模型 Provider 配置已安全保存至本地 secrets.json");
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "保存模型设置失败。");
-    } finally {
-      setSavingProvider(false);
-    }
-  }
-
   async function handlePurgeReceipts() {
     setPurgingReceipts(true);
     setErrorMsg(null);
@@ -468,7 +401,7 @@ export function ProfileSettingsView({
       <div className="page">
         <div className="page-header">
           <div>
-            <h2 className="page-title">我的画像、餐史与模型设置</h2>
+            <h2 className="page-title">我的画像、餐史与偏好设置</h2>
             <p className="page-desc">
               长期饮食画像与近 5 天餐史会自动参与每轮推荐，过敏原由核心层强制拦截。
             </p>
@@ -500,7 +433,7 @@ export function ProfileSettingsView({
           {[
             { id: "section-profile", label: "饮食画像" },
             { id: "section-meals", label: "餐食记录" },
-            { id: "section-provider", label: "额度与 Key" },
+            { id: "section-provider", label: "今日额度" },
             { id: "section-reminders", label: "临期提醒" },
             { id: "section-privacy", label: "原图清理" },
           ].map((nav) => (
@@ -819,53 +752,37 @@ export function ProfileSettingsView({
             )}
           </section>
 
-          {/* Section 3: Model Quota & Optional Personal BYOK Provider Settings */}
+          {/* Section 3: Read-only AI Service Status & Daily Quota (ADR 0025) */}
           <section id="section-provider" className="card card-pad scroll-mt-14 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-ink-3" strokeWidth={1.75} />
-                <h3 className="section-title">模型额度与个人 Key 设置</h3>
+                <h3 className="section-title">AI 服务状态与今日额度</h3>
               </div>
               <span
                 className={`badge ${
-                  providerView?.quota?.source === "personal_key"
-                    ? "badge-ok"
-                    : providerView?.quota?.source === "shared_quota"
-                      ? "badge-accent"
-                      : ""
+                  modelStatus?.quota.source === "shared_quota"
+                    ? "badge-accent"
+                    : ""
                 }`}
               >
-                {providerView?.quota?.source === "personal_key"
-                  ? `个人 BYOK Key (${providerView.apiKeyMasked ?? "***"})`
-                  : providerView?.quota?.source === "shared_quota"
-                    ? "系统共享配额"
-                    : "未配置模型 Key"}
+                {modelStatus?.quota.source === "shared_quota"
+                  ? "系统共享配额"
+                  : "管理员暂未配置"}
               </span>
             </div>
 
-            {providerView?.quota ? (
-              <div
-                className={`rounded-lg border p-3.5 text-xs ${
-                  providerView.quota.source === "personal_key"
-                    ? "border-ok/20 bg-ok-soft text-ok"
-                    : providerView.quota.source === "shared_quota"
-                      ? "border-line bg-subtle text-ink"
-                      : "border-line bg-subtle text-ink-2"
-                }`}
-              >
-                {providerView.quota.source === "personal_key" ? (
-                  <p className="font-medium">
-                    当前优先使用你的个人自带 API Key（BYOK），对话与小票识别不消耗系统共享配额。
-                  </p>
-                ) : providerView.quota.source === "shared_quota" ? (
+            {modelStatus?.quota ? (
+              <div className="rounded-lg border border-line bg-subtle p-3.5 text-xs text-ink">
+                {modelStatus.quota.source === "shared_quota" ? (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-ink">
                         正在使用系统共享配额（免填 API Key 即可直接使用）
                       </span>
                       <span className="text-[11px] text-ink-3 tabular-nums">
-                        每日 00:00（{providerView.quota.timezone}）重置 ·{" "}
-                        {providerView.quota.resetDate}
+                        每日 00:00（{modelStatus.quota.timezone}）重置 ·{" "}
+                        {modelStatus.quota.resetDate}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -873,8 +790,8 @@ export function ProfileSettingsView({
                         <div className="flex items-center justify-between text-[11px] text-ink-2">
                           <span>今日对话额度</span>
                           <span className="font-semibold text-ink tabular-nums">
-                            {providerView.quota.dailyChatUsed} /{" "}
-                            {providerView.quota.dailyChatLimit}
+                            {modelStatus.quota.dailyChatUsed} /{" "}
+                            {modelStatus.quota.dailyChatLimit}
                           </span>
                         </div>
                         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
@@ -883,9 +800,9 @@ export function ProfileSettingsView({
                             style={{
                               width: `${Math.min(
                                 100,
-                                providerView.quota.dailyChatLimit > 0
-                                  ? (providerView.quota.dailyChatUsed /
-                                      providerView.quota.dailyChatLimit) *
+                                modelStatus.quota.dailyChatLimit > 0
+                                  ? (modelStatus.quota.dailyChatUsed /
+                                      modelStatus.quota.dailyChatLimit) *
                                       100
                                   : 100,
                               )}%`,
@@ -897,8 +814,8 @@ export function ProfileSettingsView({
                         <div className="flex items-center justify-between text-[11px] text-ink-2">
                           <span>今日小票识别额度</span>
                           <span className="font-semibold text-ink tabular-nums">
-                            {providerView.quota.dailyVisionUsed} /{" "}
-                            {providerView.quota.dailyVisionLimit}
+                            {modelStatus.quota.dailyVisionUsed} /{" "}
+                            {modelStatus.quota.dailyVisionLimit}
                           </span>
                         </div>
                         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
@@ -907,9 +824,9 @@ export function ProfileSettingsView({
                             style={{
                               width: `${Math.min(
                                 100,
-                                providerView.quota.dailyVisionLimit > 0
-                                  ? (providerView.quota.dailyVisionUsed /
-                                      providerView.quota.dailyVisionLimit) *
+                                modelStatus.quota.dailyVisionLimit > 0
+                                  ? (modelStatus.quota.dailyVisionUsed /
+                                      modelStatus.quota.dailyVisionLimit) *
                                       100
                                   : 100,
                               )}%`,
@@ -918,181 +835,17 @@ export function ProfileSettingsView({
                         </div>
                       </div>
                     </div>
+                    <p className="text-[11px] text-ink-3">
+                      AI 模型与密钥由管理员统一托管维护；若需调整每日额度，请联系管理员。
+                    </p>
                   </div>
                 ) : (
-                  <p>
-                    系统管理员尚未配置共享模型 Key。你可以联系管理员，或在下方填写个人 API Key（BYOK）直接使用。
+                  <p className="text-ink-2">
+                    管理员尚未配置共享模型服务，请联系管理员在管理后台完成配置；本地库存、餐史、采购清单与画像功能可正常使用。
                   </p>
                 )}
               </div>
             ) : null}
-
-            <p className="text-xs text-ink-3">
-              下方为可选的个人 BYOK 配置：填入个人 API Key 后仅保存在你的独立隔离目录中（secrets.json），浏览器不保存也不回显明文密钥。
-            </p>
-
-            <form
-              onSubmit={(e) => void handleSaveProvider(e)}
-              className="space-y-4"
-            >
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className="label">Provider</label>
-                  <select
-                    value={providerKind}
-                    onChange={(e) =>
-                      setProviderKind(e.target.value as ProviderKind)
-                    }
-                    className="input text-base md:text-xs"
-                  >
-                    {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map(
-                      (kind) => (
-                        <option key={kind} value={kind}>
-                          {PROVIDER_LABELS[kind]}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <label className="label">
-                    自定义 Base URL（可选，DeepSeek 留空默认官方端点）
-                  </label>
-                  <input
-                    type="url"
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="https://api.deepseek.com"
-                    className="input text-base md:text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className="label">对话模型（chatModel）</label>
-                  <input
-                    type="text"
-                    required
-                    value={chatModel}
-                    onChange={(e) => setChatModel(e.target.value)}
-                    placeholder="deepseek-chat"
-                    className="input font-mono text-base md:text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="label">小票视觉模型（visionModel）</label>
-                  <input
-                    type="text"
-                    required
-                    value={visionModel}
-                    onChange={(e) => setVisionModel(e.target.value)}
-                    placeholder="deepseek-flash"
-                    className="input font-mono text-base md:text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="label">
-                  API Key（只写提交；留空表示保持当前密钥不变）
-                </label>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder={
-                    providerView?.apiKeyConfigured
-                      ? `当前已保存：${providerView.apiKeyMasked ?? "***"}（留空不修改）`
-                      : "sk-..."
-                  }
-                  className="input font-mono text-base md:text-xs"
-                />
-              </div>
-
-              {/* Optional vision provider override */}
-              <div className="rounded-lg border border-line bg-subtle p-3.5">
-                <button
-                  type="button"
-                  onClick={() => setShowVisionOverride((v) => !v)}
-                  className="flex w-full cursor-pointer items-center justify-between text-xs font-medium text-ink-2 hover:text-ink"
-                >
-                  <span>高级：为小票视觉识别单独指定不同 Provider（可选）</span>
-                  {showVisionOverride ? (
-                    <ChevronUp className="h-4 w-4 text-ink-3" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-ink-3" />
-                  )}
-                </button>
-
-                {showVisionOverride ? (
-                  <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
-                    <div>
-                      <label className="label">视觉 Provider</label>
-                      <select
-                        value={visionProvider}
-                        onChange={(e) =>
-                          setVisionProvider(
-                            e.target.value as ProviderKind | "",
-                          )
-                        }
-                        className="input h-8 text-xs"
-                      >
-                        <option value="">跟随主 Provider</option>
-                        {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map(
-                          (kind) => (
-                            <option key={kind} value={kind}>
-                              {PROVIDER_LABELS[kind]}
-                            </option>
-                          ),
-                        )}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="label">视觉 Base URL</label>
-                      <input
-                        type="url"
-                        value={visionBaseUrl}
-                        onChange={(e) => setVisionBaseUrl(e.target.value)}
-                        placeholder="留空跟随默认"
-                        className="input h-8 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="label">独立视觉 API Key（可选）</label>
-                      <input
-                        type="password"
-                        autoComplete="off"
-                        value={visionApiKeyInput}
-                        onChange={(e) => setVisionApiKeyInput(e.target.value)}
-                        placeholder={
-                          providerView?.visionApiKeyConfigured
-                            ? `已保存 ${providerView.visionApiKeyMasked ?? "***"}`
-                            : "留空复用主 Key"
-                        }
-                        className="input h-8 font-mono text-xs"
-                      />
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingProvider}
-                  className="btn btn-primary w-full sm:w-auto"
-                >
-                  {savingProvider ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
-                  保存模型配置
-                </button>
-              </div>
-            </form>
           </section>
 
           {/* Section 4: Expiring Webhook Reminders */}
