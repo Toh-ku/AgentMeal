@@ -3,7 +3,7 @@
 - 状态：Accepted
 - 日期：2026-12-13
 - 影响规范：02, 03
-- 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[ADR 0020](0020-expiring-webhook-reminder-and-ssrf-guard.md)、[ADR 0021](0021-unify-single-sqlite-database-and-flat-storage.md)
+- 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[ADR 0020](0020-expiring-webhook-reminder-and-ssrf-guard.md)、[ADR 0021](0021-unify-single-sqlite-database-and-flat-storage.md)、[ADR 0025](0025-remove-user-byok-and-use-admin-shared-provider.md)
 
 ## 背景（Context）
 
@@ -19,7 +19,7 @@
 - **废弃分散的 `secrets.json`，改为单一数据库内的加密密钥表：**
   - 在单一 `agentmeal.db` 中新增两张专用密文表：
     - `system_secrets`（`id TEXT PRIMARY KEY CHECK (id = 'default')`）：存放管理员共享模型 Provider 配置与 API Key 的密文信封；
-    - `user_secrets`（`user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE`）：存放各用户个人 BYOK Provider 配置及临期 Webhook URL/Secret 的密文信封，纳入 [ADR 0021](0021-unify-single-sqlite-database-and-flat-storage.md) 作用域隔离与跨租户越权测试覆盖。
+    - `user_secrets`（`user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE`）：存放各用户可选的临期 Webhook URL/Secret 密文信封（按 [ADR 0025](0025-remove-user-byok-and-use-admin-shared-provider.md) 移除个人 BYOK 后，不再存放模型凭据），纳入 [ADR 0021](0021-unify-single-sqlite-database-and-flat-storage.md) 作用域隔离与跨租户越权测试覆盖。
   - 两张表仅存密文信封结构列：`key_id`、`format`（`v1:aes-256-gcm`）、`iv`、`tag`、`ciphertext`、`updated_at`，**表内绝不定义任何明文 Key、URL 或 Secret 列**。
 - **强制静态信封加密（Fail-closed，禁止明文降级）：**
   - 密钥写入前必须经环境变量 `AGENTMEAL_SECRETS_MASTER_KEY`（32 字节 Hex/Base64）执行 `AES-256-GCM` 加密，每条记录使用独立随机 12 字节 IV 与认证标签，并绑定关联数据 AAD（如表名与主体 ID，防密文跨行或跨用户挪用替换）；

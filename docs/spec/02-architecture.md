@@ -1,6 +1,6 @@
 # 02. 架构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)。
 
 ## 1. 系统分层与数据流
 
@@ -72,7 +72,7 @@ flowchart LR
   SRV --> LOG[("logs/server.log*\n脱敏轮转日志")]
 ```
 
-- **模型凭据与配额解析顺序：** 租户发起对话或小票识别前，优先经适配器层读取 `user_secrets` 中该用户的个人 BYOK 密文凭据（受控短缓存，若配置个人 Key 则直接走个人 Key 且不扣共享配额）；否则在完成本地前置校验（会话锁、图片大小/魔数与有效 Key）后，从 `system_secrets`（或只读环境变量回退）读取共享密钥并按配置时区（默认 `Asia/Shanghai`）原子预留当日 `chat` 或 `vision` 配额；上游模型失败/超时且未产出有效结果时自动补偿回滚。
+- **模型凭据与配额解析顺序（按 [ADR 0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md) 统一共享源）：** 全系统移除普通用户个人 BYOK 配置；所有用户发起对话、小票识别或摘要压缩时，在完成本地前置校验（会话锁、图片大小/魔数与有效共享 Key）后，统一从管理员配置的 `system_secrets`（或只读环境变量 `AGENTMEAL_MODEL_API_KEY` 回退）读取模型凭据，并按配置时区（默认 `Asia/Shanghai`）原子预留当日 `chat` 或 `vision` 配额；上游模型失败/超时且未产出有效结果时自动补偿回滚。`user_secrets` 仅存放各用户可选的临期提醒 Webhook 凭据。
 - **单库连接生命周期、优雅停机与维护巡检：** 全进程持有单一 `SqliteDatabase` 实例（开启 `WAL`、`foreign_keys = ON`、`synchronous = NORMAL`、`temp_store = MEMORY`、`journal_size_limit`、`auto_vacuum = INCREMENTAL`），启动时一次性执行全库迁移；`apps/server` 收到 `SIGINT` / `SIGTERM` 后拒绝新业务请求（`503 SERVICE_UNAVAILABLE`）、中止活跃 SSE、排空在途请求并执行 `PRAGMA optimize` 与 `PRAGMA wal_checkpoint(TRUNCATE)` 后安全关库。后台 5 分钟维护巡检通过单条索引 SQL 清理过期会话、翻转过期 `pending_actions`、按需执行小票留存与孤儿原图清理、审计表留存裁剪与 `incremental_vacuum`，并对到达提醒时间且未处退避期的用户执行每日一次幂等的临期 Webhook 巡检（不调用外部模型）。
 - **首位管理员初始化：** 通过环境变量（`AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD`）或初始化命令创建首位管理员账号，管理员登录即可使用全部饮食功能并进入管理后台签发邀请码。
 
@@ -128,7 +128,7 @@ packages/
 | `POST /api/v1/conversations/:id/messages` | 发送用户消息并建立 SSE 流返回推理、Tool 事件与回答 | 同会话并发发送快速返回 `409 CONVERSATION_BUSY`；严格串行写队列 + 每 20s `: ping` 保活；同步返回新生成的 `PendingAction` 列表 |
 | `PATCH /api/v1/conversations/:id/working-context` | 用户在 UI 上手动清除或编辑当前当餐约束标签 | 立即生效于下一轮上下文拼装 |
 | `POST /api/v1/pending-actions/:id/decision` | 用户批准（`approve`）或拒绝（`reject`）待确认动作 | 批准时支持附带微调参数；单事务执行并幂等 |
-| `GET / PUT /api/v1/settings/provider` | 配置个人可选 BYOK 模型 Provider（`chatModel` / `visionModel` 独立配置，默认 DeepSeek） | 永不回传明文 API Key；同时返回当前处于「个人 Key」还是「系统共享配额（今日剩余 X/Y）」 |
+| `GET /api/v1/settings/provider` | 只读查询当前用户的 AI 服务就绪状态与每日配额用量（不提供普通用户修改模型/Key 入口） | 永不暴露管理员模型配置、URL 或 API Key；仅返回 `shared_quota` / `unconfigured` 及当日剩余配额 |
 | `GET /api/v1/privacy/receipts`、`POST /api/v1/privacy/receipts/purge` | 查看当前用户未清理原图体积并一键/按天数清理已确认原图 | 保护 `pending_review` 草稿，保留库存与审计元数据 |
 | `GET /api/v1/auth/status`、`POST /api/v1/auth/register`、`POST /api/v1/auth/login`、`POST /api/v1/auth/logout` | 认证状态查询（含当前用户信息与角色）、邀请码注册、账密登录与退出登出 | 注册需有效 `InviteCode`；登录/注册带滑窗限流（`429`）；签发 `HttpOnly` 会话 Cookie |
 | `GET /api/v1/admin/overview`、`GET / POST / DELETE /api/v1/admin/invites` | 管理员查看全局概览、生成/吊销邀请码 | 强制校验 `role === "admin"` |

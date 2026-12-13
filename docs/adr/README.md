@@ -32,3 +32,4 @@
 | [0022](0022-encrypted-secret-tables-with-key-rotation.md) | 敏感密钥强制信封加密入库并支持主密钥轮换 | 02, 03 | Accepted |
 | [0023](0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md) | SQLite 约束与索引重构、查询下推及事务/认证非阻塞加固 | 02, 03, 04 | Accepted |
 | [0024](0024-consistent-backup-restore-and-receipt-storage-governance.md) | 一致性完整热备恢复、孤儿原图清理与租户存储配额治理 | 02, 03, 04 | Accepted |
+| [0025](0025-remove-user-byok-and-use-admin-shared-provider.md) | 取消普通用户个人模型 API 配置，统一使用管理员共享模型配置 | 01, 02, 03, 04 | Accepted |

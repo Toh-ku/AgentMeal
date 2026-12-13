@@ -11,7 +11,7 @@
 - 里程碑：M11（v0.5.0 单库重构与存储治理 — Phase 3 收口）
 - 规模：M
 - 风险：MEDIUM（涉及在线备份/离线恢复破坏性覆盖保护、孤儿文件删除安全窗口与旧版本线上数据无损迁移）
-- 依赖：[ADR 0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)（已 `Accepted`）、[Plan 013](013-single-sqlite-database-flat-storage-and-schema-hardening.md)（须先 `DONE`）、[Plan 014](014-encrypted-secret-tables-and-master-key-rotation.md)（须先 `DONE`）
+- 依赖：[ADR 0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)（已 `Accepted`）、[ADR 0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)（已 `Accepted`）、[Plan 013](013-single-sqlite-database-flat-storage-and-schema-hardening.md)（已 `DONE`）、[Plan 014](014-encrypted-secret-tables-and-master-key-rotation.md)（须先 `DONE`）
 - 规划基准：`0f8c3f8`, 2026-12-13
 
 ## 为什么做这件事
@@ -120,7 +120,7 @@ pnpm verify:all
     1. 控制面 5 表（规范化日期格式）；
     2. 按每个用户依次导入全部 15 张业务表并注入 `user_id`、转换单行配置主键与扁平化 `receipt_images.relative_path`；
     3. 复制全部未清理原图至 `<to>/receipts/<yyyy-mm>/<id>.<ext>` 并校验 SHA-256；
-    4. 读取旧根目录与各用户 `secrets.json`，使用 `AGENTMEAL_SECRETS_MASTER_KEY` 以新 `AES-256-GCM + AAD + key_id` 加密导入 `system_secrets` 与 `user_secrets`；
+    4. 读取旧根目录 `secrets.json`（共享模型配置）与各用户 `secrets.json` 中的 `webhook` 凭据（按 [ADR 0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md) 安全忽略已废弃的个人 BYOK 模型字段并在迁移报告中提示），使用 `AGENTMEAL_SECRETS_MASTER_KEY` 以新 `AES-256-GCM + AAD + key_id` 加密导入 `system_secrets` 与 `user_secrets`；
   - 迁移结尾强制运行全表行数比对、`PRAGMA foreign_key_check`、`PRAGMA integrity_check` 与原图存在性核验，任一项不通过则立即报错退出且不污染源目录。
 - 新增 `apps/server/test/migrate-v04-to-v05.test.ts`：构造包含多用户、多图草稿、采购清单、提醒配置、旧明文与旧加密 `secrets.json` 的真实 v0.4.0 目录夹具，执行迁移后直接以 v0.5.0 `createServerApp()` 启动服务并验证所有业务 API 与解密凭据完全一致。
 

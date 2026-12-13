@@ -1,6 +1,6 @@
 # 04. 交付、测试与验收规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)。
 
 > 里程碑进度、核心产出与退出验收标准统一维护在 [`../plans/README.md`](../plans/README.md#里程碑)，本页只保留完成定义、测试策略与 E2E 验收场景契约。
 
@@ -42,7 +42,7 @@
 | `E2E-RECEIPT-PURGE` | 同时存在待核对草稿与已确认草稿 → 触发原图清理 → 待核对原图受保护，已确认原图磁盘文件被删除且 `purged_at` 与审计事件落库，重复清理幂等 | M3 | `tests/e2e/intake-draft.test.ts` |
 | `E2E-OFFLINE-FIXTURES` | 离线驱动脱敏商超称重小票、生鲜 App 订单截图、脏数据强转与含过敏原夹具 → 伪隐私信息被脱敏清洗、存储位置与非食品过滤正确、过敏原提案被确定性拦截 | M3 | `tests/e2e/offline-fixtures.test.ts` |
 | `E2E-MULTI-USER-ISOLATION` | 多用户模式下用户 A 与用户 B 各自注册登录 → A 写入过敏原、库存与小票原图 → B 仅见空库存、无法跨租户访问 A 的草稿/会话/原图，全系统仅生成单一 `agentmeal.db` 与扁平 `receipts/` 目录（无 `users/` 与 `control.db`） | M4 / M11 | `tests/e2e/multi-user-isolation.test.ts` |
-| `E2E-INVITE-AUTH-QUOTA` | 管理员生成限次邀请码 → 用户凭码注册并登录（无效/超次/过期邀请码被拒、暴力登录触发 `429`）→ 共享 Key 超出每日配额被拦截但本地库存仍可用 → 用户配置个人 BYOK Key 后恢复调用且不扣共享配额 | M4 | `tests/e2e/invite-auth-quota.test.ts` |
+| `E2E-INVITE-AUTH-QUOTA` | 管理员生成限次邀请码并配置共享模型 Key → 用户凭码注册并登录（无效/超次/过期邀请码被拒、暴力登录触发 `429`）→ 共享配额超限时被拦截且本地库存仍可用，普通用户无权写模型配置（`PUT /api/v1/settings/provider` 不可用且零共享 Key 暴露）→ 管理员上调用户每日配额后恢复调用 | M4 / M11 | `tests/e2e/invite-auth-quota.test.ts` |
 | `E2E-ADMIN-OPS` | 管理员调用 `/api/v1/admin/*`（普通用户调用返回 `403`）→ 查看用户列表与磁盘占用、调整用户配额、禁用账号后该用户会话立即失效 | M4 | `tests/e2e/admin-ops.test.ts` |
 | `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看剩余配额 → 管理员后台查看用量与禁用测试用户 | M5 | `tests/e2e/web-multi-user.spec.ts` |
 | `E2E-CONVERSATION-MGMT` | 创建默认标题对话并发送消息 → 标题按对话内容自动回写且 SSE `done` 返回新标题；支持手动重命名（后续消息不覆盖）、归档/取消归档列表过滤与级联删除对话 | M5 | `tests/e2e/conversation-management.test.ts` |

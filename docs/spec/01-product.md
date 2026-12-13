@@ -1,6 +1,6 @@
 # 01. 产品规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)。
 
 ## 1. 要解决的问题
 
@@ -12,13 +12,13 @@
 
 ## 2. 产品定位
 
-AgentMeal 是一款**本地优先（Local-first）的食材管理与饮食决策 Agent 应用**。用户通过拍照上传超市小票或截取生鲜/买菜 App 订单图，经多模态模型识别并确认后沉淀为本地食材库存；在需要决定吃什么时，通过支持 Tool Calling 与四层上下文管理的对话式 Agent，结合当前库存、临期状态、长期口味画像与近期餐史给出可执行的饮食建议，并在用户采纳后闭环更新库存与记忆。
+AgentMeal 是一款**的食材管理与饮食决策 Agent 应用**。用户通过拍照上传超市小票或截取生鲜/买菜 App 订单图，经多模态模型识别并确认后沉淀为本地食材库存；在需要决定吃什么时，通过支持 Tool Calling 与四层上下文管理的对话式 Agent，结合当前库存、临期状态、长期口味画像与近期餐史给出可执行的饮食建议，并在用户采纳后闭环更新库存与记忆。
 
 一句话口号（Tagline）：**拍小票管库存，聊两句定三餐——懂你冰箱和口味的饮食决策 Agent。**
 
 ## 3. 目标用户
 
-- **终端用户（免部署用户端）：** 自己做饭的单身人士或小家庭（1–4 人），不懂代码或不想自行部署；直接通过手机/电脑浏览器访问管理员托管的自有域名（支持 PWA 添加到主屏幕），凭邀请码注册登录后即可开箱使用，零本地环境安装。
+- **终端用户：** 自己做饭的单身人士或小家庭（1–4 人），不懂代码或不想自行部署；直接通过手机/电脑浏览器访问管理员托管的自有域名（支持 PWA 添加到主屏幕），凭邀请码注册登录后即可开箱使用，零本地环境安装。
 - **自托管管理员（服务器部署者）：** 持有个人服务器与域名的部署者，单机安全托管 2–100 位受邀用户，自己亦作为管理员账号使用全部饮食功能，并可控发放邀请码、限制每日共享 AI 配额与查看磁盘占用。
 - **不面向：** 商业化大规模多区域 SaaS 订阅平台、专业医疗/临床营养诊断场景、需要自动代下单外送服务的用户。
 
@@ -32,7 +32,7 @@ AgentMeal 是一款**本地优先（Local-first）的食材管理与饮食决策
 | G4 | v1 | **可控与可逆的数据管理：** 支持在 Web 界面随时查看、筛选、手动新增/编辑/核销库存，管理个人画像、近期餐史与原图清理。 |
 | G5 | v1 | **快速一键部署：** 在个人服务器（Node.js >= 22 + pnpm）上 5 分钟内完成构建启动并接入 Cloudflare Tunnel。 |
 | G6 | v2 | **终端免部署 Web/PWA 客户端：** 受邀用户打开域名链接（可添加到手机主屏），凭邀请码自助注册登录后即可直接使用，零本地环境安装；首次进入提供非阻塞、可跳过的 3 步新手引导，帮助快速完成过敏原/厨具/常备调料冷启动建档并理解入库与确认门禁。 |
-| G7 | v2 | **物理隔离的多用户数据与共享配额：** 每位用户数据独立隔离互不可见；普通用户默认使用管理员共享模型额度（有每日限额保护），亦可在设置页填写个人 API Key（BYOK）解除共享配额限制。 |
+| G7 | v2 / v0.5 | **多用户数据隔离与统一共享配额：** 每位用户数据按租户严格隔离互不可见；所有用户直接使用管理员在后台配置的共享模型服务与个人每日配额，普通用户无需也不再接触任何 API Key 或模型配置（需更高额度由管理员在后台按人调额）。 |
 | G8 | v2 | **管理员轻运维面板：** 管理员在 Web 后台一键生成/吊销邀请码、查看用户列表与磁盘占用、启停账号、调整单人每日配额与配置共享模型 Key。 |
 | G9 | v0.4 | **采购核销与临期主动触达闭环：** 支持从低库存或对话待确认提案加入「待买清单」，拍小票确认入库时自动划掉已购待买项（可一键恢复）；支持用户按需配置轻量 Webhook（飞书/企微/Bark/ntfy/通用 JSON），仅在有临期食材时每日主动提醒一次。 |
 
