@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-12-11
-- 影响规范：01, 02, 03
+- 影响规范：01, 02, 03, 06
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/01-product.md](../spec/01-product.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)、[ADR 0008](0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[ADR 0010](0010-quota-reservation-rollback-and-timezone-reset.md)、[ADR 0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[ADR 0014](0014-account-self-service-client-compression-and-proactive-extensions.md)
 
 ## 背景（Context）

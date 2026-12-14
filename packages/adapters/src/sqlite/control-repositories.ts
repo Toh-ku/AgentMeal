@@ -102,13 +102,6 @@ function mapInviteRow(row: InviteRow): InviteCode {
 export class SqliteControlRepository implements ControlRepository {
   constructor(private readonly sqlite: SqliteDatabase) {}
 
-  countUsers(): number {
-    const row = this.sqlite
-      .prepareCached("SELECT COUNT(*) AS cnt FROM users")
-      .get() as { cnt: number };
-    return Number(row.cnt);
-  }
-
   countAdmins(): number {
     const row = this.sqlite
       .prepareCached("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'")
@@ -263,7 +256,7 @@ export class SqliteControlRepository implements ControlRepository {
     return row ? mapInviteRow(row) : null;
   }
 
-  findInviteById(id: string): InviteCode | null {
+  private findInviteById(id: string): InviteCode | null {
     const row = this.sqlite
       .prepareCached("SELECT * FROM invite_codes WHERE id = ?")
       .get(id) as InviteRow | undefined;

@@ -11,14 +11,12 @@ import {
   ProfileService,
   ReminderService,
   ShoppingListService,
-  type AgentRuntime,
   type AuditRepository,
   type Clock,
   type CompactionConfig,
   type ContextSummarizer,
   type IdGenerator,
   type SecretStore,
-  type TenantStorageInspector,
   type VisionIntakeProvider,
   type WebhookSecretStore,
   type WebhookSender,
@@ -31,7 +29,6 @@ import {
   PiAgentRuntime,
   PiContextSummarizer,
   PiVisionIntakeProvider,
-  SAFE_USER_ID_REGEX,
   SqliteAuditRepository,
   SqliteInventoryRepository,
   SqliteReminderSettingsRepository,
@@ -40,16 +37,11 @@ import {
   type SqliteDatabase,
 } from "@agent-meal/adapters";
 
-export { SAFE_USER_ID_REGEX, assertSafeUserId };
-
 export interface TenantScope {
   readonly userId: string;
-  readonly dbPath: string;
-  readonly sqlite: SqliteDatabase;
   readonly auditRepo: AuditRepository;
   readonly inventoryService: InventoryService;
   readonly shoppingListService: ShoppingListService;
-  readonly reminderService: ReminderService;
   readonly profileService: ProfileService;
   readonly mealLogService: MealLogService;
   readonly intakeService: IntakeService;
@@ -70,13 +62,11 @@ export interface TenantScopeManagerOptions {
   sharedSecretStore: SecretStore;
   createWebhookSecretStore: (userId: string) => WebhookSecretStore;
   visionProvider?: VisionIntakeProvider;
-  agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
   summarizerStreamFn?: PiAgentRuntimeOptions["streamFn"];
   chatTimeoutMs?: number;
   visionTimeoutMs?: number;
   summarizerTimeoutMs?: number;
-  contextSummarizer?: ContextSummarizer;
   compactionConfig?: Partial<CompactionConfig>;
   webhookSender?: WebhookSender;
   maxUserReceiptBytes?: number;
@@ -156,8 +146,6 @@ export class TenantScopeManager {
     const { sqlite, clock, ids, sharedSecretStore } = this.options;
     const repos = createTenantRepositories(sqlite, userId);
 
-    const webhookSecretStore = this.options.createWebhookSecretStore(userId);
-
     const visionProvider =
       this.options.visionProvider ??
       new PiVisionIntakeProvider(sharedSecretStore, {
@@ -173,19 +161,6 @@ export class TenantScopeManager {
     );
     const shoppingListService = new ShoppingListService(
       repos.shoppingList,
-      repos.audit,
-      clock,
-      ids,
-      sqlite,
-    );
-    const webhookGateway = new StoredWebhookGateway(
-      webhookSecretStore,
-      this.webhookSender,
-    );
-    const reminderService = new ReminderService(
-      repos.reminderSettings,
-      webhookGateway,
-      inventoryService,
       repos.audit,
       clock,
       ids,
@@ -239,8 +214,7 @@ export class TenantScopeManager {
     );
     const fallbackSummarizer = new DeterministicFallbackSummarizer();
     const effectiveSummarizer: ContextSummarizer =
-      this.options.contextSummarizer ??
-      (this.options.summarizerStreamFn || !this.options.piStreamFn
+      this.options.summarizerStreamFn || !this.options.piStreamFn
         ? new FallbackContextSummarizer(
             new PiContextSummarizer(sharedSecretStore, {
               streamFn: this.options.summarizerStreamFn,
@@ -248,7 +222,7 @@ export class TenantScopeManager {
             }),
             fallbackSummarizer,
           )
-        : fallbackSummarizer);
+        : fallbackSummarizer;
     const compactor = new ContextCompactor(
       repos.conversations,
       repos.audit,
@@ -257,16 +231,14 @@ export class TenantScopeManager {
       ids,
       this.options.compactionConfig,
     );
-    const agentRuntime: AgentRuntime =
-      this.options.agentRuntime ??
-      new PiAgentRuntime({
-        secretStore: sharedSecretStore,
-        streamFn: this.options.piStreamFn,
-        chatTimeoutMs: this.options.chatTimeoutMs,
-        audit: repos.audit,
-        clock,
-        ids,
-      });
+    const agentRuntime = new PiAgentRuntime({
+      secretStore: sharedSecretStore,
+      streamFn: this.options.piStreamFn,
+      chatTimeoutMs: this.options.chatTimeoutMs,
+      audit: repos.audit,
+      clock,
+      ids,
+    });
     const agentService = new AgentService(
       agentRuntime,
       repos.conversations,
@@ -288,12 +260,9 @@ export class TenantScopeManager {
 
     return {
       userId,
-      dbPath: sqlite.dbPath,
-      sqlite,
       auditRepo: repos.audit,
       inventoryService,
       shoppingListService,
-      reminderService,
       profileService,
       mealLogService,
       intakeService,
@@ -369,23 +338,5 @@ export class TenantScopeManager {
   private notifyIdleIfZero(): void {
     if (this.inFlightRequests !== 0) return;
     this.releaseAllWaiters();
-  }
-}
-
-export class SqliteTenantStorageInspector implements TenantStorageInspector {
-  constructor(private readonly sqlite: SqliteDatabase) {}
-
-  inspectUser(userId: string): { storageBytes: number } {
-    assertSafeUserId(userId);
-    const row = this.sqlite
-      .prepareCached(
-        `SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes
-         FROM receipt_images
-         WHERE user_id = ? AND purged_at IS NULL`,
-      )
-      .get(userId) as { total_bytes: number } | undefined;
-    return {
-      storageBytes: Number(row?.total_bytes ?? 0),
-    };
   }
 }

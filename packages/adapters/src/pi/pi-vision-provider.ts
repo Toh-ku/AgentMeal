@@ -7,8 +7,9 @@ import type {
   VisionReceiptImageInput,
 } from "@agent-meal/core";
 import {
-  dispatchPiStreamSimple,
   resolvePiModelConfig,
+  resolveTimeoutMs,
+  runSinglePiStream,
 } from "./model-factory.js";
 
 const RECEIPT_EXTRACTION_SYSTEM_PROMPT = [
@@ -82,20 +83,6 @@ export interface PiVisionIntakeProviderOptions {
   streamFn?: StreamFn;
 }
 
-function resolveVisionTimeoutMs(
-  override: number | undefined,
-  envVar: string | undefined,
-): number {
-  if (override !== undefined && Number.isFinite(override) && override > 0) {
-    return Math.floor(override);
-  }
-  const parsed = envVar ? Number(envVar) : Number.NaN;
-  if (Number.isFinite(parsed) && parsed > 0) {
-    return Math.floor(parsed);
-  }
-  return DEFAULT_VISION_TIMEOUT_MS;
-}
-
 export class PiVisionIntakeProvider implements VisionIntakeProvider {
   private readonly visionTimeoutMs: number;
   private readonly streamFn?: StreamFn;
@@ -104,9 +91,10 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
     private readonly secretStore: SecretStore,
     options?: PiVisionIntakeProviderOptions,
   ) {
-    this.visionTimeoutMs = resolveVisionTimeoutMs(
+    this.visionTimeoutMs = resolveTimeoutMs(
       options?.visionTimeoutMs,
       process.env.AGENTMEAL_VISION_TIMEOUT_MS,
+      DEFAULT_VISION_TIMEOUT_MS,
     );
     this.streamFn = options?.streamFn;
   }
@@ -173,59 +161,21 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
           }
         : undefined;
 
-    const timeoutController = new AbortController();
-    let timedOut = false;
-    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutTimer = setTimeout(() => {
-        timedOut = true;
-        timeoutController.abort();
-        reject(new Error("视觉模型识别超时 (timeout)"));
-      }, this.visionTimeoutMs);
-      timeoutTimer.unref?.();
-    });
-
-    const combinedSignal = input.signal
-      ? AbortSignal.any([input.signal, timeoutController.signal])
-      : timeoutController.signal;
-
-    const streamOptions = {
+    const rawText = await runSinglePiStream({
+      model,
+      context,
       apiKey,
       temperature: 0.1,
       maxTokens: 8192,
-      signal: combinedSignal,
-      ...(samplingParams ? { samplingParams } : {}),
-    };
-
-    const stream = this.streamFn
-      ? await Promise.resolve(this.streamFn(model, context, streamOptions))
-      : dispatchPiStreamSimple(model, context, streamOptions);
-
-    let finalMsg;
-    try {
-      finalMsg = await Promise.race([stream.result(), timeoutPromise]);
-    } finally {
-      if (timeoutTimer) clearTimeout(timeoutTimer);
-    }
-
-    if (timedOut) {
-      throw new Error("视觉模型识别超时 (timeout)");
-    }
-    if (finalMsg.stopReason === "error" || finalMsg.stopReason === "aborted") {
-      throw new Error(finalMsg.errorMessage ?? "视觉模型识别请求失败");
-    }
-
-    const rawText = finalMsg.content
-      .filter((b) => b.type === "text")
-      .map((b) => b.text)
-      .join("");
-
-    if (!rawText.trim()) {
-      const blockTypes = finalMsg.content.map((b) => b.type).join(",") || "none";
-      throw new Error(
-        `视觉模型返回空文本 (stopReason=${finalMsg.stopReason}, blocks=${blockTypes})`,
-      );
-    }
+      samplingParams,
+      timeoutMs: this.visionTimeoutMs,
+      timeoutMessage: "视觉模型识别超时 (timeout)",
+      failureMessage: "视觉模型识别请求失败",
+      emptyTextMessage: (stopReason, blockTypes) =>
+        `视觉模型返回空文本 (stopReason=${stopReason}, blocks=${blockTypes})`,
+      signal: input.signal,
+      streamFn: this.streamFn,
+    });
 
     return extractJsonObject(rawText);
   }

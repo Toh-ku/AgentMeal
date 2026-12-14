@@ -43,10 +43,6 @@ export class InMemoryControlDatabase implements TransactionManager {
 export class InMemoryControlRepository implements ControlRepository {
   constructor(private readonly db: InMemoryControlDatabase) {}
 
-  countUsers(): number {
-    return this.db.users.size;
-  }
-
   countAdmins(): number {
     let cnt = 0;
     for (const u of this.db.users.values()) {
@@ -155,11 +151,6 @@ export class InMemoryControlRepository implements ControlRepository {
       if (inv.code === code) return structuredClone(inv);
     }
     return null;
-  }
-
-  findInviteById(id: string): InviteCode | null {
-    const found = this.db.invites.get(id);
-    return found ? structuredClone(found) : null;
   }
 
   listInvites(): InviteCode[] {

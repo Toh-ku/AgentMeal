@@ -30,7 +30,7 @@ flowchart LR
   L2 --> ASM
   L3 --> ASM
   L4 --> ASM
-  ASM --> LLM["ModelProvider.chatStream"]
+  ASM --> LLM["AgentRuntime.runTurn"]
 ```
 
 ### 各层内容与默认 Token 预算策略

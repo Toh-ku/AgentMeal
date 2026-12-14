@@ -17,49 +17,28 @@ import {
 import type {
   MealLog,
   MealSlot,
-  PantryStaple,
   ReceiptStorageStats,
   ReminderChannel,
   ReminderSettingsView,
   UserModelStatusView,
   UserProfile,
 } from "@agent-meal/protocol";
+import { MobileSectionNav } from "../components/MobileSectionNav";
 import { api } from "../lib/api";
 import {
+  COMMON_APPLIANCES,
+  COMMON_STAPLES,
+  formatBytes,
   formatDateShort,
   MEAL_SLOT_LABELS,
   REMINDER_CHANNEL_LABELS,
+  togglePantryStaple,
 } from "../lib/format";
+import { useToast } from "../lib/use-toast";
 
 interface ProfileSettingsViewProps {
   onReplayOnboarding?: () => Promise<void>;
 }
-
-const QUICK_APPLIANCES = [
-  "燃气灶",
-  "电饭煲",
-  "空气炸锅",
-  "微波炉",
-  "烤箱",
-  "电磁炉",
-  "电压力锅",
-  "破壁机",
-];
-
-const QUICK_STAPLES = [
-  "盐",
-  "食用油",
-  "生抽",
-  "老抽",
-  "蚝油",
-  "料酒",
-  "醋",
-  "白糖",
-  "淀粉",
-  "蒜",
-  "姜",
-  "葱",
-];
 
 function TagEditor({
   label,
@@ -155,7 +134,7 @@ export function ProfileSettingsView({
 }: ProfileSettingsViewProps) {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const { toastMsg, showToast } = useToast();
   const [replayingOnboarding, setReplayingOnboarding] = useState(false);
 
   // Profile state
@@ -193,13 +172,6 @@ export function ProfileSettingsView({
   const [webhookAuthSecretInput, setWebhookAuthSecretInput] = useState("");
   const [savingReminder, setSavingReminder] = useState(false);
   const [testingReminder, setTestingReminder] = useState(false);
-
-  function showToast(msg: string) {
-    setToastMsg(msg);
-    setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 3500);
-  }
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -260,16 +232,10 @@ export function ProfileSettingsView({
 
   function toggleStaple(name: string) {
     if (!profile) return;
-    const existing = profile.pantryStaples.find((s) => s.name === name);
-    let next: PantryStaple[];
-    if (existing) {
-      next = profile.pantryStaples.map((s) =>
-        s.name === name ? { ...s, available: !s.available } : s,
-      );
-    } else {
-      next = [...profile.pantryStaples, { name, available: true }];
-    }
-    setProfile({ ...profile, pantryStaples: next });
+    setProfile({
+      ...profile,
+      pantryStaples: togglePantryStaple(profile.pantryStaples, name),
+    });
   }
 
   function addCustomStaple() {
@@ -428,29 +394,15 @@ export function ProfileSettingsView({
           ) : null}
         </div>
 
-        {/* Mobile quick-jump anchor bar */}
-        <div className="no-scrollbar sticky top-0 z-20 -mx-4 mb-5 flex items-center gap-1.5 overflow-x-auto border-y border-line bg-canvas/95 px-4 py-2 backdrop-blur-md md:hidden">
-          {[
+        <MobileSectionNav
+          items={[
             { id: "section-profile", label: "饮食画像" },
             { id: "section-meals", label: "餐食记录" },
             { id: "section-provider", label: "今日额度" },
             { id: "section-reminders", label: "临期提醒" },
             { id: "section-privacy", label: "原图清理" },
-          ].map((nav) => (
-            <button
-              key={nav.id}
-              type="button"
-              onClick={() =>
-                document
-                  .getElementById(nav.id)
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
-              }
-              className="h-8 shrink-0 cursor-pointer rounded-full border border-line bg-subtle px-3 text-xs font-medium text-ink-2 transition-colors active:bg-muted"
-            >
-              {nav.label}
-            </button>
-          ))}
-        </div>
+          ]}
+        />
 
         {toastMsg ? (
           <div className="notice notice-ok mb-5 text-xs font-medium">
@@ -573,7 +525,7 @@ export function ProfileSettingsView({
                 <label className="label mb-0">可用厨具</label>
                 <div className="flex flex-wrap gap-1.5">
                   {Array.from(
-                    new Set([...QUICK_APPLIANCES, ...profile.appliances]),
+                    new Set([...COMMON_APPLIANCES, ...profile.appliances]),
                   ).map((app) => {
                     const active = profile.appliances.includes(app);
                     return (
@@ -610,7 +562,7 @@ export function ProfileSettingsView({
                 <div className="flex flex-wrap gap-1.5">
                   {Array.from(
                     new Set([
-                      ...QUICK_STAPLES,
+                      ...COMMON_STAPLES,
                       ...profile.pantryStaples.map((s) => s.name),
                     ]),
                   ).map((stapleName) => {
@@ -1113,10 +1065,4 @@ export function ProfileSettingsView({
       </div>
     </div>
   );
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }

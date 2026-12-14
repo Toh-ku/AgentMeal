@@ -42,10 +42,7 @@ flowchart LR
 
 ### 3.1 SQLite 表结构（单一 `agentmeal.db`）
 
-| 表名 | 主键与隔离 | 关键列与约束 | 说明 |
-| --- | --- | --- | --- |
-| `reminder_settings` | `user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE` | `enabled` (`0\|1`)、`channel` (`generic_json\|feishu\|wecom\|bark\|ntfy`)、`within_days` (`1–14`)、`remind_hour` (`0–23`)、`timezone`（合法 IANA）、`last_sent_local_date`（10 位 `YYYY-MM-DD`）、`last_attempt_at`、`last_status` (`never\|sent\|failed\|skipped_empty`)、`last_error`、`next_retry_at`、`daily_fail_count` (`>= 0`)、`updated_at` | 仅存非敏感元数据与投递状态；索引 `idx_reminder_settings_due(enabled, next_retry_at)`（迁移 `0003_reminder_sweep_index`） |
-| `user_secrets` | `user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE` | `key_id`、`format` (`v1:aes-256-gcm`)、`iv`、`tag`、`ciphertext`、`updated_at` | 存放 `{ webhookUrl, authSecret, updatedAt }` 密文信封；AAD 绑定 `user_secrets:<userId>`；两字段均清空时直接 `DELETE` 该行 |
+`reminder_settings`（非敏感元数据与投递状态，含索引 `idx_reminder_settings_due`）与 `user_secrets`（`AES-256-GCM` 密文凭据，AAD 绑定 `user_secrets:<userId>`）的完整列定义、约束与索引见 [08-database-schema.md](08-database-schema.md)。
 
 ### 3.2 协议模型（`packages/protocol`）
 
@@ -121,4 +118,4 @@ flowchart LR
 | --- | --- | --- |
 | 核心逻辑单测 | URL/IPv4/IPv6 SSRF 拦截、5 通道格式化、按时区触发、同日幂等、指数退避、并发无 Lost Update、清空凭据零泄露 | `packages/core/test/webhook-guard.test.ts`、`packages/core/test/reminder.test.ts` |
 | 适配器与仓储单测 | DNS 重绑定拦截、3xx 阻断、`StoredWebhookGateway` 掩码边界、`user_secrets` 加密/轮换/清空删行、`listDueReminderUserIds` 过滤与退避 | `packages/adapters/test/http-webhook-sender.test.ts`、`packages/adapters/test/sqlite-secret-store.test.ts`、`packages/adapters/test/control-db.test.ts`、`packages/adapters/test/repository-contract.test.ts` |
-| 后端与浏览器 E2E | `E2E-EXPIRING-WEBHOOK-REMINDER`、`E2E-WEBHOOK-SSRF-BLOCK`、`E2E-SQLITE-HARDENING-AND-TX-INTEGRITY`、`E2E-ENCRYPTED-SECRETS-AND-ROTATION`、`E2E-WEB-SHOPPING-AND-REMINDERS` | `tests/e2e/expiring-webhook.test.ts`、`tests/e2e/production-hardening.test.ts`、`tests/e2e/redaction-boundary.test.ts`、`tests/e2e/web-shopping-and-reminders.spec.ts` |
+| 后端与浏览器 E2E | 权威场景 ID 与测试文件清单统一维护于 [04-delivery.md#3-e2e-验收场景表](04-delivery.md#3-e2e-验收场景表) | 见 `04-delivery.md` |

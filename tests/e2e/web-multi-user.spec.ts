@@ -1,69 +1,14 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import path from "node:path";
 import { expect, test } from "@playwright/test";
-
-const MINIMAL_JPEG_BUFFER = Buffer.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01,
-  0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
-]);
-
-interface StartedFixtureServer {
-  baseUrl: string;
-  stop: () => Promise<void>;
-}
-
-async function startCleanServer(): Promise<StartedFixtureServer> {
-  const tsxCli = path.resolve("node_modules/tsx/dist/cli.mjs");
-  const serverScript = path.resolve("tests/e2e/helpers/web-e2e-server.ts");
-
-  const child: ChildProcess = spawn(process.execPath, [tsxCli, serverScript], {
-    env: {
-      ...process.env,
-      E2E_PORT: "0",
-      E2E_SKIP_BOOTSTRAP: "1",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
-  const port = await new Promise<number>((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => {
-      reject(new Error(`Fixture server startup timed out. stderr=${stderr}`));
-    }, 15_000);
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      const match = text.match(/READY\s+(\d+)/);
-      if (match?.[1]) {
-        clearTimeout(timer);
-        resolve(Number(match[1]));
-      }
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Fixture server exited early (${code}): ${stderr}`));
-    });
-  });
-
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    stop: async () => {
-      if (!child.killed) {
-        child.kill();
-      }
-      await new Promise((r) => setTimeout(r, 200));
-    },
-  };
-}
+import {
+  SAMPLE_JPEG_BUFFER,
+  startWebE2eServer,
+} from "./helpers/web-e2e-fixture.js";
 
 test.describe("Web UI Multi-User & Admin Browser E2E", () => {
   test("E2E-WEB-MULTI-USER-FLOW: admin bootstrap -> shared key & invite -> ?invite= registration -> shared quota tracking -> admin disable", async ({
     page,
   }) => {
-    const server = await startCleanServer();
+    const server = await startWebE2eServer({ skipBootstrap: true });
     try {
       // 0. Verify PWA manifest.json is served with valid JSON
       const manifestRes = await page.request.get(
@@ -144,7 +89,7 @@ test.describe("Web UI Multi-User & Admin Browser E2E", () => {
       await page.locator('input[type="file"]').setInputFiles({
         name: "receipt.jpg",
         mimeType: "image/jpeg",
-        buffer: MINIMAL_JPEG_BUFFER,
+        buffer: SAMPLE_JPEG_BUFFER,
       });
       await expect(page.getByText("确认入库（2 项）")).toBeVisible();
       await page.getByRole("button", { name: /确认入库/ }).click();

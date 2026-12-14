@@ -6,13 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServerApp } from "../src/app.js";
-
-const TEST_MASTER_KEY =
-  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-
-const SAMPLE_JPEG_BYTES = Uint8Array.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
-]);
+import { SAMPLE_JPEG_BYTES, TEST_MASTER_KEY } from "./helpers.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const backupScriptPath = path.resolve(
@@ -106,9 +100,13 @@ describe("E2E-BACKUP-RESTORE: scripts/backup-data.mjs (v2) & scripts/restore-dat
           unit: "个",
           location: "fridge",
         });
-        const draft = await tenant.intakeService.createDraftFromImage({
-          bytes: SAMPLE_JPEG_BYTES,
-          declaredMimeType: "image/jpeg",
+        const draft = await tenant.intakeService.createDraftFromImages({
+          images: [
+            {
+              bytes: SAMPLE_JPEG_BYTES,
+              declaredMimeType: "image/jpeg",
+            },
+          ],
           sourceType: "receipt_photo",
         });
         const imgRow = ctx.sqlite

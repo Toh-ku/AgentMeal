@@ -12,6 +12,7 @@ import {
   type PendingAction,
   type PendingActionType,
 } from "@agent-meal/protocol";
+import { MS_PER_DAY, computeExpiresAt } from "../date-utils.js";
 import { AppError } from "../errors.js";
 import type { ConversationService } from "../conversation/conversation-service.js";
 import type { InventoryService } from "../inventory/inventory-service.js";
@@ -29,7 +30,7 @@ import { checkAllergens } from "../security/allergen-guard.js";
 import { redact } from "../security/redact.js";
 import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 
-const DEFAULT_PENDING_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_PENDING_ACTION_TTL_MS = MS_PER_DAY;
 
 export class PendingActionService {
   constructor(
@@ -250,19 +251,9 @@ export class PendingActionService {
         const parsed = InventoryProposeAddInputSchema.parse(effectivePayload);
         const createdItems = parsed.items.map((entry) => {
           const purchasedIso = entry.purchasedAt ?? nowIso;
-          let expiresAt = entry.expiresAt ?? null;
-          if (
-            expiresAt === null &&
-            entry.estimatedShelfLifeDays &&
-            entry.estimatedShelfLifeDays > 0
-          ) {
-            const baseMs = Date.parse(purchasedIso);
-            if (!Number.isNaN(baseMs)) {
-              expiresAt = new Date(
-                baseMs + entry.estimatedShelfLifeDays * 24 * 60 * 60 * 1000,
-              ).toISOString();
-            }
-          }
+          const expiresAt =
+            entry.expiresAt ??
+            computeExpiresAt(purchasedIso, entry.estimatedShelfLifeDays);
           const created = this.inventoryService.create({
             name: entry.name,
             category: entry.category,

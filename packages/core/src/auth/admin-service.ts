@@ -11,22 +11,20 @@ import {
   type UpdateProviderSettingsInput,
   type UserAccount,
 } from "@agent-meal/protocol";
+import {
+  MS_PER_DAY,
+  resolveSafeTimezone,
+  toDateKeyInTimezone,
+} from "../date-utils.js";
 import { AppError } from "../errors.js";
 import type {
   Clock,
   ControlRepository,
   IdGenerator,
-  TenantStorageInspector,
   TransactionManager,
 } from "../ports/index.js";
 import { redact } from "../security/redact.js";
 import type { ProviderSettingsService } from "../settings/provider-settings-service.js";
-import {
-  resolveSafeTimezone,
-  toDateKeyInTimezone,
-} from "./quota-service.js";
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export class AdminService {
   private readonly timeZone: string;
@@ -35,7 +33,6 @@ export class AdminService {
     private readonly control: ControlRepository,
     private readonly tx: TransactionManager,
     private readonly sharedProviderSettings: ProviderSettingsService,
-    private readonly storageInspector: TenantStorageInspector,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly onUserDisabled?: (userId: string) => void,
@@ -64,9 +61,11 @@ export class AdminService {
     const invites = this.control.listInvites();
     const usages = this.control.listDailyQuotaUsageByDate(today);
 
+    const storageByUser =
+      this.control.listReceiptStorageBytesByUser?.() ?? new Map<string, number>();
     let totalStorageBytes = 0;
     for (const user of users) {
-      totalStorageBytes += this.storageInspector.inspectUser(user.id).storageBytes;
+      totalStorageBytes += storageByUser.get(user.id) ?? 0;
     }
 
     const activeInvites = invites.filter(
@@ -179,9 +178,11 @@ export class AdminService {
         .map((u) => [u.userId, u]),
     );
 
+    const storageByUser =
+      this.control.listReceiptStorageBytesByUser?.() ?? new Map<string, number>();
+
     return this.control.listUsers().map((user) => {
       const usage = usageMap.get(user.id);
-      const storage = this.storageInspector.inspectUser(user.id);
       return {
         id: user.id,
         username: user.username,
@@ -191,7 +192,7 @@ export class AdminService {
         dailyVisionQuota: user.dailyVisionQuota,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
-        storageBytes: storage.storageBytes,
+        storageBytes: storageByUser.get(user.id) ?? 0,
         todayChatUsed: usage?.chatCount ?? 0,
         todayVisionUsed: usage?.visionCount ?? 0,
       };
@@ -258,7 +259,8 @@ export class AdminService {
 
     const today = toDateKeyInTimezone(this.clock.now(), this.timeZone);
     const usage = this.control.getDailyQuotaUsage(updated.id, today);
-    const storage = this.storageInspector.inspectUser(updated.id);
+    const storageByUser =
+      this.control.listReceiptStorageBytesByUser?.() ?? new Map<string, number>();
 
     return {
       id: updated.id,
@@ -269,7 +271,7 @@ export class AdminService {
       dailyVisionQuota: updated.dailyVisionQuota,
       createdAt: updated.createdAt,
       updatedAt: updated.updatedAt,
-      storageBytes: storage.storageBytes,
+      storageBytes: storageByUser.get(updated.id) ?? 0,
       todayChatUsed: usage.chatCount,
       todayVisionUsed: usage.visionCount,
     };

@@ -133,3 +133,89 @@ export function createLivePiStreamFn(secretStore: SecretStore): StreamFn {
     });
   };
 }
+
+export function resolveTimeoutMs(
+  override: number | undefined,
+  envVar: string | undefined,
+  fallback: number,
+): number {
+  if (override !== undefined && Number.isFinite(override) && override > 0) {
+    return Math.floor(override);
+  }
+  const parsed = envVar ? Number(envVar) : Number.NaN;
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.floor(parsed);
+  }
+  return fallback;
+}
+
+export async function runSinglePiStream(params: {
+  model: Model<Api>;
+  context: TranscriptContext;
+  apiKey?: string;
+  temperature: number;
+  maxTokens: number;
+  samplingParams?: Record<string, unknown>;
+  timeoutMs: number;
+  timeoutMessage: string;
+  failureMessage: string;
+  emptyTextMessage: (stopReason: string, blockTypes: string) => string;
+  signal?: AbortSignal;
+  streamFn?: StreamFn;
+}): Promise<string> {
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+      reject(new Error(params.timeoutMessage));
+    }, params.timeoutMs);
+    timeoutTimer.unref?.();
+  });
+
+  const combinedSignal = params.signal
+    ? AbortSignal.any([params.signal, timeoutController.signal])
+    : timeoutController.signal;
+
+  const streamOptions = {
+    apiKey: params.apiKey,
+    temperature: params.temperature,
+    maxTokens: params.maxTokens,
+    signal: combinedSignal,
+    ...(params.samplingParams ? { samplingParams: params.samplingParams } : {}),
+  };
+
+  const stream = params.streamFn
+    ? await Promise.resolve(
+        params.streamFn(params.model, params.context, streamOptions),
+      )
+    : dispatchPiStreamSimple(params.model, params.context, streamOptions);
+
+  let finalMsg;
+  try {
+    finalMsg = await Promise.race([stream.result(), timeoutPromise]);
+  } finally {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+  }
+
+  if (timedOut) {
+    throw new Error(params.timeoutMessage);
+  }
+  if (finalMsg.stopReason === "error" || finalMsg.stopReason === "aborted") {
+    throw new Error(finalMsg.errorMessage ?? params.failureMessage);
+  }
+
+  const rawText = finalMsg.content
+    .filter((b) => b.type === "text")
+    .map((b) => b.text)
+    .join("");
+
+  if (!rawText.trim()) {
+    const blockTypes = finalMsg.content.map((b) => b.type).join(",") || "none";
+    throw new Error(params.emptyTextMessage(finalMsg.stopReason, blockTypes));
+  }
+
+  return rawText;
+}

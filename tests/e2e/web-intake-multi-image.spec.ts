@@ -1,69 +1,13 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import path from "node:path";
 import { expect, test } from "@playwright/test";
-
-interface StartedFixtureServer {
-  baseUrl: string;
-  stop: () => Promise<void>;
-}
-
-async function startFixtureServer(): Promise<StartedFixtureServer> {
-  const tsxCli = path.resolve("node_modules/tsx/dist/cli.mjs");
-  const serverScript = path.resolve("tests/e2e/helpers/web-e2e-server.ts");
-
-  const child: ChildProcess = spawn(process.execPath, [tsxCli, serverScript], {
-    env: {
-      ...process.env,
-      E2E_PORT: "0",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
-  const port = await new Promise<number>((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => {
-      reject(new Error(`Fixture server startup timed out. stderr=${stderr}`));
-    }, 15_000);
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      const match = text.match(/READY\s+(\d+)/);
-      if (match?.[1]) {
-        clearTimeout(timer);
-        resolve(Number(match[1]));
-      }
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Fixture server exited early (${code}): ${stderr}`));
-    });
-  });
-
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    stop: async () => {
-      if (!child.killed) {
-        child.kill();
-      }
-      await new Promise((r) => setTimeout(r, 200));
-    },
-  };
-}
+import { loginAsE2eAdmin, startWebE2eServer } from "./helpers/web-e2e-fixture.js";
 
 test.describe("Web UI Client Pre-Compression & Multi-Image Receipt Merge E2E (ADR 0018)", () => {
   test("E2E-WEB-MULTI-IMAGE-INTAKE: compresses oversized PNG on client, queues & reorders 2 receipt segments, merges into one draft, and confirms into inventory", async ({
     page,
   }) => {
-    const server = await startFixtureServer();
+    const server = await startWebE2eServer();
     try {
-      await page.goto(server.baseUrl);
-      await expect(page.getByText("登录 AgentMeal")).toBeVisible();
-      await page.getByLabel("用户名").fill("e2e_admin");
-      await page.getByLabel("密码").fill("E2eAdminPassword123!");
-      await page.getByRole("button", { name: "登录", exact: true }).click();
+      await loginAsE2eAdmin(page, server.baseUrl);
       await expect(page.getByText("本地服务已连接")).toBeVisible();
 
       // Generate two real oversized PNG buffers inside the browser so createImageBitmap/canvas truly runs

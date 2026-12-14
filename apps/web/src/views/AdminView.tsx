@@ -20,8 +20,10 @@ import type {
   ProviderKind,
   ProviderSettingsView,
 } from "@agent-meal/protocol";
+import { MobileSectionNav } from "../components/MobileSectionNav";
 import { api } from "../lib/api";
-import { formatDateShort } from "../lib/format";
+import { formatBytes, formatDateShort } from "../lib/format";
+import { useToast } from "../lib/use-toast";
 
 interface AdminViewProps {
   currentUserId: string;
@@ -35,19 +37,13 @@ const PROVIDER_LABELS: Record<ProviderKind, string> = {
   anthropic: "Anthropic Claude",
 };
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 export function AdminView({
   currentUserId,
   onSharedSettingsUpdated,
 }: AdminViewProps) {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const { toastMsg, showToast } = useToast();
 
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [invites, setInvites] = useState<InviteCode[]>([]);
@@ -75,13 +71,6 @@ export function AdminView({
 
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
-
-  function showToast(msg: string) {
-    setToastMsg(msg);
-    setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 3500);
-  }
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -254,7 +243,7 @@ export function AdminView({
           <div>
             <h2 className="page-title">管理员轻运维后台</h2>
             <p className="page-desc">
-              统一管理邀请码、共享模型 Key、用户每日配额与服务器本地目录占用。
+              统一管理邀请码、共享模型 Key、用户每日配额与小票原图存储占用。
             </p>
           </div>
           <button
@@ -267,28 +256,14 @@ export function AdminView({
           </button>
         </div>
 
-        {/* Mobile quick-jump anchor bar */}
-        <div className="no-scrollbar sticky top-0 z-20 -mx-4 mb-5 flex items-center gap-1.5 overflow-x-auto border-y border-line bg-canvas/95 px-4 py-2 backdrop-blur-md md:hidden">
-          {[
+        <MobileSectionNav
+          items={[
             { id: "admin-overview", label: "概览" },
             { id: "admin-shared", label: "共享 Key" },
             { id: "admin-invites", label: "邀请码" },
             { id: "admin-users", label: "用户列表" },
-          ].map((nav) => (
-            <button
-              key={nav.id}
-              type="button"
-              onClick={() =>
-                document
-                  .getElementById(nav.id)
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
-              }
-              className="h-8 shrink-0 cursor-pointer rounded-full border border-line bg-subtle px-3 text-xs font-medium text-ink-2 transition-colors active:bg-muted"
-            >
-              {nav.label}
-            </button>
-          ))}
-        </div>
+          ]}
+        />
 
         {toastMsg ? (
           <div className="notice notice-ok mb-5 text-xs font-medium">
@@ -327,7 +302,7 @@ export function AdminView({
               <div className="card card-pad">
                 <div className="flex items-center gap-1.5 text-xs text-ink-3">
                   <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  租户磁盘总占用
+                  小票原图总占用
                 </div>
                 <p className="stat-value mt-2">
                   {formatBytes(overview.totalStorageBytes)}
@@ -609,9 +584,9 @@ export function AdminView({
           {/* Section 4: User Ops Table */}
           <section id="admin-users" className="card card-pad scroll-mt-14 space-y-4">
             <div>
-              <h3 className="section-title">用户列表、磁盘占用与每日配额</h3>
+              <h3 className="section-title">用户列表、小票原图占用与每日配额</h3>
               <p className="section-desc">
-                每位用户独占独立物理目录；禁用账号会即时吊销其所有活跃会话并释放句柄。
+                多租户数据在单一数据库内按用户隔离；禁用账号会即时吊销其所有活跃会话。
               </p>
             </div>
 
@@ -652,7 +627,7 @@ export function AdminView({
                         </span>
                       </div>
                       <p className="text-[11px] text-ink-3 tabular-nums">
-                        目录占用：{formatBytes(u.storageBytes)} · 今日共享消耗：对话{" "}
+                        原图占用：{formatBytes(u.storageBytes)} · 今日共享消耗：对话{" "}
                         {u.todayChatUsed}/{u.dailyChatQuota}，小票{" "}
                         {u.todayVisionUsed}/{u.dailyVisionQuota} · 创建于{" "}
                         {formatDateShort(u.createdAt)}

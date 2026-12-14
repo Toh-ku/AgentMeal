@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-12-13
-- 影响规范：02, 03, 04
+- 影响规范：02, 03, 04, 07, 08
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[docs/spec/04-delivery.md](../spec/04-delivery.md)、[ADR 0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[ADR 0021](0021-unify-single-sqlite-database-and-flat-storage.md)、[ADR 0022](0022-encrypted-secret-tables-with-key-rotation.md)
 
 ## 背景（Context）

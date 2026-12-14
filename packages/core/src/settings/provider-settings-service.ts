@@ -3,13 +3,14 @@ import {
   type ProviderSettingsView,
   type UpdateProviderSettingsInput,
 } from "@agent-meal/protocol";
-import type {
-  AuditRepository,
-  Clock,
-  IdGenerator,
-  SecretStore,
-  StoredProviderSettings,
-  TransactionManager,
+import {
+  runInOptionalTx,
+  type AuditRepository,
+  type Clock,
+  type IdGenerator,
+  type SecretStore,
+  type StoredProviderSettings,
+  type TransactionManager,
 } from "../ports/index.js";
 import { maskSecret, redact } from "../security/redact.js";
 
@@ -33,10 +34,6 @@ export class ProviderSettingsService {
     private readonly ids: IdGenerator,
     private readonly tx?: TransactionManager,
   ) {}
-
-  private runInTx<T>(fn: () => T): T {
-    return this.tx ? this.tx.runInTransaction(fn) : fn();
-  }
 
   getView(): ProviderSettingsView {
     const stored = this.secretStore.getProviderSettings() ?? DEFAULT_SETTINGS;
@@ -74,7 +71,7 @@ export class ProviderSettingsService {
       updatedAt: nowIso,
     };
 
-    this.runInTx(() => {
+    runInOptionalTx(this.tx, () => {
       this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "settings.provider_updated",

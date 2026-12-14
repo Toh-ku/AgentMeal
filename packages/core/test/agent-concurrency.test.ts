@@ -14,27 +14,23 @@ import {
 } from "../src/index.js";
 import {
   FakeClock,
-  InMemoryAuditRepository,
-  InMemoryConversationRepository,
-  InMemoryDatabase,
-  InMemoryInventoryRepository,
-  InMemoryMealLogRepository,
-  InMemoryPendingActionRepository,
-  InMemoryProfileRepository,
   SequentialIdGenerator,
+  createInMemoryRepositories,
 } from "@agent-meal/fakes";
 
 describe("AgentService per-conversation concurrency lock", () => {
   it("rejects overlapping sends to the same conversation with 409 CONVERSATION_BUSY and releases lock afterward", async () => {
-    const db = new InMemoryDatabase();
+    const {
+      db,
+      auditRepo: audit,
+      inventoryRepo,
+      profileRepo,
+      mealLogRepo,
+      conversationRepo,
+      pendingActionRepo,
+    } = createInMemoryRepositories();
     const clock = new FakeClock("2026-12-07T00:00:00.000Z");
     const ids = new SequentialIdGenerator();
-    const audit = new InMemoryAuditRepository(db);
-    const inventoryRepo = new InMemoryInventoryRepository(db);
-    const profileRepo = new InMemoryProfileRepository(db);
-    const mealLogRepo = new InMemoryMealLogRepository(db);
-    const conversationRepo = new InMemoryConversationRepository(db);
-    const pendingActionRepo = new InMemoryPendingActionRepository(db);
 
     const inventoryService = new InventoryService(inventoryRepo, audit, clock, ids);
     const profileService = new ProfileService(profileRepo, audit, clock, ids);

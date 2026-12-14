@@ -17,22 +17,8 @@ import {
   TEST_SECRETS_MASTER_KEY,
 } from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
-import { extractCookiePair } from "./helpers/auth-client.js";
-
-async function bootstrapAdminCookie(
-  app: ReturnType<typeof createServerApp>["app"],
-): Promise<string> {
-  const res = await app.request("/api/v1/auth/bootstrap", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      username: "admin_test",
-      password: "AdminPassword123!",
-    }),
-  });
-  expect(res.status).toBe(201);
-  return extractCookiePair(res);
-}
+import { bootstrapAdminCookie } from "./helpers/auth-client.js";
+import { countToolResultsAfterLastUser } from "./helpers/sse.js";
 
 const cleanups: Array<() => void> = [];
 
@@ -50,16 +36,7 @@ describe("E2E-SHOPPING-LIST-RECONCILE (ADR 0019)", () => {
     let turnMode: "safe_add" | "allergen_add" = "safe_add";
     const { streamFn } = createFakePiStreamFn((context) => {
       const msgs = context.messages as ReadonlyArray<{ role?: string }>;
-      let lastUserIdx = -1;
-      for (let i = msgs.length - 1; i >= 0; i -= 1) {
-        if (msgs[i]?.role === "user") {
-          lastUserIdx = i;
-          break;
-        }
-      }
-      const toolResultsAfterUser = msgs
-        .slice(lastUserIdx + 1)
-        .filter((m) => m.role === "toolResult").length;
+      const toolResultsAfterUser = countToolResultsAfterLastUser(msgs);
 
       if (turnMode === "allergen_add") {
         if (toolResultsAfterUser === 0) {

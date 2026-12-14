@@ -57,6 +57,9 @@ const SPEC_PAGES = {
   "03": "docs/spec/03-security.md",
   "04": "docs/spec/04-delivery.md",
   "05": "docs/spec/05-agent-context.md",
+  "06": "docs/spec/06-webhook-reminders.md",
+  "07": "docs/spec/07-vlm-receipt-intake.md",
+  "08": "docs/spec/08-database-schema.md",
 };
 
 function parseSpecCodeList(raw, contextLabel) {
@@ -67,7 +70,7 @@ function parseSpecCodeList(raw, contextLabel) {
   const codes = [];
   for (const token of trimmed.split(/[,，、\s]+/).filter(Boolean)) {
     if (!Object.prototype.hasOwnProperty.call(SPEC_PAGES, token)) {
-      errors.push(`${contextLabel}: invalid spec code "${token}" (expected one of 01..05 or "—")`);
+      errors.push(`${contextLabel}: invalid spec code "${token}" (expected one of 01..08 or "—")`);
       continue;
     }
     if (!codes.includes(token)) {

@@ -221,7 +221,6 @@ export const ProviderSettingsViewSchema = z.object({
   visionApiKeyConfigured: z.boolean(),
   visionApiKeyMasked: z.string().nullable(),
   updatedAt: z.string().nullable(),
-  quota: QuotaStatusViewSchema.optional(),
 });
 export type ProviderSettingsView = z.infer<typeof ProviderSettingsViewSchema>;
 
@@ -292,7 +291,6 @@ export const AdminOverviewSchema = z.object({
   todaySharedChatUsed: z.number().int().min(0),
   todaySharedVisionUsed: z.number().int().min(0),
   sharedProviderConfigured: z.boolean(),
-  invites: z.array(InviteCodeSchema).optional(),
 });
 export type AdminOverview = z.infer<typeof AdminOverviewSchema>;
 

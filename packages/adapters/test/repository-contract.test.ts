@@ -138,7 +138,7 @@ for (const [label, factory] of [
       expect(fx.drafts.findReceiptImageBySha256("a".repeat(64))?.id).toBe(
         img.id,
       );
-      expect(fx.drafts.listReceiptImages()).toHaveLength(1);
+      expect(fx.drafts.getReceiptStorageStats().unpurgedCount).toBe(1);
 
       const draft = fx.drafts.createDraft({
         id: "draft_1",
@@ -384,23 +384,21 @@ for (const [label, factory] of [
       expect(fx.pendingActions.listByConversation("conv_1", "pending")).toHaveLength(1);
 
       // Shopping list & reminder settings contracts
-      fx.shoppingList.createMany([
-        {
-          id: "shop_1",
-          name: "生抽",
-          normalizedName: "生抽",
-          category: "condiment",
-          quantity: 1,
-          unit: "瓶",
-          status: "pending",
-          source: "manual",
-          notes: null,
-          linkedDraftId: null,
-          createdAt: "2026-12-06T09:10:00.000Z",
-          updatedAt: "2026-12-06T09:10:00.000Z",
-          purchasedAt: null,
-        },
-      ]);
+      fx.shoppingList.create({
+        id: "shop_1",
+        name: "生抽",
+        normalizedName: "生抽",
+        category: "condiment",
+        quantity: 1,
+        unit: "瓶",
+        status: "pending",
+        source: "manual",
+        notes: null,
+        linkedDraftId: null,
+        createdAt: "2026-12-06T09:10:00.000Z",
+        updatedAt: "2026-12-06T09:10:00.000Z",
+        purchasedAt: null,
+      });
       expect(fx.shoppingList.findPendingByNormalizedName("生抽")?.id).toBe(
         "shop_1",
       );
@@ -461,7 +459,7 @@ for (const [label, factory] of [
 }
 
 describe("Single-DB SQLite multi-tenant isolation, PRAGMAs, and schema hardening", () => {
-  it("configures required PRAGMAs, creates all 21 unified tables, and executes incremental vacuum safely", () => {
+  it("configures required PRAGMAs, creates all 23 unified tables, and executes incremental vacuum safely", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-pragma-"));
     const sqlite = new SqliteDatabase(path.join(dir, "agentmeal.db"));
     cleanups.push(() => {
@@ -711,9 +709,7 @@ describe("Single-DB SQLite multi-tenant isolation, PRAGMAs, and schema hardening
     });
 
     // User B cannot READ, LIST, UPDATE, PURGE, or DELETE any of User A's records across all 15 tables
-    expect(repoB.drafts.findReceiptImageById("img_a1")).toBeNull();
     expect(repoB.drafts.findReceiptImageBySha256("1".repeat(64))).toBeNull();
-    expect(repoB.drafts.listReceiptImages()).toHaveLength(0);
     expect(repoB.drafts.getReceiptStorageStats().unpurgedCount).toBe(0);
     expect(
       repoB.drafts.listPurgeableReceiptImages({
@@ -901,7 +897,7 @@ describe("Single-DB SQLite multi-tenant isolation, PRAGMAs, and schema hardening
     ).toThrow(/FOREIGN KEY/i);
 
     // User A's records remain completely untouched
-    expect(repoA.drafts.findReceiptImageById("img_a1")?.purgedAt).toBeNull();
+    expect(repoA.drafts.findReceiptImageBySha256("1".repeat(64))?.purgedAt).toBeNull();
     expect(repoA.inventory.findById("inv_a1")?.name).toBe("番茄");
     expect(repoA.conversations.listMessages("conv_a1")).toHaveLength(1);
   });

@@ -31,6 +31,7 @@ import {
 import {
   createLivePiStreamFn,
   resolvePiModelConfig,
+  resolveTimeoutMs,
 } from "./model-factory.js";
 import {
   AGENT_TOOL_JSON_SCHEMAS,
@@ -39,21 +40,6 @@ import {
 
 const MAX_TOOL_RESULT_CHARS = 8000;
 export const DEFAULT_CHAT_TIMEOUT_MS = 90_000;
-
-function resolveTimeoutMs(
-  override: number | undefined,
-  envVar: string | undefined,
-  fallback: number,
-): number {
-  if (override !== undefined && Number.isFinite(override) && override > 0) {
-    return Math.floor(override);
-  }
-  const parsed = envVar ? Number(envVar) : Number.NaN;
-  if (Number.isFinite(parsed) && parsed > 0) {
-    return Math.floor(parsed);
-  }
-  return fallback;
-}
 
 export interface PiAgentRuntimeOptions {
   secretStore: SecretStore;

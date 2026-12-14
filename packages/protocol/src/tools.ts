@@ -2,17 +2,12 @@ import { z } from "zod";
 import {
   InventoryItemSchema,
   InventoryStatusSchema,
-  MealLogSchema,
   MealLogUsedItemSchema,
   MealSlotSchema,
   PantryStapleSchema,
-  PendingActionSchema,
-  ShoppingListItemSchema,
   ShoppingListStatusSchema,
   StorageLocationSchema,
-  UserProfileSchema,
   WorkingContextCandidateSchema,
-  WorkingContextSchema,
 } from "./entities.js";
 
 export const InventorySearchInputSchema = z.object({
@@ -23,13 +18,6 @@ export const InventorySearchInputSchema = z.object({
   limit: z.number().int().min(1).max(50).default(20),
 });
 export type InventorySearchInput = z.infer<typeof InventorySearchInputSchema>;
-
-export const InventorySearchOutputSchema = z.object({
-  items: z.array(InventoryItemSchema),
-  total: z.number().int().min(0),
-  truncated: z.boolean(),
-});
-export type InventorySearchOutput = z.infer<typeof InventorySearchOutputSchema>;
 
 export const InventoryListExpiringInputSchema = z.object({
   withinDays: z.number().int().min(0).max(90).default(3),
@@ -46,43 +34,20 @@ export const ExpiringInventoryItemSchema = InventoryItemSchema.extend({
 });
 export type ExpiringInventoryItem = z.infer<typeof ExpiringInventoryItemSchema>;
 
-export const InventoryListExpiringOutputSchema = z.object({
-  items: z.array(ExpiringInventoryItemSchema),
-});
-export type InventoryListExpiringOutput = z.infer<
-  typeof InventoryListExpiringOutputSchema
->;
-
 export const MealLogRecentInputSchema = z.object({
   days: z.number().int().min(1).max(60).default(5),
   limit: z.number().int().min(1).max(50).default(20),
 });
 export type MealLogRecentInput = z.infer<typeof MealLogRecentInputSchema>;
 
-export const MealLogRecentOutputSchema = z.object({
-  logs: z.array(MealLogSchema),
-});
-export type MealLogRecentOutput = z.infer<typeof MealLogRecentOutputSchema>;
-
 export const ProfileGetInputSchema = z.object({});
 export type ProfileGetInput = z.infer<typeof ProfileGetInputSchema>;
-
-export const ProfileGetOutputSchema = z.object({
-  profile: UserProfileSchema,
-});
-export type ProfileGetOutput = z.infer<typeof ProfileGetOutputSchema>;
 
 export const ShoppingListGetInputSchema = z.object({
   status: ShoppingListStatusSchema.default("pending"),
   limit: z.number().int().min(1).max(100).default(50),
 });
 export type ShoppingListGetInput = z.infer<typeof ShoppingListGetInputSchema>;
-
-export const ShoppingListGetOutputSchema = z.object({
-  items: z.array(ShoppingListItemSchema),
-  total: z.number().int().min(0),
-});
-export type ShoppingListGetOutput = z.infer<typeof ShoppingListGetOutputSchema>;
 
 export const ShoppingListProposeAddItemSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -116,13 +81,6 @@ export const WorkingContextPatchInputSchema = z.object({
 });
 export type WorkingContextPatchInput = z.infer<
   typeof WorkingContextPatchInputSchema
->;
-
-export const WorkingContextPatchOutputSchema = z.object({
-  workingContext: WorkingContextSchema,
-});
-export type WorkingContextPatchOutput = z.infer<
-  typeof WorkingContextPatchOutputSchema
 >;
 
 export const InventoryProposeAddItemSchema = z.object({
@@ -230,14 +188,6 @@ export const ProfileProposeUpdateInputSchema = z.object({
 });
 export type ProfileProposeUpdateInput = z.infer<
   typeof ProfileProposeUpdateInputSchema
->;
-
-export const PendingActionProposalOutputSchema = z.object({
-  pendingAction: PendingActionSchema,
-  requiresUserConfirmation: z.literal(true),
-});
-export type PendingActionProposalOutput = z.infer<
-  typeof PendingActionProposalOutputSchema
 >;
 
 export const AGENT_TOOL_NAMES = [

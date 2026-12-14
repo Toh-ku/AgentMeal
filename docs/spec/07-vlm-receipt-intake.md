@@ -87,12 +87,7 @@ flowchart LR
 
 ### 6.1 数据表与关系（单一 `agentmeal.db`）
 
-| 表名 | 职责与隔离 |
-| --- | --- |
-| `receipt_images` | 记录每张原图元数据（`sha256`、`source_type`、`mime_type`、`size_bytes`、`relative_path`、`purged_at`），带 `(user_id, id)` 复合约束 |
-| `intake_drafts` | 草稿主表（`status`: `pending_review \| confirmed \| failed \| cancelled`、`receipt_image_id` 首图兼容列、`duplicate_of_draft_id`、`purchased_at`、`error_summary`、`confirmed_at`） |
-| `intake_draft_images` | 多图合并关联表 `(draft_id, receipt_image_id, sort_order)`，复合外键锁定同租户归属 |
-| `intake_draft_items` | 草稿候选条目子表（`raw_text`、`name`、`category`、`quantity`、`unit`、`location`、`expires_at`、`confidence`、`selected`、`is_food`） |
+`receipt_images`、`intake_drafts`、`intake_draft_images` 与 `intake_draft_items` 的完整列定义、复合外键与索引见 [08-database-schema.md](08-database-schema.md#41-小票与入库草稿域4-张)。
 
 ### 6.2 疑似重复检测与事务确认
 
@@ -127,4 +122,4 @@ flowchart LR
 | --- | --- | --- |
 | 前端与适配器单测 | 客户端预压缩缩放/白底/回退、魔数校验/路径穿越、`PiVisionIntakeProvider` JSON 容错/多图/DeepSeek 参数/超时 | `apps/web/test/image-compress.test.ts`、`packages/adapters/test/image-store.test.ts`、`packages/adapters/test/pi-vision-provider.test.ts` |
 | 核心逻辑单测 | 草稿创建/确认/幂等/失败降级、原图存储配额、24h 孤儿清理与手动/留存清理 | `packages/core/test/intake.test.ts` |
-| 端到端与离线夹具 E2E | `E2E-RECEIPT-INTAKE`、`E2E-RECEIPT-PRIVACY-PURGE`、`E2E-OFFLINE-RECEIPT-FIXTURES`、`E2E-MULTI-IMAGE-RECEIPT-INTAKE`、`E2E-SHOPPING-LIST-RECONCILE`、`E2E-ORPHAN-RECEIPT-AND-QUOTA`、`E2E-WEB-RECEIPT-INTAKE`、`E2E-WEB-MULTI-IMAGE-INTAKE` | `tests/e2e/intake-draft.test.ts`、`tests/e2e/offline-fixtures.test.ts`、`tests/e2e/shopping-list.test.ts`、`tests/e2e/p1-quality-and-ops.test.ts`、`tests/e2e/web-flow.spec.ts`、`tests/e2e/web-shopping-and-reminders.spec.ts` |
+| 端到端与离线夹具 E2E | 权威场景 ID（含 `E2E-INTAKE-DRAFT`、`E2E-RECEIPT-PURGE`、`E2E-OFFLINE-FIXTURES`、`E2E-INTAKE-MULTI-IMAGE`、`E2E-ORPHAN-RECEIPT-AND-STORAGE-QUOTA`、`E2E-WEB-CORE-FLOW`、`E2E-WEB-MULTI-IMAGE-INTAKE` 等）与测试文件路径统一维护于 [04-delivery.md#3-e2e-验收场景表](04-delivery.md#3-e2e-验收场景表) | 见 `04-delivery.md` |

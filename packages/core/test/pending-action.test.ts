@@ -7,26 +7,22 @@ import { PendingActionService } from "../src/pending-action/pending-action-servi
 import { ProfileService } from "../src/profile/profile-service.js";
 import {
   FakeClock,
-  InMemoryAuditRepository,
-  InMemoryConversationRepository,
-  InMemoryDatabase,
-  InMemoryInventoryRepository,
-  InMemoryMealLogRepository,
-  InMemoryPendingActionRepository,
-  InMemoryProfileRepository,
   SequentialIdGenerator,
+  createInMemoryRepositories,
 } from "@agent-meal/fakes";
 
 function setup() {
-  const db = new InMemoryDatabase();
+  const {
+    db,
+    inventoryRepo: invRepo,
+    mealLogRepo: mealRepo,
+    profileRepo: profRepo,
+    conversationRepo: convRepo,
+    pendingActionRepo: paRepo,
+    auditRepo,
+  } = createInMemoryRepositories();
   const clock = new FakeClock("2026-12-06T08:00:00.000Z");
   const ids = new SequentialIdGenerator();
-  const invRepo = new InMemoryInventoryRepository(db);
-  const mealRepo = new InMemoryMealLogRepository(db);
-  const profRepo = new InMemoryProfileRepository(db);
-  const convRepo = new InMemoryConversationRepository(db);
-  const paRepo = new InMemoryPendingActionRepository(db);
-  const auditRepo = new InMemoryAuditRepository(db);
 
   const inventory = new InventoryService(invRepo, auditRepo, clock, ids);
   const mealLogs = new MealLogService(mealRepo, auditRepo, clock, ids);

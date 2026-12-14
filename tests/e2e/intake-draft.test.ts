@@ -19,6 +19,7 @@ import {
   createAuthenticatedServer,
   type AuthenticatedTestServer,
 } from "./helpers/auth-client.js";
+import { buildReceiptFormData } from "./helpers/receipt-form.js";
 
 const cleanups: Array<() => void> = [];
 
@@ -48,13 +49,11 @@ async function bootTestServer(vision?: FakeVisionIntakeProvider): Promise<{
   return { ctx, vision: provider, dataDir: ctx.dataDir };
 }
 
-function buildImageForm(bytes: Uint8Array, sourceType = "receipt_photo"): FormData {
-  const form = new FormData();
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  form.append("file", new File([copy], "receipt.jpg", { type: "image/jpeg" }));
-  form.append("sourceType", sourceType);
-  return form;
+function buildImageForm(
+  bytes: Uint8Array,
+  sourceType: "receipt_photo" | "app_order_screenshot" = "receipt_photo",
+): FormData {
+  return buildReceiptFormData(bytes, { sourceType });
 }
 
 describe("E2E Intake Draft flows", () => {

@@ -1,6 +1,8 @@
 import type {
+  InventoryItem,
   InventoryStatus,
   MealSlot,
+  PantryStaple,
   PendingActionStatus,
   PendingActionType,
   ReminderChannel,
@@ -116,6 +118,68 @@ export function toDateInputValue(iso: string | null | undefined): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return formatDateShort(iso);
+}
+
+export function formatBytes(bytes: number, kbDigits = 1): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(kbDigits)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function partitionExpiringItems(
+  items: InventoryItem[],
+  withinDays = 3,
+): { expired: InventoryItem[]; expiringSoon: InventoryItem[] } {
+  const expired: InventoryItem[] = [];
+  const expiringSoon: InventoryItem[] = [];
+  for (const item of items) {
+    if (item.status === "consumed" || item.status === "discarded") continue;
+    const days = getDaysRemaining(item.expiresAt);
+    if (days === null) continue;
+    if (days < 0) expired.push(item);
+    else if (days <= withinDays) expiringSoon.push(item);
+  }
+  return { expired, expiringSoon };
+}
+
+export const COMMON_APPLIANCES: readonly string[] = [
+  "燃气灶",
+  "电饭煲",
+  "空气炸锅",
+  "微波炉",
+  "烤箱",
+  "电磁炉",
+  "电压力锅",
+  "破壁机",
+];
+
+export const COMMON_STAPLES: readonly string[] = [
+  "盐",
+  "食用油",
+  "生抽",
+  "老抽",
+  "蚝油",
+  "料酒",
+  "醋",
+  "白糖",
+  "淀粉",
+  "蒜",
+  "姜",
+  "葱",
+];
+
+export function togglePantryStaple(
+  list: PantryStaple[],
+  name: string,
+): PantryStaple[] {
+  const existing = list.find((s) => s.name === name);
+  if (existing) {
+    return list.map((s) =>
+      s.name === name ? { ...s, available: !s.available } : s,
+    );
+  }
+  return [...list, { name, available: true }];
 }
 
 export function fromDateInputValue(dateStr: string): string | null {

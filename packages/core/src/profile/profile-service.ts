@@ -3,12 +3,13 @@ import {
   type UpdateUserProfileInput,
   type UserProfile,
 } from "@agent-meal/protocol";
-import type {
-  AuditRepository,
-  Clock,
-  IdGenerator,
-  ProfileRepository,
-  TransactionManager,
+import {
+  runInOptionalTx,
+  type AuditRepository,
+  type Clock,
+  type IdGenerator,
+  type ProfileRepository,
+  type TransactionManager,
 } from "../ports/index.js";
 import { redact } from "../security/redact.js";
 
@@ -22,10 +23,6 @@ export class ProfileService {
     private readonly ids: IdGenerator,
     private readonly tx?: TransactionManager,
   ) {}
-
-  private runInTx<T>(fn: () => T): T {
-    return this.tx ? this.tx.runInTransaction(fn) : fn();
-  }
 
   get(): UserProfile {
     const existing = this.repo.get();
@@ -52,7 +49,7 @@ export class ProfileService {
     const input = UpdateUserProfileInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
 
-    return this.runInTx(() => {
+    return runInOptionalTx(this.tx, () => {
       const existing = this.get();
 
       let nextOnboardingCompletedAt = existing.onboardingCompletedAt ?? null;

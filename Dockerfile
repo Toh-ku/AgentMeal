@@ -34,6 +34,7 @@ COPY apps/web/tsconfig.json apps/web/vite.config.ts apps/web/index.html apps/web
 COPY apps/web/public apps/web/public
 COPY apps/web/src apps/web/src
 COPY scripts/backup-data.mjs scripts/backup-data.mjs
+COPY scripts/lib scripts/lib
 
 RUN pnpm build
 
@@ -57,6 +58,7 @@ COPY --from=builder --chown=node:node /app/packages/adapters ./packages/adapters
 COPY --from=builder --chown=node:node /app/apps/server ./apps/server
 COPY --from=builder --chown=node:node /app/apps/web/dist ./apps/web/dist
 COPY --from=builder --chown=node:node /app/scripts/backup-data.mjs ./scripts/backup-data.mjs
+COPY --from=builder --chown=node:node /app/scripts/lib ./scripts/lib
 
 USER node
 

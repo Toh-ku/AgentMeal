@@ -23,7 +23,7 @@ flowchart TB
   subgraph Adapters["外部适配器层（packages/adapters）"]
     DB[("SQLite 数据库\n业务状态与审计日志")]
     FS[("本地附件目录\n原始凭证图片")]
-    MODEL["Pi Runtime / ModelProvider 适配器\npi-agent-core + pi-ai（OpenAI / Gemini / Anthropic 等）"]
+    MODEL["Pi Runtime / 模型适配器\npi-agent-core + pi-ai（OpenAI / Gemini / Anthropic 等）"]
   end
 
   WEB <-->|"HTTP JSON + SSE 流式对话"| SRV
@@ -40,17 +40,16 @@ flowchart TB
   INV <-->|"Repository 接口"| DB
   INGEST <-->|"Repository / ImageStore 接口"| DB
   INGEST <-->|"ImageStore 接口"| FS
-  INGEST <-->|"VisionProvider 接口"| MODEL
-  AGENT <-->|"ChatProvider 接口"| MODEL
+  INGEST <-->|"VisionIntakeProvider 接口"| MODEL
+  AGENT <-->|"AgentRuntime / ContextSummarizer 接口"| MODEL
   AGENT <-->|"Repository 接口"| DB
 ```
 
 ### 核心主路径 A：小票 / App 订单截图入库
 
-1. `apps/web` 选择单张或分段多张（最多 4 张）小票/订单截图后，优先经浏览器原生 `createImageBitmap` / `<canvas>` 执行本地预压缩（长边上限 `2048px`、JPEG `0.85`，失败透明回退原图），再上传至 `apps/server`（服务端依然执行逐张魔数校验、总大小 `<= 10MB` 与请求体 `11MB` 上限）。
-2. `packages/core/intake` 对全部上传原图逐张计算 SHA-256 哈希检查疑似重复上传，经 `ImageStore` 保存并经 `intake_draft_images` 关联表全部绑定到同一草稿，由 `VisionIntakeProvider.extractReceipt()` 将全部图片按序传入同一轮多模态请求联合识别并去除衔接处重复项。
-3. VLM 输出经 `packages/protocol` Zod Schema 严格校验与字段标准化（去噪非食品项、补全默认存储位置与预估保质期建议），生成状态为 `pending_review` 的 `IntakeDraft`。解析失败时标记为 `failed` 并允许人工手动录入，绝不静默写库。
-4. 用户在 Web 界面勾选、修改数量/名称/保质期后提交确认；`intake` 在单次 SQLite 事务内按**购买批次独立新增** `InventoryItem`（每条保留自身 `purchasedAt`、`expiresAt` 与来源草稿 ID，不做跨批次静默合并，以便按先到期先吃 FEFO 精准追踪临期）、按确定性标准化名称匹配并自动核销当前状态为 `pending` 的 `ShoppingListItem`（标为 `purchased` 并关联 `linkedDraftId`）、更新草稿状态为 `confirmed` 并写入 `AuditEvent`。
+1. `apps/web` 选择单张或分段多张（最多 4 张）小票/订单截图后经客户端预压缩上传至 `apps/server`，服务端校验魔数、体积与共享 `vision` 配额。
+2. `packages/core/intake` 计算 SHA-256 查重、通过 `ImageStore` 落盘，并委托 `VisionIntakeProvider.extractReceipt()` 联合识别与 Schema 标准化，生成 `pending_review` 的 `IntakeDraft`（失败落 `failed` 草稿不写库存）。
+3. 用户在 Web 界面核对微调后确认；`intake` 在单次事务内按批次新增 `InventoryItem`、自动核销匹配的 `ShoppingListItem` 并写入审计。完整流程、容错与原图治理见 [07-vlm-receipt-intake.md](07-vlm-receipt-intake.md)。
 
 ### 核心主路径 B：Agent 对话推荐与上下文闭环
 
@@ -74,7 +73,7 @@ flowchart LR
 
 - **模型凭据与配额解析顺序（按 [ADR 0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md) 统一共享源）：** 全系统移除普通用户个人 BYOK 配置；所有用户发起对话、小票识别或摘要压缩时，在完成本地前置校验（会话锁、图片大小/魔数与有效共享 Key）后，统一从管理员配置的 `system_secrets`（或只读环境变量 `AGENTMEAL_MODEL_API_KEY` 回退）读取模型凭据，并按配置时区（默认 `Asia/Shanghai`）原子预留当日 `chat` 或 `vision` 配额；上游模型失败/超时且未产出有效结果时自动补偿回滚。`user_secrets` 仅存放各用户可选的临期提醒 Webhook 凭据。
 - **单库连接生命周期、优雅停机与维护巡检：** 全进程持有单一 `SqliteDatabase` 实例（开启 `WAL`、`foreign_keys = ON`、`synchronous = NORMAL`、`temp_store = MEMORY`、`journal_size_limit`、`auto_vacuum = INCREMENTAL`），启动时一次性执行全库迁移；`apps/server` 收到 `SIGINT` / `SIGTERM` 后拒绝新业务请求（`503 SERVICE_UNAVAILABLE`）、中止活跃 SSE、排空在途请求并执行 `PRAGMA optimize` 与 `PRAGMA wal_checkpoint(TRUNCATE)` 后安全关库。后台 5 分钟维护巡检通过单条索引 SQL 清理过期会话、翻转过期 `pending_actions`、按需执行小票留存与孤儿原图清理、审计表留存裁剪与 `incremental_vacuum`，并对到达提醒时间、当日未发送且未处退避期的用户通过轻量 `withReminderService()` 入口以有界并发（上限 `4`）执行每日一次幂等的临期 Webhook 巡检（不调用外部模型，见 [ADR 0026](../adr/0026-webhook-gateway-boundary-and-lightweight-reminder-sweep.md)）。
-- **首位管理员初始化：** 通过环境变量（`AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD`）或初始化命令创建首位管理员账号，管理员登录即可使用全部饮食功能并进入管理后台签发邀请码。
+- **首位管理员初始化：** 通过环境变量（`AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD`）或首次网页引导表单（`POST /api/v1/auth/bootstrap`）创建首位管理员账号，管理员登录即可使用全部饮食功能并进入管理后台签发邀请码。
 
 ## 2. 进程与运行单元
 
@@ -93,14 +92,14 @@ apps/
 packages/
   protocol/               # 共享 Zod Schema、TypeScript 类型、Tool 契约、API 契约与错误码
   core/                   # 核心领域服务、小票入库流、四层上下文引擎、Tool 业务处理器、脱敏器
-  adapters/               # SQLite Repository、本地 ImageStore、Pi Runtime + ModelProvider（pi-agent-core / pi-ai）
-  fakes/                  # 内存 Repository、确定性 FakeStreamFn / FakeModelProvider 与脱敏测试夹具
+  adapters/               # SQLite Repository、本地 ImageStore、Pi Runtime（AgentRuntime / VisionIntakeProvider / ContextSummarizer）
+  fakes/                  # 内存 Repository、确定性 FakeStreamFn / FakeVisionIntakeProvider 与脱敏测试夹具
 ```
 
 依赖方向铁律：
 
 - `packages/protocol` 不依赖仓库内任何其他包，仅允许极简运行时校验库（如 `zod`）。
-- `packages/core` 只依赖 `packages/protocol` 与自身定义的抽象接口（Repository、ModelProvider、Clock、ImageStore），**禁止**导入任何 HTTP 框架、React、SQLite 驱动或特定厂商模型 SDK。
+- `packages/core` 只依赖 `packages/protocol` 与自身定义的抽象接口（Repository、AgentRuntime、VisionIntakeProvider、ContextSummarizer、Clock、ImageStore），**禁止**导入任何 HTTP 框架、React、SQLite 驱动或特定厂商模型 SDK。
 - `packages/adapters` 依赖 `packages/protocol` 与 `packages/core` 的抽象接口；同级适配器之间（如 SQLite 与 OpenAI 适配器）互不依赖。
 - `apps/web` 仅依赖 `packages/protocol`（类型与前端校验），通过 HTTP/SSE 与 `apps/server` 通信。
 - 仅 `apps/server` 作为组装根（Composition Root）负责将具体 `adapters` 注入 `core`。
@@ -116,12 +115,12 @@ packages/
 
 | 端点 | 用途 | 关键约束 |
 | --- | --- | --- |
-| `POST /api/v1/intake-drafts/from-image` | 上传单张或多张（最多 4 张）小票/订单截图，调用 VLM 合并生成单份入库草稿 | 兼容 `file` 与多张 `files`；逐张校验魔数与总大小 `<= 10MB`；检测任一张 SHA-256 重复并提示；按 1 次 `vision` 配额计费 |
+| `POST /api/v1/intake-drafts/from-image` | 上传单张或多张小票/订单截图，调用 VLM 合并生成单份入库草稿 | 详见 [07-vlm-receipt-intake.md](07-vlm-receipt-intake.md) |
 | `GET /api/v1/intake-drafts/:id` | 获取草稿详情与解析明细 | 返回原始识别字段、置信度与标准化建议 |
-| `POST /api/v1/intake-drafts/:id/confirm` | 提交用户勾选/修改后的草稿并确认入库 | 单事务写入库存并标记 `confirmed`，幂等 |
+| `POST /api/v1/intake-drafts/:id/confirm` | 提交用户勾选/修改后的草稿并确认入库 | 单事务写入库存并核销采购清单，幂等 |
 | `GET / POST / PATCH / DELETE /api/v1/inventory` | 食材库存列表、筛选、手动新增、编辑与核销 | 支持按存储位置、状态与临期天数过滤 |
 | `GET / POST / PATCH / DELETE /api/v1/shopping-list`、`POST /api/v1/shopping-list/clear-purchased` | 采购待买清单管理、勾选/恢复与清理已购项 | 租户隔离；支持与小票确认入库单事务自动核销联动 |
-| `GET / PUT /api/v1/settings/reminders`、`POST /api/v1/settings/reminders/test` | 配置当前用户的临期 Webhook 轻推送并触发测试发送 | Webhook URL/Secret 经强制信封加密存 `user_secrets` 表永不明文回传；强制 SSRF 校验、失败退避与测试防刷限流 |
+| `GET / PUT /api/v1/settings/reminders`、`POST /api/v1/settings/reminders/test` | 配置当前用户的临期 Webhook 轻推送并触发测试发送 | 凭据加密存 `user_secrets`、强制 SSRF 校验与限流；详见 [06-webhook-reminders.md](06-webhook-reminders.md) |
 | `GET / PUT /api/v1/profile` | 读取与更新用户画像（过敏原、忌口、厨具、常备调料与首次新手引导状态） | 过敏原变更与首次引导完成写入审计事件；支持通过 `completeOnboarding` 幂等完成或重置引导 |
 | `GET / POST / DELETE /api/v1/meal-logs` | 查询、手动补录或撤销近期餐食记录 | 供近期去重与历史复盘 |
 | `GET / POST /api/v1/conversations`、`PATCH / DELETE /api/v1/conversations/:id` | 创建、列出（支持过滤归档）、重命名、归档/取消归档与删除对话会话 | 自动初始化空 `WorkingContext`；首轮发送消息后按对话内容自动回写默认标题；删除时级联清理消息、工作记忆、摘要与待确认动作 |

@@ -77,10 +77,7 @@ export class ConversationService {
     });
   }
 
-  listConversations(options: number | ListConversationsQuery = 50): Conversation[] {
-    if (typeof options === "number") {
-      return this.conversations.listConversations({ limit: options });
-    }
+  listConversations(options: ListConversationsQuery = {}): Conversation[] {
     const query = ListConversationsQuerySchema.parse(options);
     return this.conversations.listConversations(query);
   }

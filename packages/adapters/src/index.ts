@@ -1,4 +1,3 @@
-export * from "./sqlite/migrations.js";
 export * from "./sqlite/database.js";
 export * from "./sqlite/repositories.js";
 export * from "./sqlite/agent-repositories.js";

@@ -237,11 +237,6 @@ export class InMemoryIntakeDraftRepository implements IntakeDraftRepository {
     return structuredClone(copy);
   }
 
-  findReceiptImageById(id: string): ReceiptImage | null {
-    const found = this.db.receiptImages.get(id);
-    return found ? structuredClone(found) : null;
-  }
-
   findReceiptImageBySha256(sha256: string): ReceiptImage | null {
     for (const img of this.db.receiptImages.values()) {
       if (img.sha256 === sha256) {
@@ -251,7 +246,7 @@ export class InMemoryIntakeDraftRepository implements IntakeDraftRepository {
     return null;
   }
 
-  listReceiptImages(): ReceiptImage[] {
+  private listReceiptImages(): ReceiptImage[] {
     return [...this.db.receiptImages.values()]
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .map((img) => structuredClone(img));
@@ -441,11 +436,7 @@ export class InMemoryConversationRepository implements ConversationRepository {
     return found ? structuredClone(found) : null;
   }
 
-  listConversations(
-    options: number | ListConversationsQuery = 50,
-  ): Conversation[] {
-    const query: ListConversationsQuery =
-      typeof options === "number" ? { limit: options } : options;
+  listConversations(query: ListConversationsQuery = {}): Conversation[] {
     const limit = query.limit ?? 50;
 
     return [...this.db.conversations.values()]
@@ -741,10 +732,6 @@ export class InMemoryShoppingListRepository implements ShoppingListRepository {
     return structuredClone(copy);
   }
 
-  createMany(items: ShoppingListItem[]): ShoppingListItem[] {
-    return items.map((i) => this.create(i));
-  }
-
   findById(id: string): ShoppingListItem | null {
     const found = this.db.shoppingList.get(id);
     return found ? structuredClone(found) : null;
@@ -976,3 +963,20 @@ export const TEST_SECRETS_MASTER_KEY =
 
 export const TEST_SECRETS_MASTER_KEY_V2 =
   "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+export function createInMemoryRepositories(
+  db: InMemoryDatabase = new InMemoryDatabase(),
+) {
+  return {
+    db,
+    inventoryRepo: new InMemoryInventoryRepository(db),
+    intakeDraftRepo: new InMemoryIntakeDraftRepository(db),
+    profileRepo: new InMemoryProfileRepository(db),
+    auditRepo: new InMemoryAuditRepository(db),
+    mealLogRepo: new InMemoryMealLogRepository(db),
+    conversationRepo: new InMemoryConversationRepository(db),
+    pendingActionRepo: new InMemoryPendingActionRepository(db),
+    shoppingListRepo: new InMemoryShoppingListRepository(db),
+    reminderSettingsRepo: new InMemoryReminderSettingsRepository(db),
+  };
+}

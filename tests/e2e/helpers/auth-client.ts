@@ -63,3 +63,21 @@ export function extractCookiePair(res: Response): string {
   }
   return setCookie.split(";")[0]!;
 }
+
+export async function bootstrapAdminCookie(
+  app: ServerAppContext["app"],
+  credentials: { username: string; password: string } = {
+    username: "admin_test",
+    password: "AdminPassword123!",
+  },
+): Promise<string> {
+  const res = await app.request("/api/v1/auth/bootstrap", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(credentials),
+  });
+  if (res.status !== 201) {
+    throw new Error(`Expected 201 from bootstrap, got ${res.status}`);
+  }
+  return extractCookiePair(res);
+}

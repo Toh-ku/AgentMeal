@@ -84,12 +84,6 @@ export class SqliteShoppingListRepository implements ShoppingListRepository {
     return structuredClone(item);
   }
 
-  createMany(items: ShoppingListItem[]): ShoppingListItem[] {
-    return this.sqlite.runInTransaction(() =>
-      items.map((item) => this.create(item)),
-    );
-  }
-
   findById(id: string): ShoppingListItem | null {
     const row = this.sqlite
       .prepareCached(

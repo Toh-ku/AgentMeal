@@ -15,22 +15,7 @@ import {
   TEST_SECRETS_MASTER_KEY,
 } from "@agent-meal/fakes";
 import { createServerApp } from "@agent-meal/server";
-import { extractCookiePair } from "./helpers/auth-client.js";
-
-async function bootstrapAdminCookie(
-  app: ReturnType<typeof createServerApp>["app"],
-): Promise<string> {
-  const res = await app.request("/api/v1/auth/bootstrap", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      username: "admin_test",
-      password: "AdminPassword123!",
-    }),
-  });
-  expect(res.status).toBe(201);
-  return extractCookiePair(res);
-}
+import { bootstrapAdminCookie } from "./helpers/auth-client.js";
 
 const cleanups: Array<() => void> = [];
 

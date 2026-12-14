@@ -20,11 +20,9 @@ import {
   QuotaService,
   SESSION_TTL_SECONDS,
   redact,
-  type AgentRuntime,
   type AuditRepository,
   type Clock,
   type CompactionConfig,
-  type ContextSummarizer,
   type IdGenerator,
   type QuotaReservation,
   type StoredWebhookSecrets,
@@ -49,12 +47,7 @@ import {
   type RateLimitConfig,
 } from "./rate-limit.js";
 import { RotatingFileLogSink, type LogSink } from "./rotating-log-sink.js";
-import {
-  SqliteTenantStorageInspector,
-  TenantScopeManager,
-} from "./tenant-scope.js";
-
-export type { LogSink } from "./rotating-log-sink.js";
+import { TenantScopeManager } from "./tenant-scope.js";
 
 export const SESSION_COOKIE_NAME = "agentmeal_session";
 export const DEFAULT_JSON_BODY_LIMIT_BYTES = 1 * 1024 * 1024; // 1MB
@@ -95,10 +88,8 @@ export interface CreateServerAppOptions {
   bootstrapAdmin?: { username: string; password: string };
   visionProvider?: VisionIntakeProvider;
   webhookSender?: WebhookSender;
-  agentRuntime?: AgentRuntime;
   piStreamFn?: PiAgentRuntimeOptions["streamFn"];
   summarizerStreamFn?: PiAgentRuntimeOptions["streamFn"];
-  contextSummarizer?: ContextSummarizer;
   compactionConfig?: Partial<CompactionConfig>;
   clock?: Clock;
   ids?: IdGenerator;
@@ -107,11 +98,9 @@ export interface CreateServerAppOptions {
 
 export interface ServerAppContext {
   app: Hono<{ Variables: { user: UserAccount } }>;
-  dbPath: string;
   sqlite: SqliteDatabase;
   controlRepo: SqliteControlRepository;
   authService: AuthService;
-  quotaService: QuotaService;
   adminService: AdminService;
   tenantScope: TenantScopeManager;
   hasSecretsMasterKey: boolean;
@@ -240,13 +229,11 @@ export function createServerApp(
         userWebhookSecretCache,
       ),
     visionProvider: options.visionProvider,
-    agentRuntime: options.agentRuntime,
     piStreamFn: options.piStreamFn,
     summarizerStreamFn: options.summarizerStreamFn,
     chatTimeoutMs: options.chatTimeoutMs,
     visionTimeoutMs: options.visionTimeoutMs,
     summarizerTimeoutMs: options.summarizerTimeoutMs,
-    contextSummarizer: options.contextSummarizer,
     compactionConfig: options.compactionConfig,
     webhookSender: options.webhookSender,
     maxUserReceiptBytes,
@@ -273,12 +260,10 @@ export function createServerApp(
       });
     },
   });
-  const storageInspector = new SqliteTenantStorageInspector(sqlite);
   const adminService = new AdminService(
     controlRepo,
     sqlite,
     sharedProviderSettingsService,
-    storageInspector,
     clock,
     ids,
     (disabledUserId) => {
@@ -683,10 +668,7 @@ export function createServerApp(
         });
       }
       totalBytes += bytes.byteLength;
-      if (
-        bytes.byteLength > MAX_RECEIPT_IMAGE_BYTES ||
-        totalBytes > MAX_RECEIPT_IMAGE_BYTES
-      ) {
+      if (totalBytes > MAX_RECEIPT_IMAGE_BYTES) {
         throw new AppError({
           code: "PAYLOAD_TOO_LARGE",
           message:
@@ -981,11 +963,7 @@ export function createServerApp(
         });
       }
 
-      if (
-        !options.agentRuntime &&
-        !options.piStreamFn &&
-        !tenant.hasSharedApiKey()
-      ) {
+      if (!options.piStreamFn && !tenant.hasSharedApiKey()) {
         throw new AppError({
           code: "VALIDATION_ERROR",
           message: "管理员尚未配置模型服务，请联系管理员在管理后台完成配置。",
@@ -1445,11 +1423,9 @@ export function createServerApp(
 
   return {
     app,
-    dbPath,
     sqlite,
     controlRepo,
     authService,
-    quotaService,
     adminService,
     tenantScope,
     hasSecretsMasterKey: secretCipher.hasCurrentMasterKey(),

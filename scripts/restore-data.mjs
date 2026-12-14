@@ -7,56 +7,16 @@
  * Usage:
  *   node scripts/restore-data.mjs --from <backupDir> [--data-dir <targetDir>] [--force]
  */
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-
-function formatTimestamp(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return [
-    date.getUTCFullYear(),
-    pad(date.getUTCMonth() + 1),
-    pad(date.getUTCDate()),
-    "T",
-    pad(date.getUTCHours()),
-    pad(date.getUTCMinutes()),
-    pad(date.getUTCSeconds()),
-    "Z",
-  ].join("");
-}
-
-function sha256File(filePath) {
-  const buf = fs.readFileSync(filePath);
-  return crypto.createHash("sha256").update(buf).digest("hex");
-}
-
-function resolveContainedPath(rootDir, relativePath) {
-  const normalized = path.normalize(relativePath);
-  const resolved = path.resolve(rootDir, normalized);
-  const rootWithSep = rootDir.endsWith(path.sep)
-    ? rootDir
-    : `${rootDir}${path.sep}`;
-  if (resolved !== rootDir && !resolved.startsWith(rootWithSep)) {
-    throw new Error(`拒绝访问越界路径: ${relativePath}`);
-  }
-  return resolved;
-}
-
-function verifySqliteIntegrity(dbPath) {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    const row = db.prepare("PRAGMA integrity_check;").get();
-    const status = row ? Object.values(row)[0] : null;
-    if (status !== "ok") {
-      throw new Error(`SQLite integrity_check 失败 (${dbPath}): ${String(status)}`);
-    }
-  } finally {
-    db.close();
-  }
-}
+import {
+  formatUtcTimestamp,
+  resolveContainedPath,
+  sha256File,
+  verifySqliteIntegrity,
+} from "./lib/backup-utils.mjs";
 
 export function runRestore(options = {}) {
   if (!options.fromDir) {
@@ -94,7 +54,7 @@ export function runRestore(options = {}) {
   if (!fs.existsSync(backupDbPath)) {
     throw new Error(`备份数据库文件缺失: ${backupDbPath}`);
   }
-  const actualDbHash = sha256File(backupDbPath);
+  const actualDbHash = sha256File(backupDbPath).sha256;
   if (actualDbHash !== manifest.database.sha256) {
     throw new Error(
       `备份数据库 SHA-256 校验失败，已中止恢复 (expected=${manifest.database.sha256}, actual=${actualDbHash})`,
@@ -112,7 +72,7 @@ export function runRestore(options = {}) {
       if (!fs.existsSync(receiptFile)) {
         throw new Error(`备份原图文件缺失，已中止恢复: ${rel}`);
       }
-      const actualHash = sha256File(receiptFile);
+      const actualHash = sha256File(receiptFile).sha256;
       if (item.sha256 && actualHash !== item.sha256) {
         throw new Error(
           `备份原图 SHA-256 校验失败，已中止恢复 (${rel}): expected=${item.sha256}, actual=${actualHash}`,
@@ -143,7 +103,7 @@ export function runRestore(options = {}) {
   // 4. Move existing data into timestamped sibling rollback directory
   let rollbackDir = null;
   if (hasExistingDb || hasExistingReceipts) {
-    rollbackDir = `${targetDir}.pre-restore-${formatTimestamp()}`;
+    rollbackDir = `${targetDir}.pre-restore-${formatUtcTimestamp()}`;
     fs.mkdirSync(rollbackDir, { recursive: true });
     for (const [src, name] of [
       [targetDbPath, "agentmeal.db"],

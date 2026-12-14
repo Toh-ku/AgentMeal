@@ -15,7 +15,7 @@ import type {
   UserProfile,
 } from "@agent-meal/protocol";
 import { api, setUnauthorizedHandler } from "./lib/api";
-import { getDaysRemaining } from "./lib/format";
+import { partitionExpiringItems } from "./lib/format";
 import { AuthGate } from "./components/AuthGate";
 import type { OnboardingFinishAction } from "./components/OnboardingGuide";
 import { AdminView } from "./views/AdminView";
@@ -158,9 +158,7 @@ export function App() {
     );
   }
 
-  const aiReady = Boolean(
-    modelStatus?.configured || modelStatus?.quota.source === "shared_quota",
-  );
+  const aiReady = Boolean(modelStatus?.configured);
 
   const isAdmin = authStatus?.user?.role === "admin";
   const effectiveTab: TabId =
@@ -311,7 +309,7 @@ export function App() {
             forceShowOnboarding={forceShowOnboarding}
             onCompleteOnboarding={handleCompleteOnboarding}
             onSkipOnboarding={handleSkipOnboarding}
-            onGoToSettings={() => setActiveTab(isAdmin ? "admin" : "profile")}
+            onGoToSettings={() => setActiveTab("admin")}
             onGoToInventory={() => setActiveTab("inventory")}
             onDataMutated={handleDataMutated}
           />
@@ -402,13 +400,6 @@ function Avatar({ name }: { name: string }) {
 }
 
 function countExpiring(items: InventoryItem[]): number {
-  let count = 0;
-  for (const item of items) {
-    if (item.status === "consumed" || item.status === "discarded") continue;
-    const days = getDaysRemaining(item.expiresAt);
-    if (days !== null && days <= 3) {
-      count += 1;
-    }
-  }
-  return count;
+  const { expired, expiringSoon } = partitionExpiringItems(items);
+  return expired.length + expiringSoon.length;
 }

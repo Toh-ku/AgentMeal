@@ -10,12 +10,13 @@ import {
   type UpdateShoppingListItemInput,
 } from "@agent-meal/protocol";
 import { AppError } from "../errors.js";
-import type {
-  AuditRepository,
-  Clock,
-  IdGenerator,
-  ShoppingListRepository,
-  TransactionManager,
+import {
+  runInOptionalTx,
+  type AuditRepository,
+  type Clock,
+  type IdGenerator,
+  type ShoppingListRepository,
+  type TransactionManager,
 } from "../ports/index.js";
 import { redact } from "../security/redact.js";
 
@@ -170,10 +171,6 @@ export class ShoppingListService {
     private readonly tx?: TransactionManager,
   ) {}
 
-  private runInTx<T>(fn: () => T): T {
-    return this.tx ? this.tx.runInTransaction(fn) : fn();
-  }
-
   list(rawQuery?: ListShoppingListQuery): ShoppingListItem[] {
     const query = rawQuery ? ListShoppingListQuerySchema.parse(rawQuery) : {};
     return this.repo.list(query);
@@ -204,7 +201,7 @@ export class ShoppingListService {
     const normalizedName =
       normalizeIngredientName(input.name) || input.name.trim().toLowerCase();
 
-    return this.runInTx(() => {
+    return runInOptionalTx(this.tx, () => {
       const existingPending =
         this.repo.findPendingByNormalizedName(normalizedName);
 
@@ -285,7 +282,7 @@ export class ShoppingListService {
     source: ShoppingListSource,
     actor: "user" | "agent" = "user",
   ): Array<{ item: ShoppingListItem; merged: boolean }> {
-    return this.runInTx(() =>
+    return runInOptionalTx(this.tx, () =>
       entries.map((entry) =>
         this.add(
           {
@@ -306,7 +303,7 @@ export class ShoppingListService {
     const input = UpdateShoppingListItemInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
 
-    return this.runInTx(() => {
+    return runInOptionalTx(this.tx, () => {
       const existing = this.getById(id);
       const nextName = input.name ?? existing.name;
       const nextNormalized =
@@ -359,7 +356,7 @@ export class ShoppingListService {
   }
 
   remove(id: string): void {
-    this.runInTx(() => {
+    runInOptionalTx(this.tx, () => {
       const existing = this.getById(id);
       this.repo.delete(id);
       this.audit.append({
@@ -375,7 +372,7 @@ export class ShoppingListService {
   }
 
   clearPurchased(): ClearPurchasedShoppingListOutput {
-    return this.runInTx(() => {
+    return runInOptionalTx(this.tx, () => {
       const deletedCount = this.repo.deletePurchased();
       if (deletedCount > 0) {
         this.audit.append({

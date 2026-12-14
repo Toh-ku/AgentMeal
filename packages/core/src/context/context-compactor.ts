@@ -201,7 +201,6 @@ export class FallbackContextSummarizer implements ContextSummarizer {
   constructor(
     private readonly primary: ContextSummarizer,
     private readonly fallback: ContextSummarizer = new DeterministicFallbackSummarizer(),
-    private readonly onOutcome?: (outcome: SummarizerOutcome) => void,
   ) {}
 
   get lastOutcome(): SummarizerOutcome | null {
@@ -223,7 +222,6 @@ export class FallbackContextSummarizer implements ContextSummarizer {
           durationMs: Math.max(0, Date.now() - startedMs),
         };
         this._lastOutcome = outcome;
-        this.onOutcome?.(outcome);
         return parsed.data;
       }
 
@@ -238,7 +236,6 @@ export class FallbackContextSummarizer implements ContextSummarizer {
         fallbackReason: redactString(`schema_validation_failed: ${reason}`),
       };
       this._lastOutcome = outcome;
-      this.onOutcome?.(outcome);
       return degraded;
     } catch (err) {
       const degraded = await this.fallback.summarize(input);
@@ -250,7 +247,6 @@ export class FallbackContextSummarizer implements ContextSummarizer {
         ).slice(0, 240),
       };
       this._lastOutcome = outcome;
-      this.onOutcome?.(outcome);
       return degraded;
     }
   }

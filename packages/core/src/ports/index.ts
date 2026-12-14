@@ -41,6 +41,13 @@ export interface TransactionManager {
   runInTransaction<T>(fn: () => T): T;
 }
 
+export function runInOptionalTx<T>(
+  tx: TransactionManager | undefined,
+  fn: () => T,
+): T {
+  return tx ? tx.runInTransaction(fn) : fn();
+}
+
 export interface InventoryRepository {
   create(item: InventoryItem): InventoryItem;
   createMany(items: InventoryItem[]): InventoryItem[];
@@ -59,9 +66,7 @@ export interface InventoryRepository {
 
 export interface IntakeDraftRepository {
   createReceiptImage(image: ReceiptImage): ReceiptImage;
-  findReceiptImageById(id: string): ReceiptImage | null;
   findReceiptImageBySha256(sha256: string): ReceiptImage | null;
-  listReceiptImages(): ReceiptImage[];
   getReceiptStorageStats(): ReceiptStorageStats;
   listPurgeableReceiptImages(params: {
     olderThanIso?: string;
@@ -141,7 +146,6 @@ export interface WebhookSecretStore {
 
 export interface ShoppingListRepository {
   create(item: ShoppingListItem): ShoppingListItem;
-  createMany(items: ShoppingListItem[]): ShoppingListItem[];
   findById(id: string): ShoppingListItem | null;
   findPendingByNormalizedName(normalizedName: string): ShoppingListItem | null;
   findByLinkedDraftId(draftId: string): ShoppingListItem[];
@@ -252,7 +256,7 @@ export interface MealLogRepository {
 export interface ConversationRepository {
   createConversation(conversation: Conversation): Conversation;
   findConversationById(id: string): Conversation | null;
-  listConversations(options?: number | ListConversationsQuery): Conversation[];
+  listConversations(options?: ListConversationsQuery): Conversation[];
   updateConversation(conversation: Conversation): Conversation;
   deleteConversation(id: string): boolean;
   appendMessage(message: Message): Message;
@@ -352,7 +356,6 @@ export interface DailyQuotaUsage {
 }
 
 export interface ControlRepository {
-  countUsers(): number;
   countAdmins(): number;
   createUser(user: StoredUserRecord): StoredUserRecord;
   findUserById(id: string): StoredUserRecord | null;
@@ -376,7 +379,6 @@ export interface ControlRepository {
 
   createInvite(invite: InviteCode): InviteCode;
   findInviteByCode(code: string): InviteCode | null;
-  findInviteById(id: string): InviteCode | null;
   listInvites(): InviteCode[];
   revokeInvite(id: string, revokedAt: string): InviteCode | null;
   incrementInviteUsedCount(id: string): InviteCode | null;
@@ -416,10 +418,4 @@ export interface ControlRepository {
 export interface PasswordHasher {
   hash(password: string): Promise<string>;
   verify(password: string, storedHash: string): Promise<boolean>;
-}
-
-export interface TenantStorageInspector {
-  inspectUser(userId: string): {
-    storageBytes: number;
-  };
 }

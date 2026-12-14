@@ -16,6 +16,7 @@ import {
   createServerApp,
   startHttpServer,
 } from "../../../apps/server/src/index.js";
+import { countToolResultsAfterLastUser } from "./sse.js";
 
 function extractLatestUserText(
   messages: ReadonlyArray<{ role?: string; content?: unknown }>,
@@ -81,17 +82,7 @@ async function main() {
         content?: unknown;
       }>;
       const userText = extractLatestUserText(msgs);
-
-      let lastUserIdx = -1;
-      for (let i = msgs.length - 1; i >= 0; i -= 1) {
-        if (msgs[i]?.role === "user") {
-          lastUserIdx = i;
-          break;
-        }
-      }
-      const toolResultsAfterUser = msgs
-        .slice(lastUserIdx + 1)
-        .filter((m) => m.role === "toolResult").length;
+      const toolResultsAfterUser = countToolResultsAfterLastUser(msgs);
 
       if (userText.includes("待买") || userText.includes("加购")) {
         if (toolResultsAfterUser === 0) {

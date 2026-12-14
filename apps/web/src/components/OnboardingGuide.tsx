@@ -19,6 +19,11 @@ import type {
   UpdateUserProfileInput,
   UserProfile,
 } from "@agent-meal/protocol";
+import {
+  COMMON_APPLIANCES,
+  COMMON_STAPLES,
+  togglePantryStaple,
+} from "../lib/format";
 
 const COMMON_ALLERGENS = [
   "花生",
@@ -41,32 +46,6 @@ const PREP_MINUTE_OPTIONS: Array<{ label: string; value: number | null }> = [
   { label: "45 分钟", value: 45 },
   { label: "60 分钟", value: 60 },
   { label: "不限", value: null },
-];
-
-const COMMON_APPLIANCES = [
-  "燃气灶",
-  "电饭煲",
-  "空气炸锅",
-  "微波炉",
-  "烤箱",
-  "电磁炉",
-  "电压力锅",
-  "破壁机",
-];
-
-const COMMON_STAPLES = [
-  "盐",
-  "食用油",
-  "生抽",
-  "老抽",
-  "蚝油",
-  "料酒",
-  "醋",
-  "白糖",
-  "淀粉",
-  "蒜",
-  "姜",
-  "葱",
 ];
 
 export type OnboardingFinishAction = "chat" | "receipt" | "admin";
@@ -153,16 +132,7 @@ export function OnboardingGuide({
   }
 
   function toggleStaple(name: string) {
-    const existing = pantryStaples.find((s) => s.name === name);
-    if (existing) {
-      setPantryStaples(
-        pantryStaples.map((s) =>
-          s.name === name ? { ...s, available: !s.available } : s,
-        ),
-      );
-    } else {
-      setPantryStaples([...pantryStaples, { name, available: true }]);
-    }
+    setPantryStaples((prev) => togglePantryStaple(prev, name));
   }
 
   function selectAllBasicStaples() {

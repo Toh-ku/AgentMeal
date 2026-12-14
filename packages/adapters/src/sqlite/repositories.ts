@@ -334,7 +334,7 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
     return structuredClone(image);
   }
 
-  findReceiptImageById(id: string): ReceiptImage | null {
+  private findReceiptImageById(id: string): ReceiptImage | null {
     const row = this.sqlite
       .prepareCached("SELECT * FROM receipt_images WHERE user_id = ? AND id = ?")
       .get(this.userId, id) as ReceiptImageRow | undefined;
@@ -350,14 +350,22 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
     return row ? mapReceiptImageRow(row) : null;
   }
 
-  listReceiptImages(): ReceiptImage[] {
-    const rows = this.sqlite
-      .prepareCached(
-        "SELECT * FROM receipt_images WHERE user_id = ? ORDER BY created_at ASC, id ASC",
+  private static readonly LATEST_DRAFT_STATUS_SUBQUERY = `(
+    SELECT d.status
+    FROM intake_drafts d
+    WHERE d.user_id = ri.user_id
+      AND (
+        d.receipt_image_id = ri.id
+        OR EXISTS (
+          SELECT 1 FROM intake_draft_images idi
+          WHERE idi.user_id = ri.user_id
+            AND idi.draft_id = d.id
+            AND idi.receipt_image_id = ri.id
+        )
       )
-      .all(this.userId) as unknown as ReceiptImageRow[];
-    return rows.map(mapReceiptImageRow);
-  }
+    ORDER BY d.created_at DESC, d.rowid DESC
+    LIMIT 1
+  )`;
 
   getReceiptStorageStats(): ReceiptStorageStats {
     const row = this.sqlite
@@ -367,22 +375,7 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
             ri.id AS image_id,
             ri.size_bytes AS size_bytes,
             ri.purged_at AS purged_at,
-            (
-              SELECT d.status
-              FROM intake_drafts d
-              WHERE d.user_id = ri.user_id
-                AND (
-                  d.receipt_image_id = ri.id
-                  OR EXISTS (
-                    SELECT 1 FROM intake_draft_images idi
-                    WHERE idi.user_id = ri.user_id
-                      AND idi.draft_id = d.id
-                      AND idi.receipt_image_id = ri.id
-                  )
-                )
-              ORDER BY d.created_at DESC, d.rowid DESC
-              LIMIT 1
-            ) AS latest_status
+            ${SqliteIntakeDraftRepository.LATEST_DRAFT_STATUS_SUBQUERY} AS latest_status
           FROM receipt_images ri
           WHERE ri.user_id = ?
         )
@@ -416,22 +409,7 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
          FROM (
            SELECT
              ri.*,
-             (
-               SELECT d.status
-               FROM intake_drafts d
-               WHERE d.user_id = ri.user_id
-                 AND (
-                   d.receipt_image_id = ri.id
-                   OR EXISTS (
-                     SELECT 1 FROM intake_draft_images idi
-                     WHERE idi.user_id = ri.user_id
-                       AND idi.draft_id = d.id
-                       AND idi.receipt_image_id = ri.id
-                   )
-                 )
-               ORDER BY d.created_at DESC, d.rowid DESC
-               LIMIT 1
-             ) AS latest_status
+             ${SqliteIntakeDraftRepository.LATEST_DRAFT_STATUS_SUBQUERY} AS latest_status
            FROM receipt_images ri
            WHERE ri.user_id = ?
              AND ri.purged_at IS NULL

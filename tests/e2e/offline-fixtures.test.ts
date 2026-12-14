@@ -24,6 +24,7 @@ import {
   SequentialIdGenerator,
 } from "@agent-meal/fakes";
 import { createAuthenticatedServer } from "./helpers/auth-client.js";
+import { buildReceiptFormData } from "./helpers/receipt-form.js";
 import { parseSseEvents } from "./helpers/sse.js";
 
 const cleanups: Array<() => void> = [];
@@ -39,17 +40,11 @@ function buildImageForm(
   sourceType: "receipt_photo" | "app_order_screenshot" = "receipt_photo",
   mimeType: "image/jpeg" | "image/png" = "image/jpeg",
 ): FormData {
-  const form = new FormData();
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  form.append(
-    "file",
-    new File([copy], mimeType === "image/png" ? "order.png" : "receipt.jpg", {
-      type: mimeType,
-    }),
-  );
-  form.append("sourceType", sourceType);
-  return form;
+  return buildReceiptFormData(bytes, {
+    fileName: mimeType === "image/png" ? "order.png" : "receipt.jpg",
+    mimeType,
+    sourceType,
+  });
 }
 
 describe("E2E-OFFLINE-FIXTURES", () => {

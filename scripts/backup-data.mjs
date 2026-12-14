@@ -6,48 +6,22 @@
  * Usage:
  *   node scripts/backup-data.mjs [--data-dir <dir>] [--out <dir>] [--without-receipts] [--keep-last <N>]
  */
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import {
+  formatUtcTimestamp,
+  resolveContainedPath,
+  sha256File,
+  verifySqliteIntegrity,
+} from "./lib/backup-utils.mjs";
 
 const BACKUP_DIR_NAME_REGEX = /^\d{8}T\d{6}Z$/;
 const DEFAULT_KEEP_LAST = 7;
 
-export function formatBackupTimestamp(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return [
-    date.getUTCFullYear(),
-    pad(date.getUTCMonth() + 1),
-    pad(date.getUTCDate()),
-    "T",
-    pad(date.getUTCHours()),
-    pad(date.getUTCMinutes()),
-    pad(date.getUTCSeconds()),
-    "Z",
-  ].join("");
-}
-
-function sha256File(filePath) {
-  const hash = crypto.createHash("sha256");
-  const buf = fs.readFileSync(filePath);
-  hash.update(buf);
-  return { sha256: hash.digest("hex"), sizeBytes: buf.byteLength };
-}
-
-function resolveContainedPath(rootDir, relativePath) {
-  const normalized = path.normalize(relativePath);
-  const resolved = path.resolve(rootDir, normalized);
-  const rootWithSep = rootDir.endsWith(path.sep)
-    ? rootDir
-    : `${rootDir}${path.sep}`;
-  if (resolved !== rootDir && !resolved.startsWith(rootWithSep)) {
-    throw new Error(`拒绝访问越界路径: ${relativePath}`);
-  }
-  return resolved;
-}
+export const formatBackupTimestamp = formatUtcTimestamp;
 
 function vacuumDatabaseInto(sourceDbPath, targetDbPath) {
   fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
@@ -66,18 +40,7 @@ function vacuumDatabaseInto(sourceDbPath, targetDbPath) {
     srcDb.close();
   }
 
-  const verifyDb = new DatabaseSync(resolvedTarget, { readOnly: true });
-  try {
-    const row = verifyDb.prepare("PRAGMA integrity_check;").get();
-    const status = row ? Object.values(row)[0] : null;
-    if (status !== "ok") {
-      throw new Error(
-        `SQLite integrity_check failed for ${resolvedTarget}: ${String(status)}`,
-      );
-    }
-  } finally {
-    verifyDb.close();
-  }
+  verifySqliteIntegrity(resolvedTarget);
 
   return sha256File(resolvedTarget);
 }

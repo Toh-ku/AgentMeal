@@ -15,7 +15,12 @@ import {
   type ReceiptSourceType,
   type ReceiptStorageStats,
 } from "@agent-meal/protocol";
-import { normalizeNullableUtcIso, normalizeUtcIso } from "../date-utils.js";
+import {
+  MS_PER_DAY,
+  computeExpiresAt,
+  normalizeNullableUtcIso,
+  normalizeUtcIso,
+} from "../date-utils.js";
 import { AppError } from "../errors.js";
 import { clampQuantity } from "../inventory/inventory-service.js";
 import type {
@@ -31,30 +36,8 @@ import type {
 import { redact, redactString } from "../security/redact.js";
 import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MS_PER_HOUR = 60 * 60 * 1000;
 export const DEFAULT_MAX_USER_RECEIPT_BYTES = 200 * 1024 * 1024; // 200MB
-
-function computeExpiresAt(
-  baseIso: string,
-  shelfLifeDays: number | null | undefined,
-): string | null {
-  if (!shelfLifeDays || shelfLifeDays <= 0) {
-    return null;
-  }
-  const baseMs = Date.parse(baseIso);
-  if (Number.isNaN(baseMs)) {
-    return null;
-  }
-  return new Date(baseMs + shelfLifeDays * MS_PER_DAY).toISOString();
-}
-
-function normalizePurchasedAt(
-  rawPurchasedAt: string | null | undefined,
-  fallbackIso: string,
-): string {
-  return normalizeUtcIso(rawPurchasedAt, fallbackIso);
-}
 
 export interface IntakeServiceOptions {
   maxUserReceiptBytes?: number;
@@ -80,24 +63,6 @@ export class IntakeService {
       typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
         ? Math.floor(rawLimit)
         : DEFAULT_MAX_USER_RECEIPT_BYTES;
-  }
-
-  async createDraftFromImage(params: {
-    bytes: Uint8Array;
-    declaredMimeType?: string;
-    sourceType: ReceiptSourceType;
-    signal?: AbortSignal;
-  }): Promise<IntakeDraft> {
-    return this.createDraftFromImages({
-      images: [
-        {
-          bytes: params.bytes,
-          declaredMimeType: params.declaredMimeType,
-        },
-      ],
-      sourceType: params.sourceType,
-      signal: params.signal,
-    });
   }
 
   async createDraftFromImages(params: {
@@ -323,7 +288,7 @@ export class IntakeService {
       });
     }
 
-    const purchasedAt = normalizePurchasedAt(parsed.data.purchasedAt, nowIso);
+    const purchasedAt = normalizeUtcIso(parsed.data.purchasedAt, nowIso);
     const draftItems: IntakeDraftItem[] = parsed.data.items.map((item) => ({
       id: this.ids.nextId("ditem"),
       rawText: redactString(item.rawText),
@@ -416,7 +381,7 @@ export class IntakeService {
       }
 
       const nowIso = this.clock.now().toISOString();
-      const purchasedAt = normalizePurchasedAt(
+      const purchasedAt = normalizeUtcIso(
         input.purchasedAt ?? existing.purchasedAt,
         nowIso,
       );

@@ -14,9 +14,6 @@ importers:
       '@types/node':
         specifier: ^22.15.0
         version: 22.20.7
-      playwright:
-        specifier: ^1.65.2
-        version: 1.65.2
       tsx:
         specifier: ^4.19.3
         version: 4.23.15
@@ -105,9 +102,6 @@ importers:
       '@agent-meal/protocol':
         specifier: workspace:*
         version: link:../protocol
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
 
   packages/fakes:
     dependencies:

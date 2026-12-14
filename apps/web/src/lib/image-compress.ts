@@ -1,3 +1,5 @@
+import { formatBytes } from "./format.js";
+
 export const RECEIPT_MAX_DIMENSION = 2048;
 export const RECEIPT_JPEG_QUALITY = 0.85;
 export const RECEIPT_SKIP_COMPRESS_MAX_BYTES = 600 * 1024;
@@ -68,10 +70,7 @@ export function shouldSkipCompression(params: {
 }
 
 export function formatBytesShort(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return formatBytes(bytes, 0);
 }
 
 function replaceExtWithJpg(filename: string): string {

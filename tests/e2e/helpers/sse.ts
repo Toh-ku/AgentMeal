@@ -14,3 +14,18 @@ export function parseSseEvents(rawBody: string): AgentSseEvent[] {
   }
   return events;
 }
+
+export function countToolResultsAfterLastUser(
+  messages: ReadonlyArray<{ role?: string }>,
+): number {
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  return messages
+    .slice(lastUserIdx + 1)
+    .filter((m) => m.role === "toolResult").length;
+}

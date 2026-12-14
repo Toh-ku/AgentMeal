@@ -41,9 +41,6 @@ describe("AuthService, QuotaService, and AdminService", () => {
       controlRepo,
       controlDb,
       sharedProviderSettings,
-      {
-        inspectUser: () => ({ storageBytes: 2048 }),
-      },
       clock,
       ids,
       (uid) => disabledCalls.push(uid),
@@ -143,14 +140,14 @@ describe("AuthService, QuotaService, and AdminService", () => {
       dailyVisionQuota: 1,
     });
 
-    quota.consumeSharedQuota(updatedBob, "chat");
-    quota.consumeSharedQuota(updatedBob, "chat");
-    expect(() => quota.consumeSharedQuota(updatedBob, "chat")).toThrow(
+    quota.reserveSharedQuota(updatedBob, "chat");
+    quota.reserveSharedQuota(updatedBob, "chat");
+    expect(() => quota.reserveSharedQuota(updatedBob, "chat")).toThrow(
       /配额已用完/,
     );
 
-    quota.consumeSharedQuota(updatedBob, "vision");
-    expect(() => quota.consumeSharedQuota(updatedBob, "vision")).toThrow(
+    quota.reserveSharedQuota(updatedBob, "vision");
+    expect(() => quota.reserveSharedQuota(updatedBob, "vision")).toThrow(
       /配额已用完/,
     );
 
@@ -165,7 +162,7 @@ describe("AuthService, QuotaService, and AdminService", () => {
 
     // Next Asia/Shanghai day resets quota cleanly (2026-12-07T01:00Z = 09:00 CST)
     clock.set("2026-12-07T01:00:00.000Z");
-    expect(() => quota.consumeSharedQuota(updatedBob, "chat")).not.toThrow();
+    expect(() => quota.reserveSharedQuota(updatedBob, "chat")).not.toThrow();
   });
 
   it("supports reserve/refund with zero floor, Asia/Shanghai midnight rollover, and invalid timezone UTC fallback", async () => {

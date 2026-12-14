@@ -13,8 +13,9 @@ import {
   type SecretStore,
 } from "@agent-meal/core";
 import {
-  dispatchPiStreamSimple,
   resolvePiModelConfig,
+  resolveTimeoutMs,
+  runSinglePiStream,
 } from "./model-factory.js";
 import { extractJsonObject } from "./pi-vision-provider.js";
 
@@ -34,20 +35,6 @@ const SUMMARIZER_SYSTEM_PROMPT = [
 export interface PiContextSummarizerOptions {
   streamFn?: StreamFn;
   timeoutMs?: number;
-}
-
-function resolveSummarizerTimeoutMs(
-  override: number | undefined,
-  envVar: string | undefined,
-): number {
-  if (override !== undefined && Number.isFinite(override) && override > 0) {
-    return Math.floor(override);
-  }
-  const parsed = envVar ? Number(envVar) : Number.NaN;
-  if (Number.isFinite(parsed) && parsed > 0) {
-    return Math.floor(parsed);
-  }
-  return DEFAULT_SUMMARIZER_TIMEOUT_MS;
 }
 
 function buildSummarizerUserPrompt(input: {
@@ -102,9 +89,10 @@ export class PiContextSummarizer implements ContextSummarizer {
     private readonly secretStore: SecretStore,
     private readonly options: PiContextSummarizerOptions = {},
   ) {
-    this.timeoutMs = resolveSummarizerTimeoutMs(
+    this.timeoutMs = resolveTimeoutMs(
       options.timeoutMs,
       process.env.AGENTMEAL_SUMMARIZER_TIMEOUT_MS,
+      DEFAULT_SUMMARIZER_TIMEOUT_MS,
     );
   }
 
@@ -129,59 +117,24 @@ export class PiContextSummarizer implements ContextSummarizer {
       ],
     });
 
-    const timeoutController = new AbortController();
-    let timedOut = false;
-    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutTimer = setTimeout(() => {
-        timedOut = true;
-        timeoutController.abort();
-        reject(new Error("上下文摘要压缩超时 (timeout)"));
-      }, this.timeoutMs);
-      timeoutTimer.unref?.();
-    });
-
     const samplingParams =
       model.api === "openai-completions"
         ? { response_format: { type: "json_object" } }
         : undefined;
 
-    const streamOptions = {
+    const rawText = await runSinglePiStream({
+      model,
+      context,
       apiKey,
       temperature: 0.1,
       maxTokens: 1024,
-      signal: timeoutController.signal,
-      ...(samplingParams ? { samplingParams } : {}),
-    };
-
-    const stream = this.options.streamFn
-      ? await Promise.resolve(
-          this.options.streamFn(model, context, streamOptions),
-        )
-      : dispatchPiStreamSimple(model, context, streamOptions);
-
-    let finalMsg;
-    try {
-      finalMsg = await Promise.race([stream.result(), timeoutPromise]);
-    } finally {
-      if (timeoutTimer) clearTimeout(timeoutTimer);
-    }
-
-    if (timedOut) {
-      throw new Error("上下文摘要压缩超时 (timeout)");
-    }
-    if (finalMsg.stopReason === "error" || finalMsg.stopReason === "aborted") {
-      throw new Error(finalMsg.errorMessage ?? "上下文摘要模型调用失败");
-    }
-
-    const rawText = finalMsg.content
-      .filter((b) => b.type === "text")
-      .map((b) => b.text)
-      .join("");
-
-    if (!rawText.trim()) {
-      throw new Error("上下文摘要模型返回空文本");
-    }
+      samplingParams,
+      timeoutMs: this.timeoutMs,
+      timeoutMessage: "上下文摘要压缩超时 (timeout)",
+      failureMessage: "上下文摘要模型调用失败",
+      emptyTextMessage: () => "上下文摘要模型返回空文本",
+      streamFn: this.options.streamFn,
+    });
 
     const parsedJson = extractJsonObject(rawText);
     return ContextCompactionResultSchema.parse(parsedJson);

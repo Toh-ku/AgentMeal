@@ -11,7 +11,6 @@ import {
   type ClearPurchasedShoppingListOutput,
   type ConfirmIntakeDraftInput,
   type ConfirmIntakeDraftOutput,
-  type ContextSummary,
   type Conversation,
   type CreateInventoryItemInput,
   type CreateInviteInput,
@@ -81,7 +80,6 @@ export interface ConversationDetail {
   conversation: Conversation;
   messages: Message[];
   workingContext: WorkingContext;
-  latestSummary: ContextSummary | null;
   pendingActions: PendingAction[];
 }
 
@@ -119,20 +117,24 @@ async function parseErrorResponse(res: Response): Promise<ApiClientError> {
   });
 }
 
-async function requestJson<T>(
+async function fetchChecked(
   input: string,
   init?: RequestInit,
-): Promise<T> {
+  networkErrorMessage = "无法连接到本地 AgentMeal 服务，请确认后端已启动。",
+): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(input, {
       ...init,
       credentials: "same-origin",
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
     throw new ApiClientError({
       code: "NETWORK_ERROR",
-      message: "无法连接到本地 AgentMeal 服务，请确认后端已启动。",
+      message: networkErrorMessage,
       retryable: true,
       status: 0,
     });
@@ -150,7 +152,27 @@ async function requestJson<T>(
     throw err;
   }
 
+  return res;
+}
+
+async function requestJson<T>(
+  input: string,
+  init?: RequestInit,
+): Promise<T> {
+  const res = await fetchChecked(input, init);
   return (await res.json()) as T;
+}
+
+function requestJsonBody<T>(
+  input: string,
+  method: "POST" | "PUT" | "PATCH",
+  body: unknown,
+): Promise<T> {
+  return requestJson<T>(input, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 export const api = {
@@ -163,27 +185,15 @@ export const api = {
   },
 
   bootstrapAdmin(input: AuthBootstrapAdminInput): Promise<AuthStatusView> {
-    return requestJson<AuthStatusView>("/api/v1/auth/bootstrap", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    return requestJsonBody<AuthStatusView>("/api/v1/auth/bootstrap", "POST", input);
   },
 
   registerWithInvite(input: AuthRegisterInput): Promise<AuthStatusView> {
-    return requestJson<AuthStatusView>("/api/v1/auth/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    return requestJsonBody<AuthStatusView>("/api/v1/auth/register", "POST", input);
   },
 
   login(input: AuthLoginInput): Promise<AuthStatusView> {
-    return requestJson<AuthStatusView>("/api/v1/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    return requestJsonBody<AuthStatusView>("/api/v1/auth/login", "POST", input);
   },
 
   logout(): Promise<AuthStatusView> {
@@ -207,13 +217,10 @@ export const api = {
   },
 
   async createAdminInvite(input: CreateInviteInput): Promise<InviteCode> {
-    const res = await requestJson<{ invite: InviteCode }>(
+    const res = await requestJsonBody<{ invite: InviteCode }>(
       "/api/v1/admin/invites",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "POST",
+      input,
     );
     return res.invite;
   },
@@ -237,13 +244,10 @@ export const api = {
     id: string,
     input: AdminUpdateUserInput,
   ): Promise<AdminUserSummary> {
-    const res = await requestJson<{ user: AdminUserSummary }>(
+    const res = await requestJsonBody<{ user: AdminUserSummary }>(
       `/api/v1/admin/users/${encodeURIComponent(id)}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "PATCH",
+      input,
     );
     return res.user;
   },
@@ -258,13 +262,10 @@ export const api = {
   async updateSharedProviderSettings(
     input: UpdateProviderSettingsInput,
   ): Promise<ProviderSettingsView> {
-    const res = await requestJson<{ settings: ProviderSettingsView }>(
+    const res = await requestJsonBody<{ settings: ProviderSettingsView }>(
       "/api/v1/admin/settings/shared-provider",
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "PUT",
+      input,
     );
     return res.settings;
   },
@@ -288,11 +289,11 @@ export const api = {
   async createInventoryItem(
     input: CreateInventoryItemInput,
   ): Promise<InventoryItem> {
-    const res = await requestJson<{ item: InventoryItem }>("/api/v1/inventory", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await requestJsonBody<{ item: InventoryItem }>(
+      "/api/v1/inventory",
+      "POST",
+      input,
+    );
     return res.item;
   },
 
@@ -300,13 +301,10 @@ export const api = {
     id: string,
     input: UpdateInventoryItemInput,
   ): Promise<InventoryItem> {
-    const res = await requestJson<{ item: InventoryItem }>(
+    const res = await requestJsonBody<{ item: InventoryItem }>(
       `/api/v1/inventory/${encodeURIComponent(id)}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "PATCH",
+      input,
     );
     return res.item;
   },
@@ -345,13 +343,10 @@ export const api = {
     id: string,
     input: ConfirmIntakeDraftInput,
   ): Promise<ConfirmIntakeDraftOutput> {
-    return requestJson<ConfirmIntakeDraftOutput>(
+    return requestJsonBody<ConfirmIntakeDraftOutput>(
       `/api/v1/intake-drafts/${encodeURIComponent(id)}/confirm`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "POST",
+      input,
     );
   },
 
@@ -361,11 +356,11 @@ export const api = {
   },
 
   async updateProfile(input: UpdateUserProfileInput): Promise<UserProfile> {
-    const res = await requestJson<{ profile: UserProfile }>("/api/v1/profile", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await requestJsonBody<{ profile: UserProfile }>(
+      "/api/v1/profile",
+      "PUT",
+      input,
+    );
     return res.profile;
   },
 
@@ -377,11 +372,11 @@ export const api = {
   },
 
   async createMealLog(input: CreateMealLogInput): Promise<MealLog> {
-    const res = await requestJson<{ log: MealLog }>("/api/v1/meal-logs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await requestJsonBody<{ log: MealLog }>(
+      "/api/v1/meal-logs",
+      "POST",
+      input,
+    );
     return res.log;
   },
 
@@ -410,27 +405,20 @@ export const api = {
     conversation: Conversation;
     workingContext: WorkingContext;
   }> {
-    return requestJson<{
+    return requestJsonBody<{
       conversation: Conversation;
       workingContext: WorkingContext;
-    }>("/api/v1/conversations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(title ? { title } : {}),
-    });
+    }>("/api/v1/conversations", "POST", title ? { title } : {});
   },
 
   async updateConversation(
     id: string,
     input: UpdateConversationInput,
   ): Promise<Conversation> {
-    const res = await requestJson<{ conversation: Conversation }>(
+    const res = await requestJsonBody<{ conversation: Conversation }>(
       `/api/v1/conversations/${encodeURIComponent(id)}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "PATCH",
+      input,
     );
     return res.conversation;
   },
@@ -452,13 +440,10 @@ export const api = {
     conversationId: string,
     patch: PatchWorkingContextInput,
   ): Promise<WorkingContext> {
-    const res = await requestJson<{ workingContext: WorkingContext }>(
+    const res = await requestJsonBody<{ workingContext: WorkingContext }>(
       `/api/v1/conversations/${encodeURIComponent(conversationId)}/working-context`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      },
+      "PATCH",
+      patch,
     );
     return res.workingContext;
   },
@@ -471,11 +456,10 @@ export const api = {
   ): Promise<void> {
     let res: Response;
     try {
-      res = await fetch(
+      res = await fetchChecked(
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
         {
           method: "POST",
-          credentials: "same-origin",
           headers: {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
@@ -483,23 +467,11 @@ export const api = {
           body: JSON.stringify({ content }),
           signal,
         },
+        "流式连接失败，请确认本地服务正常运行。",
       );
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
-      }
-      throw new ApiClientError({
-        code: "NETWORK_ERROR",
-        message: "流式连接失败，请确认本地服务正常运行。",
-        retryable: true,
-        status: 0,
-      });
-    }
-
-    if (!res.ok) {
-      const err = await parseErrorResponse(res);
-      if (err.status === 401 && unauthorizedHandler) {
-        unauthorizedHandler();
       }
       throw err;
     }
@@ -540,13 +512,10 @@ export const api = {
     id: string,
     input: DecidePendingActionInput,
   ): Promise<DecidePendingActionOutput> {
-    return requestJson<DecidePendingActionOutput>(
+    return requestJsonBody<DecidePendingActionOutput>(
       `/api/v1/pending-actions/${encodeURIComponent(id)}/decision`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "POST",
+      input,
     );
   },
 
@@ -567,11 +536,11 @@ export const api = {
   purgeReceiptImages(
     input: Partial<PurgeReceiptsInput> = {},
   ): Promise<PurgeReceiptsOutput> {
-    return requestJson<PurgeReceiptsOutput>("/api/v1/privacy/receipts/purge", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    return requestJsonBody<PurgeReceiptsOutput>(
+      "/api/v1/privacy/receipts/purge",
+      "POST",
+      input,
+    );
   },
 
   async listShoppingList(
@@ -591,13 +560,10 @@ export const api = {
   addShoppingListItem(
     input: CreateShoppingListItemInput,
   ): Promise<{ item: ShoppingListItem; merged: boolean }> {
-    return requestJson<{ item: ShoppingListItem; merged: boolean }>(
+    return requestJsonBody<{ item: ShoppingListItem; merged: boolean }>(
       "/api/v1/shopping-list",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "POST",
+      input,
     );
   },
 
@@ -605,13 +571,10 @@ export const api = {
     id: string,
     input: UpdateShoppingListItemInput,
   ): Promise<ShoppingListItem> {
-    const res = await requestJson<{ item: ShoppingListItem }>(
+    const res = await requestJsonBody<{ item: ShoppingListItem }>(
       `/api/v1/shopping-list/${encodeURIComponent(id)}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "PATCH",
+      input,
     );
     return res.item;
   },
@@ -640,13 +603,10 @@ export const api = {
   async updateReminderSettings(
     input: UpdateReminderSettingsInput,
   ): Promise<ReminderSettingsView> {
-    const res = await requestJson<{ settings: ReminderSettingsView }>(
+    const res = await requestJsonBody<{ settings: ReminderSettingsView }>(
       "/api/v1/settings/reminders",
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
+      "PUT",
+      input,
     );
     return res.settings;
   },

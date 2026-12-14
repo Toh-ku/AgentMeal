@@ -3,18 +3,21 @@ import {
   type CreateMealLogInput,
   type MealLog,
 } from "@agent-meal/protocol";
-import { formatCalendarDateUtc, normalizeCalendarDate } from "../date-utils.js";
+import {
+  MS_PER_DAY,
+  formatCalendarDateUtc,
+  normalizeCalendarDate,
+} from "../date-utils.js";
 import { AppError } from "../errors.js";
-import type {
-  AuditRepository,
-  Clock,
-  IdGenerator,
-  MealLogRepository,
-  TransactionManager,
+import {
+  runInOptionalTx,
+  type AuditRepository,
+  type Clock,
+  type IdGenerator,
+  type MealLogRepository,
+  type TransactionManager,
 } from "../ports/index.js";
 import { redact } from "../security/redact.js";
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export class MealLogService {
   constructor(
@@ -24,10 +27,6 @@ export class MealLogService {
     private readonly ids: IdGenerator,
     private readonly tx?: TransactionManager,
   ) {}
-
-  private runInTx<T>(fn: () => T): T {
-    return this.tx ? this.tx.runInTransaction(fn) : fn();
-  }
 
   create(
     rawInput: CreateMealLogInput,
@@ -46,7 +45,7 @@ export class MealLogService {
       notes: input.notes ?? null,
       createdAt: nowIso,
     };
-    return this.runInTx(() => {
+    return runInOptionalTx(this.tx, () => {
       const created = this.repo.create(log);
       this.audit.append({
         id: this.ids.nextId("aud"),
@@ -77,7 +76,7 @@ export class MealLogService {
   }
 
   delete(id: string): void {
-    this.runInTx(() => {
+    runInOptionalTx(this.tx, () => {
       const existing = this.repo.findById(id);
       if (!existing) {
         throw new AppError({

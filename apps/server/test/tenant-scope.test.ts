@@ -9,13 +9,8 @@ import {
   SqliteSystemSecretStore,
   SqliteUserWebhookSecretStore,
 } from "@agent-meal/adapters";
-import {
-  SqliteTenantStorageInspector,
-  TenantScopeManager,
-} from "../src/tenant-scope.js";
-
-const TEST_MASTER_KEY =
-  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+import { TenantScopeManager } from "../src/tenant-scope.js";
+import { TEST_MASTER_KEY } from "./helpers.js";
 
 const tempDirs: string[] = [];
 
@@ -72,12 +67,11 @@ describe("TenantScopeManager single-DB scoping and graceful drain", () => {
       clock,
       ids,
     });
-    const inspector = new SqliteTenantStorageInspector(sqlite);
-    return { dataDir, sqlite, manager, inspector, userA, userB };
+    return { dataDir, sqlite, controlRepo, manager, userA, userB };
   }
 
   it("tracks in-flight request leases across tenants, drains waitForIdle cleanly, and creates zero users/<userId>/ directories", async () => {
-    const { dataDir, sqlite, manager, inspector, userA, userB } = setup();
+    const { dataDir, sqlite, controlRepo, manager, userA, userB } = setup();
 
     try {
       const leaseA = manager.acquire(userA);
@@ -100,9 +94,10 @@ describe("TenantScopeManager single-DB scoping and graceful drain", () => {
       expect(fs.existsSync(path.join(dataDir, "control.db"))).toBe(false);
       expect(fs.existsSync(path.join(dataDir, "agentmeal.db"))).toBe(true);
 
-      // Storage inspector reads SQLite receipt aggregation with zero disk scan
-      expect(inspector.inspectUser(userA)).toEqual({ storageBytes: 0 });
-      expect(inspector.inspectUser(userB)).toEqual({ storageBytes: 0 });
+      // Receipt storage aggregation reads SQLite directly with zero disk scan
+      const storageMap = controlRepo.listReceiptStorageBytesByUser();
+      expect(storageMap.get(userA) ?? 0).toBe(0);
+      expect(storageMap.get(userB) ?? 0).toBe(0);
 
       // waitForIdle waits until all leases release
       expect(await manager.waitForIdle(20)).toBe(false);

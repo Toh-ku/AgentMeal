@@ -6,28 +6,31 @@ import {
   type TestReminderOutput,
   type UpdateReminderSettingsInput,
 } from "@agent-meal/protocol";
+import {
+  DEFAULT_TIMEZONE,
+  getLocalDateAndHour,
+  isValidIanaTimezone,
+} from "../date-utils.js";
 import { AppError } from "../errors.js";
 import type { InventoryService } from "../inventory/inventory-service.js";
-import type {
-  AuditRepository,
-  Clock,
-  IdGenerator,
-  ReminderSettingsRepository,
-  ReminderWebhookGateway,
-  TransactionManager,
-  WebhookCredentialsSummary,
-  WebhookExpiringItemSummary,
+import {
+  runInOptionalTx,
+  type AuditRepository,
+  type Clock,
+  type IdGenerator,
+  type ReminderSettingsRepository,
+  type ReminderWebhookGateway,
+  type TransactionManager,
+  type WebhookCredentialsSummary,
+  type WebhookExpiringItemSummary,
 } from "../ports/index.js";
 import { redact, redactString } from "../security/redact.js";
 
-const DEFAULT_REMINDER_TIMEZONE = "Asia/Shanghai";
 export const MAX_DAILY_REMINDER_RETRIES = 3;
 const REMINDER_RETRY_BACKOFF_MS = [15 * 60 * 1000, 60 * 60 * 1000] as const;
 
 export function assertValidIanaTimezone(timezone: string): void {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format(new Date());
-  } catch {
+  if (!isValidIanaTimezone(timezone)) {
     throw new AppError({
       code: "VALIDATION_ERROR",
       message: `无效的时区标识: ${timezone}（示例：Asia/Shanghai）`,
@@ -35,31 +38,6 @@ export function assertValidIanaTimezone(timezone: string): void {
       retryable: false,
     });
   }
-}
-
-export function getLocalDateAndHour(
-  date: Date,
-  timezone: string,
-): { localDate: string; hour: number } {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-  });
-  const parts = formatter.formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  const year = get("year");
-  const month = get("month");
-  const day = get("day");
-  const hourRaw = Number(get("hour"));
-  const hour = Number.isFinite(hourRaw) ? hourRaw % 24 : 0;
-  return {
-    localDate: `${year}-${month}-${day}`,
-    hour,
-  };
 }
 
 export function formatReminderMessage(params: {
@@ -181,17 +159,13 @@ export class ReminderService {
     private readonly tx?: TransactionManager,
   ) {}
 
-  private runInTx<T>(fn: () => T): T {
-    return this.tx ? this.tx.runInTransaction(fn) : fn();
-  }
-
   private defaultSettings(): ReminderSettings {
     return {
       enabled: false,
       channel: "generic_json",
       withinDays: 3,
       remindHour: 18,
-      timezone: DEFAULT_REMINDER_TIMEZONE,
+      timezone: DEFAULT_TIMEZONE,
       lastSentLocalDate: null,
       lastAttemptAt: null,
       lastStatus: "never",
@@ -292,7 +266,7 @@ export class ReminderService {
     const shouldWriteSecrets =
       nextWebhookUrlPatch !== undefined || nextAuthSecretPatch !== undefined;
 
-    const { saved, summary } = this.runInTx(() => {
+    const { saved, summary } = runInOptionalTx(this.tx, () => {
       const { settings: latest } = this.getWithPersistedFlag();
       const row = this.repo.save({
         ...latest,
@@ -393,7 +367,7 @@ export class ReminderService {
             `Webhook 返回异常状态码${dispatch.statusCode ? ` (${dispatch.statusCode})` : ""}`,
         ).slice(0, 450);
 
-    const updated = this.runInTx(() => {
+    const updated = runInOptionalTx(this.tx, () => {
       const row = this.repo.recordDeliveryOutcome({
         lastAttemptAt: nowIso,
         lastStatus: dispatch.ok ? "sent" : "failed",
@@ -547,7 +521,7 @@ export class ReminderService {
       ).slice(0, 450);
       const isSsrfBlocked = err instanceof AppError && err.code === "SSRF_BLOCKED";
       const backoff = computeFailureBackoff(currentDailyFails + 1);
-      this.runInTx(() => {
+      runInOptionalTx(this.tx, () => {
         this.repo.recordDeliveryOutcome({
           lastAttemptAt: nowIso,
           lastStatus: "failed",
@@ -581,7 +555,7 @@ export class ReminderService {
     }
 
     if (dispatch.ok) {
-      this.runInTx(() => {
+      runInOptionalTx(this.tx, () => {
         this.repo.recordDeliveryOutcome({
           lastSentLocalDate: localDate,
           lastAttemptAt: nowIso,
@@ -613,7 +587,7 @@ export class ReminderService {
         `Webhook 返回异常状态码${dispatch.statusCode ? ` (${dispatch.statusCode})` : ""}`,
     ).slice(0, 450);
     const backoff = computeFailureBackoff(currentDailyFails + 1);
-    this.runInTx(() => {
+    runInOptionalTx(this.tx, () => {
       this.repo.recordDeliveryOutcome({
         lastAttemptAt: nowIso,
         lastStatus: "failed",

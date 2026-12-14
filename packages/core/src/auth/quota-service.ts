@@ -1,4 +1,9 @@
 import type { QuotaStatusView, UserAccount } from "@agent-meal/protocol";
+import {
+  DEFAULT_TIMEZONE,
+  resolveSafeTimezone,
+  toDateKeyInTimezone,
+} from "../date-utils.js";
 import { AppError } from "../errors.js";
 import type {
   Clock,
@@ -7,7 +12,7 @@ import type {
   TransactionManager,
 } from "../ports/index.js";
 
-export const DEFAULT_QUOTA_TIMEZONE = "Asia/Shanghai";
+export const DEFAULT_QUOTA_TIMEZONE = DEFAULT_TIMEZONE;
 
 export interface QuotaReservation {
   userId: string;
@@ -18,42 +23,6 @@ export interface QuotaReservation {
 export interface QuotaServiceOptions {
   timeZone?: string;
   onTimezoneFallback?: (invalidRaw: string) => void;
-}
-
-export function resolveSafeTimezone(raw?: string): {
-  timeZone: string;
-  fallbackToUtc: boolean;
-} {
-  const trimmed = raw?.trim();
-  if (!trimmed) {
-    return { timeZone: DEFAULT_QUOTA_TIMEZONE, fallbackToUtc: false };
-  }
-  try {
-    new Intl.DateTimeFormat("en-CA", { timeZone: trimmed }).format(new Date(0));
-    return { timeZone: trimmed, fallbackToUtc: false };
-  } catch {
-    return { timeZone: "UTC", fallbackToUtc: true };
-  }
-}
-
-export function toDateKeyInTimezone(
-  date: Date,
-  timeZone: string = DEFAULT_QUOTA_TIMEZONE,
-): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-
-  const year = parts.find((p) => p.type === "year")?.value;
-  const month = parts.find((p) => p.type === "month")?.value;
-  const day = parts.find((p) => p.type === "day")?.value;
-  if (year && month && day) {
-    return `${year}-${month}-${day}`;
-  }
-  return date.toISOString().slice(0, 10);
 }
 
 export class QuotaService {
@@ -137,12 +106,5 @@ export class QuotaService {
         reservation.kind,
       ),
     );
-  }
-
-  consumeSharedQuota(
-    user: UserAccount,
-    kind: "chat" | "vision",
-  ): QuotaReservation {
-    return this.reserveSharedQuota(user, kind);
   }
 }

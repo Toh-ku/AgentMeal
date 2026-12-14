@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-12-11
-- 影响规范：01, 02, 03, 05
+- 影响规范：01, 02, 03, 05, 07
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/01-product.md](../spec/01-product.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[docs/spec/05-agent-context.md](../spec/05-agent-context.md)、[ADR 0003](0003-vlm-draft-confirm-ingestion.md)、[ADR 0004](0004-four-layer-context-and-tool-gate.md)、[ADR 0015](0015-gate-conversational-inventory-mutations-via-pending-actions.md)
 
 ## 背景（Context）

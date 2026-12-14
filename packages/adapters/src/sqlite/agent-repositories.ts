@@ -204,11 +204,7 @@ export class SqliteConversationRepository implements ConversationRepository {
     };
   }
 
-  listConversations(
-    options: number | ListConversationsQuery = 50,
-  ): Conversation[] {
-    const query: ListConversationsQuery =
-      typeof options === "number" ? { limit: options } : options;
+  listConversations(query: ListConversationsQuery = {}): Conversation[] {
     const limit = Math.max(1, Math.min(200, Math.floor(query.limit ?? 50)));
 
     let sql: string;

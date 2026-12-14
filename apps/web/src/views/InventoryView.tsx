@@ -27,6 +27,7 @@ import {
   formatDateShort,
   getDaysRemaining,
   LOCATION_LABELS,
+  partitionExpiringItems,
   STATUS_LABELS,
 } from "../lib/format";
 import { ManualInventoryModal } from "../components/ManualInventoryModal";
@@ -145,16 +146,8 @@ export function InventoryView({
   }
 
   const { expiredItems, expiringSoonItems } = useMemo(() => {
-    const expired: InventoryItem[] = [];
-    const soon: InventoryItem[] = [];
-    for (const item of items) {
-      if (item.status === "consumed" || item.status === "discarded") continue;
-      const days = getDaysRemaining(item.expiresAt);
-      if (days === null) continue;
-      if (days < 0) expired.push(item);
-      else if (days <= 3) soon.push(item);
-    }
-    return { expiredItems: expired, expiringSoonItems: soon };
+    const { expired, expiringSoon } = partitionExpiringItems(items);
+    return { expiredItems: expired, expiringSoonItems: expiringSoon };
   }, [items]);
 
   const filteredItems = useMemo(() => {

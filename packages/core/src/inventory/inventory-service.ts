@@ -8,18 +8,21 @@ import {
   type ListInventoryQuery,
   type UpdateInventoryItemInput,
 } from "@agent-meal/protocol";
-import { normalizeNullableUtcIso, normalizeUtcIso } from "../date-utils.js";
+import {
+  MS_PER_DAY,
+  normalizeNullableUtcIso,
+  normalizeUtcIso,
+} from "../date-utils.js";
 import { AppError } from "../errors.js";
-import type {
-  AuditRepository,
-  Clock,
-  IdGenerator,
-  InventoryRepository,
-  TransactionManager,
+import {
+  runInOptionalTx,
+  type AuditRepository,
+  type Clock,
+  type IdGenerator,
+  type InventoryRepository,
+  type TransactionManager,
 } from "../ports/index.js";
 import { redact } from "../security/redact.js";
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export function clampQuantity(value: number): number {
   if (!Number.isFinite(value) || value <= 0) {
@@ -61,10 +64,6 @@ export class InventoryService {
     private readonly ids: IdGenerator,
     private readonly tx?: TransactionManager,
   ) {}
-
-  private runInTx<T>(fn: () => T): T {
-    return this.tx ? this.tx.runInTransaction(fn) : fn();
-  }
 
   list(rawQuery?: ListInventoryQuery): InventoryItem[] {
     const query = rawQuery ? ListInventoryQuerySchema.parse(rawQuery) : {};
@@ -160,7 +159,7 @@ export class InventoryService {
       updatedAt: nowIso,
     };
 
-    return this.runInTx(() => {
+    return runInOptionalTx(this.tx, () => {
       const created = this.repo.create(item);
       this.audit.append({
         id: this.ids.nextId("aud"),
@@ -183,7 +182,7 @@ export class InventoryService {
     const input = UpdateInventoryItemInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
 
-    return this.runInTx(() => {
+    return runInOptionalTx(this.tx, () => {
       const existing = this.getById(id);
       const nextQty =
         input.quantity !== undefined
@@ -252,7 +251,7 @@ export class InventoryService {
   }
 
   delete(id: string): void {
-    this.runInTx(() => {
+    runInOptionalTx(this.tx, () => {
       const existing = this.getById(id);
       const deleted = this.repo.delete(id);
       if (!deleted) {

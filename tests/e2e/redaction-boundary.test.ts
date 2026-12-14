@@ -102,7 +102,7 @@ describe("E2E-REDACTION-BOUNDARY", () => {
     expect(auditSerialized).not.toContain(secretKey);
 
     // Check raw SQLite database file does not contain plaintext key
-    const rawDbText = fs.readFileSync(ctx.tenant.dbPath).toString("latin1");
+    const rawDbText = fs.readFileSync(ctx.ctx.sqlite.dbPath).toString("latin1");
     expect(rawDbText).not.toContain(secretKey);
 
     // Check captured logs do not contain plaintext key
@@ -305,11 +305,11 @@ describe("E2E-ENCRYPTED-SECRETS-AND-ROTATION", () => {
         secretsMasterKey: TEST_SECRETS_MASTER_KEY,
       });
       try {
-        expect(() =>
-          checkAadCtx.tenantScope
-            .createScope(adminUserId)
-            .reminderService.getSettingsView(),
-        ).toThrow(/无法解密密钥记录/);
+        await expect(
+          checkAadCtx.tenantScope.withReminderService(adminUserId, (svc) =>
+            svc.getSettingsView(),
+          ),
+        ).rejects.toThrow(/无法解密密钥记录/);
       } finally {
         // Remove tampered row before running rotation CLI
         checkAadCtx.sqlite
