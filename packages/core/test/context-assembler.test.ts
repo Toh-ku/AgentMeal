@@ -87,6 +87,9 @@ describe("ContextAssembler", () => {
     expect(result.systemPrompt).toContain("忌口：香菜");
     expect(result.systemPrompt).toContain("maxPrepMinutes");
     expect(result.systemPrompt).toContain("辣");
+    expect(result.systemPrompt).toContain("沟通风格与对话节奏");
+    expect(result.systemPrompt).toContain("后台安全与工具规则");
+    expect(result.systemPrompt).toContain("严禁在回复中暴露内部系统机制");
   });
 
   it("slices history after latestSummary.coveredUntilMessageId and keeps newest messages", () => {
