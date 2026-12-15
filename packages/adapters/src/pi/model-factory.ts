@@ -12,7 +12,7 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { ProviderKind } from "@agent-meal/protocol";
 import type { SecretStore, StoredProviderSettings } from "@agent-meal/core";
 
-export const DEFAULT_CHAT_MAX_TOKENS = 4_096;
+export const DEFAULT_CHAT_MAX_TOKENS = 16_384;
 export const DEFAULT_VISION_MAX_TOKENS = 16_384;
 
 const DEFAULT_BASE_URLS: Record<ProviderKind, string> = {

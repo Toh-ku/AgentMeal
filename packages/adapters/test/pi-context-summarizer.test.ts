@@ -67,8 +67,15 @@ describe("PiContextSummarizer", () => {
       },
     ]);
 
+    let capturedModelMaxTokens: number | undefined;
+    let capturedOptions: Record<string, unknown> | undefined;
+
     const summarizer = new PiContextSummarizer(new InMemorySecretStore(), {
-      streamFn,
+      streamFn: (model, context, options) => {
+        capturedModelMaxTokens = model.maxTokens;
+        capturedOptions = options as Record<string, unknown> | undefined;
+        return streamFn(model, context, options);
+      },
       timeoutMs: 5_000,
     });
 
@@ -78,6 +85,9 @@ describe("PiContextSummarizer", () => {
       workingContext: sampleWorkingContext,
     });
 
+    expect(capturedModelMaxTokens).toBe(16_384);
+    expect(capturedOptions?.maxTokens).toBe(2_048);
+    expect(capturedOptions?.reasoning).toBeUndefined();
     expect(result.confirmedDecisions).toEqual(["优先做番茄炒蛋"]);
     expect(result.rejectedOptions).toEqual(["麻婆豆腐（太辣）"]);
     expect(result.mentionedFacts).toContain("今晚限20分钟");

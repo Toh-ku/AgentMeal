@@ -20,6 +20,7 @@ import {
 import { extractJsonObject } from "./pi-vision-provider.js";
 
 export const DEFAULT_SUMMARIZER_TIMEOUT_MS = 25_000;
+export const DEFAULT_SUMMARIZER_MAX_TOKENS = 2_048;
 
 const SUMMARIZER_SYSTEM_PROMPT = [
   "你是一名饮食决策对话的滚动上下文摘要压缩助手。",
@@ -127,7 +128,7 @@ export class PiContextSummarizer implements ContextSummarizer {
       context,
       apiKey,
       temperature: 0.1,
-      maxTokens: 1024,
+      maxTokens: DEFAULT_SUMMARIZER_MAX_TOKENS,
       samplingParams,
       timeoutMs: this.timeoutMs,
       timeoutMessage: "上下文摘要压缩超时 (timeout)",
