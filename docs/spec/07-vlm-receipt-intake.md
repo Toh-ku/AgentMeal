@@ -1,6 +1,6 @@
 # 07. VLM 小票与订单截图识别入库规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0010](../adr/0010-quota-reservation-rollback-and-timezone-reset.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)、[0027](../adr/0027-provider-agnostic-vision-low-reasoning-and-output-budget.md)。
 
 AgentMeal 将视觉大模型（VLM）作为**可插拔的多模态小票/生鲜订单解析器**，严禁把模型识别结果直接写入正式库存。本规范定义从客户端预压缩、服务端入口校验与共享配额、VLM 适配与容错解析、草稿人工确认、采购清单联动到原图隐私治理的完整行为契约。
 
@@ -65,12 +65,12 @@ flowchart LR
 
 - **凭据来源：** 按 [ADR 0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md) 统一读取管理员 `system_secrets`（支持独立 `visionProvider` / `visionBaseUrl` / `visionApiKey` / `visionModel`，未单设时回退共享对话 Provider，或只读环境变量 `AGENTMEAL_MODEL_API_KEY`）。
 - **多图编码：** 将 1–4 张图片按用户顺序编码为 Base64 并作为多个独立 `image` block 放入同一轮 `user` 消息，避免垂直拼图导致的分辨率糊化。
-- **采样与超时控制：** `temperature: 0.1`、`maxTokens: 8192`；硬超时默认 `60,000ms`（可由 `AGENTMEAL_VISION_TIMEOUT_MS` 覆盖）并组合外部请求 `AbortSignal`。
-- **Provider 兼容参数：** 当 `model.api === "openai-completions"` 时自动附带 `response_format: { type: "json_object" }`；针对 DeepSeek 视觉模型额外传入 `thinking: { type: "enabled" }` 与 `reasoning_effort: "low"`，防止高思考强度耗尽输出 Token 截断 JSON（见 [open-questions.md](open-questions.md) `Q02`）。
+- **采样与超时控制：** `temperature: 0.1`、`maxTokens: 16384`；硬超时默认 `60,000ms`（可由 `AGENTMEAL_VISION_TIMEOUT_MS` 覆盖）并组合外部请求 `AbortSignal`。
+- **跨厂商通用低思考策略（[ADR 0027](../adr/0027-provider-agnostic-vision-low-reasoning-and-output-budget.md)）：** 不按厂商硬编码私有字段；统一通过 Pi SDK 协议能力传递低思考强度（原生协议经 `reasoning: "low"`，`model.api === "openai-completions"` 统一附带 `response_format: { type: "json_object" }` 与 `reasoning_effort: "low"`），防止思考过程耗尽输出预算截断 JSON（见 [open-questions.md](open-questions.md) `Q02`）。
 
 ### 5.2 系统 Prompt 强制规则
 
-1. 仅输出严格合法 JSON 对象，禁止额外解释文本。
+1. 仅输出严格合法 JSON 对象，禁止额外解释文本；明确要求将小票识别作为直接图文提取任务处理，保持极简思考并直接输出结果，不展开冗长推理或逐项反复验算。
 2. 严格丢弃收货人姓名、手机号、详细地址、支付账号、银行卡尾号与商户订单流水号。
 3. 购物袋、配送费、满减优惠、纸巾等非食品项若列出必须标记 `isFood: false`（草稿前端默认不勾选）。
 4. 无法确定保质期时 `estimatedShelfLifeDays` 填 `null`。
