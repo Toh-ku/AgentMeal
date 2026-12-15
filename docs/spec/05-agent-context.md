@@ -1,6 +1,6 @@
 # 05. Agent 编排与上下文管理规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0011](../adr/0011-llm-context-summarizer-with-deterministic-fallback.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0029](../adr/0029-natural-conversational-persona-and-pacing-in-l1-policy.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0011](../adr/0011-llm-context-summarizer-with-deterministic-fallback.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0029](../adr/0029-natural-conversational-persona-and-pacing-in-l1-policy.md)、[0030](../adr/0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md)。
 
 AgentMeal 的核心不是把用户提问直接透传给大模型的纯问答外壳，而是一个**拥有显式状态、分层记忆、受控工具调用与写前确认门禁的饮食决策 Agent**。本规范定义上下文拼装、工具契约、推理循环与上下文压缩的精确行为。
 
@@ -40,7 +40,7 @@ flowchart LR
 | **L1 静态规则** | 代码内置模板（按 [ADR 0029](../adr/0029-natural-conversational-persona-and-pacing-in-l1-policy.md) 拆分为「沟通风格与对话节奏」和「后台安全与工具规则」两段） | System Prompt 首段 | ~800 tokens | 不可裁剪 |
 | **L2 持久化记忆** | `UserProfile` + 临期 Top-10 + 近 5 天 `MealLog` 菜名 | System Prompt 结构化块 | ~1,200 tokens | 超限时优先保留过敏原、忌口、厨具与临期 Top-5，精简常备调料与餐史条数；**过敏原与忌口永不裁剪** |
 | **L3 工作记忆** | 当前会话 `WorkingContext` JSON 摘要 | System Prompt 尾部动态块 | ~600 tokens | 超限时仅保留最近 5 条候选/已拒绝记录；当前餐次、耗时上限与临时排除项永不裁剪 |
-| **L4 历史与工具结果** | `ContextSummary` + 最近 6–8 轮消息 + 本轮 Tool 返回 | Messages 列表 | ~5,400 tokens | 触发滚动压缩（见第 4 节）；单条 Tool 返回超过上限时由核心层分页/截断并提示筛选条件 |
+| **L4 历史与工具结果** | `ContextSummary` + 最近 6–8 轮消息 + 尾部动态在库清单快照（[ADR 0030](../adr/0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md)，仅当前轮生效不落历史表，保护前部前缀 KV-Cache）+ 本轮按需 Tool 返回 | Messages 列表 | ~5,400 tokens | 触发滚动压缩（见第 4 节）；在库快照默认最多注入 40 条（确定性排序 `expires_at ASC, id ASC`）并标注是否截断；单条 Tool 返回超过上限时由核心层分页/截断并提示筛选条件 |
 
 > 上述 Token 估算阈值基于典型 8k–16k 有效关注窗口设计（避免长上下文注意力退化与过高费用），支持通过配置按模型档位调整；本地零依赖四分桶 Token 估算器（汉字 `1.2`、全角标点 `1.0`、数字/JSON 结构符 `0.5`、其他 ASCII `0.28`）已在 M2 校准并验证，默认压缩阈值（16 条消息 / 4,500 tokens）保持不变（见 [open-questions.md](open-questions.md) `Q03`）。
 

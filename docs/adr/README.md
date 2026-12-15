@@ -37,3 +37,4 @@
 | [0027](0027-provider-agnostic-vision-low-reasoning-and-output-budget.md) | 视觉小票识别采用跨厂商通用低思考策略、精简提示词与 16384 输出上限 | 07 | Accepted |
 | [0028](0028-streamdown-markdown-and-collapsible-tool-activity-ui.md) | 前端对话消息采用 Streamdown 流式渲染与折叠式工具活动条 | 01, 04 | Accepted |
 | [0029](0029-natural-conversational-persona-and-pacing-in-l1-policy.md) | 核心 L1 提示词分离「沟通风格与节奏」与「后台安全规则」 | 05 | Accepted |
+| [0030](0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md) | 尾部动态在库清单注入与工具收敛优先并行策略 | 05 | Accepted |
