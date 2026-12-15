@@ -136,6 +136,7 @@ export interface SecretStore {
 export interface StoredWebhookSecrets {
   webhookUrl: string | null;
   authSecret: string | null;
+  signingSecret?: string | null;
   updatedAt: string | null;
 }
 
@@ -186,6 +187,7 @@ export interface WebhookDispatchRequest {
   body: string;
   items: WebhookExpiringItemSummary[];
   authSecret: string | null;
+  signingSecret?: string | null;
   isTest: boolean;
   signal?: AbortSignal;
 }
@@ -205,11 +207,13 @@ export interface WebhookCredentialsSummary {
   webhookUrlConfigured: boolean;
   webhookUrlMasked: string | null;
   authSecretConfigured: boolean;
+  signingSecretConfigured: boolean;
 }
 
 export interface WebhookCredentialsPatch {
   webhookUrl?: string | null;
   authSecret?: string | null;
+  signingSecret?: string | null;
   updatedAt: string;
 }
 

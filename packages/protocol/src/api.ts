@@ -461,6 +461,7 @@ export const ReminderSettingsViewSchema = z.object({
   webhookUrlConfigured: z.boolean(),
   webhookUrlMasked: z.string().nullable(),
   authSecretConfigured: z.boolean(),
+  signingSecretConfigured: z.boolean(),
   lastSentLocalDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -482,6 +483,8 @@ export const UpdateReminderSettingsInputSchema = z.object({
   clearWebhookUrl: z.boolean().optional(),
   authSecret: z.string().trim().min(1).max(512).optional(),
   clearAuthSecret: z.boolean().optional(),
+  signingSecret: z.string().trim().min(1).max(512).optional(),
+  clearSigningSecret: z.boolean().optional(),
 });
 export type UpdateReminderSettingsInput = z.infer<
   typeof UpdateReminderSettingsInputSchema

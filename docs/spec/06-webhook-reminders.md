@@ -8,7 +8,7 @@ AgentMeal 将 Webhook 严格定位为**可选的出站轻推送通道**，用于
 
 - **零外部队列与零后台模型消耗：** 复用 `apps/server` 单进程 5 分钟维护巡检循环，直接查询 SQLite 库存拼装纯文本或结构化摘要；后台巡检**严禁调用任何 LLM / VLM API**，不消耗共享模型配额。
 - **无临期不打扰与每日一次幂等：** 仅在用户目标时区达到设定整点、当日尚未成功发送且存在至少 1 项临期或已过期食材时触发推送；同日重复巡检严格幂等。
-- **凭据最小暴露（Fail-closed）：** Webhook URL（本身常携带机器人 Token）与可选 Bearer 密钥视同高敏密钥，必须经 `AGENTMEAL_SECRETS_MASTER_KEY` 加密落入独立密文表 `user_secrets`，`packages/core` 与 `apps/web` 不接触已存明文；缺失主密钥时安全拒绝写入。
+- **凭据最小暴露（Fail-closed）：** Webhook URL（本身常携带机器人 Token）、可选 Bearer 密钥与飞书可选签名校验密钥（`signingSecret`）均视同高敏密钥，必须经 `AGENTMEAL_SECRETS_MASTER_KEY` 加密落入独立密文表 `user_secrets`，`packages/core` 与 `apps/web` 不接触已存明文；缺失主密钥时安全拒绝写入。
 - **强制出站 SSRF 防护：** 在保存配置前与实际发信前执行双重 URL 语法及全量 DNS 解析校验，阻断私网/回环/云元数据段及 3xx 重定向。
 - **当前范围非目标：** 暂不提供入站 Webhook 接收器、多事件订阅编排或单用户多推送目标管理。
 
@@ -47,8 +47,8 @@ flowchart LR
 ### 3.2 协议模型（`packages/protocol`）
 
 - **`ReminderSettings`**（内部仓储实体）：不包含已废弃的伪主键 `id`，直接对应单用户一行配置。
-- **`ReminderSettingsView`**（API 响应视图）：返回 `enabled`、`channel`、`withinDays`、`remindHour`、`timezone`、`webhookUrlConfigured`、`webhookUrlMasked`（如 `https://open.feishu.cn/…`）、`authSecretConfigured`、`lastSentLocalDate`、`lastAttemptAt`、`lastStatus`、`lastError`、`updatedAt`。
-- **`UpdateReminderSettingsInput`**：全部字段可选；支持 `webhookUrl` / `clearWebhookUrl` 与 `authSecret` / `clearAuthSecret` 增量更新；留空不覆盖已有凭据。
+- **`ReminderSettingsView`**（API 响应视图）：返回 `enabled`、`channel`、`withinDays`、`remindHour`、`timezone`、`webhookUrlConfigured`、`webhookUrlMasked`（如 `https://open.feishu.cn/…`）、`authSecretConfigured`、`signingSecretConfigured`、`lastSentLocalDate`、`lastAttemptAt`、`lastStatus`、`lastError`、`updatedAt`。
+- **`UpdateReminderSettingsInput`**：全部字段可选；支持 `webhookUrl` / `clearWebhookUrl`、`authSecret` / `clearAuthSecret` 与 `signingSecret` / `clearSigningSecret` 增量更新；留空不覆盖已有凭据。
 
 ## 4. HTTP 接口与限流规则
 
@@ -68,7 +68,7 @@ flowchart LR
 
 | `channel` | `Content-Type` | 请求体 / 附加头格式 |
 | --- | --- | --- |
-| `feishu` | `application/json` | `{"msg_type":"text","content":{"text":"<title>\n<body>"}}` |
+| `feishu` | `application/json` | `{"msg_type":"text","content":{"text":"<title>\n<body>"}}`；若配置了可选 `signingSecret`，额外附带秒级时间戳字符串 `"timestamp"` 与 `"sign"`（以 `timestamp + "\n" + signingSecret` 为密钥对空串执行 `HmacSHA256` 再做 Base64 编码）；若飞书在 HTTP 200 响应体中返回非零 `code`（如 `19021` 签名校验失败），按投递失败处理并记录脱敏摘要（响应体仅截取前 `4KB` 并立即取消流读取） |
 | `wecom` | `application/json` | `{"msgtype":"text","text":{"content":"<title>\n<body>"}}` |
 | `bark` | `application/json` | `{"title":"<title>","body":"<body>","group":"AgentMeal"}` |
 | `ntfy` | `text/plain; charset=utf-8` | 正文为 `<body>`，附加头 `X-Title: <title>`、`X-Tags: fork_and_knife` |
@@ -109,7 +109,7 @@ flowchart LR
 | --- | --- |
 | 协议与 URL 语法（`validateWebhookUrlSyntax`） | 生产环境仅允许 `https://`；禁止 `username:password@` 内嵌凭证；禁止 `localhost`、`localhost.localdomain`、`ip6-localhost`、`ip6-loopback`、`metadata`、`metadata.google.internal` 及 `.localhost` / `.local` / `.internal` / `.home.arpa` / `.lan` 后缀 |
 | 全量 DNS 解析与 IP 拦截（`HttpWebhookSender` + `isPrivateOrReservedIp`） | 保存前与发信前均执行 `dns.lookup(host, { all: true })`（防 DNS Rebinding）；对解析出的**全部** IPv4 与 IPv6（含 `::ffff:x.x.x.x` IPv4-mapped 与 `::/96`）执行拦截，封禁 `0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.168.0.0/16`、`192.0.0.0/24`、`192.0.2.0/24`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4`、`::`、`::1`、`fc00::/7`、`fe80::/10`、`fec0::/10`、`ff00::/8`、`2001:db8::/32`、`64:ff9b::/96` |
-| HTTP 传输与重定向阻断 | 强制 `redirect: "error"` 并额外拦截 3xx 状态码返回 `SSRF_BLOCKED`；硬超时 `8,000ms`；主动 `response.body?.cancel()` 丢弃响应体防无界内存占用 |
+| HTTP 传输与重定向阻断 | 强制 `redirect: "error"` 并额外拦截 3xx 状态码返回 `SSRF_BLOCKED`；硬超时 `8,000ms`；默认主动 `response.body?.cancel()` 丢弃响应体，仅 `feishu` 通道在 HTTP 200 时至多读取前 `4KB` 检测非零业务错误码后立即取消流读取，防无界内存占用 |
 | 错误与审计脱敏 | 所有错误摘要与审计载荷经 `redact()` / `redactString()` 处理并截断至 `450` 字符内；审计事件包含 `reminder.settings_updated`、`reminder.test_sent`、`reminder.test_failed`、`reminder.sent`、`reminder.failed`、`webhook.ssrf_blocked` |
 
 ## 8. 测试与验收覆盖

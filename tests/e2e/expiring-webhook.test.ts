@@ -6,6 +6,7 @@ import type {
   ReminderSettingsView,
   TestReminderOutput,
 } from "@agent-meal/protocol";
+import { computeFeishuWebhookSignature } from "@agent-meal/core";
 import { HttpWebhookSender } from "@agent-meal/adapters";
 import {
   FakeClock,
@@ -55,8 +56,9 @@ describe("E2E-EXPIRING-WEBHOOK-REMINDER & E2E-WEBHOOK-SSRF-BLOCK (ADR 0020)", ()
     const secretUrl =
       "https://open.feishu.cn/open-apis/bot/v2/hook/super-secret-hook-token-888";
     const secretBearer = "bearer-top-secret-xyz-777";
+    const secretSigning = "feishu-signing-secret-xyz-999";
 
-    // 1. Save reminder settings with HTTPS webhook URL & Bearer auth secret
+    // 1. Save reminder settings with HTTPS webhook URL, Bearer auth secret, and Feishu signing secret
     const putRes = await ctx.app.request("/api/v1/settings/reminders", {
       method: "PUT",
       headers: { "content-type": "application/json", cookie },
@@ -68,6 +70,7 @@ describe("E2E-EXPIRING-WEBHOOK-REMINDER & E2E-WEBHOOK-SSRF-BLOCK (ADR 0020)", ()
         timezone: "Asia/Shanghai",
         webhookUrl: secretUrl,
         authSecret: secretBearer,
+        signingSecret: secretSigning,
       }),
     });
     expect(putRes.status).toBe(200);
@@ -78,14 +81,16 @@ describe("E2E-EXPIRING-WEBHOOK-REMINDER & E2E-WEBHOOK-SSRF-BLOCK (ADR 0020)", ()
     expect(settings.webhookUrlConfigured).toBe(true);
     expect(settings.webhookUrlMasked).toBe("https://open.feishu.cn/…");
     expect(settings.authSecretConfigured).toBe(true);
+    expect(settings.signingSecretConfigured).toBe(true);
 
-    // GET never leaks plaintext URL or Bearer secret
+    // GET never leaks plaintext URL, Bearer secret, or signing secret
     const getRes = await ctx.app.request("/api/v1/settings/reminders", {
       headers: { cookie },
     });
     const getRaw = await getRes.text();
     expect(getRaw).not.toContain("super-secret-hook-token-888");
     expect(getRaw).not.toContain(secretBearer);
+    expect(getRaw).not.toContain(secretSigning);
 
     // 2. Manual test send succeeds on empty fridge and respects rate limit
     const test1 = await ctx.app.request("/api/v1/settings/reminders/test", {
@@ -98,6 +103,7 @@ describe("E2E-EXPIRING-WEBHOOK-REMINDER & E2E-WEBHOOK-SSRF-BLOCK (ADR 0020)", ()
     expect(testOut.expiringCount).toBe(0);
     expect(webhookSender.sentRequests).toHaveLength(1);
     expect(webhookSender.sentRequests[0]?.authSecret).toBe(secretBearer);
+    expect(webhookSender.sentRequests[0]?.signingSecret).toBe(secretSigning);
 
     const test2 = await ctx.app.request("/api/v1/settings/reminders/test", {
       method: "POST",
@@ -144,14 +150,103 @@ describe("E2E-EXPIRING-WEBHOOK-REMINDER & E2E-WEBHOOK-SSRF-BLOCK (ADR 0020)", ()
     const sweep2 = await ctx.runMaintenanceSweep();
     expect(sweep2.remindersSent).toBe(0);
 
-    // 7. Verify unified SQLite database & server logs never contain plaintext webhook URL or secret
+    // 7. Verify unified SQLite database & server logs never contain plaintext webhook URL or secrets
     const unifiedDbRaw = fs.readFileSync(path.join(dataDir, "agentmeal.db"));
     expect(
       unifiedDbRaw.includes(Buffer.from("super-secret-hook-token-888")),
     ).toBe(false);
     expect(unifiedDbRaw.includes(Buffer.from(secretBearer))).toBe(false);
+    expect(unifiedDbRaw.includes(Buffer.from(secretSigning))).toBe(false);
     expect(loggedLines.join("\n")).not.toContain("super-secret-hook-token-888");
     expect(loggedLines.join("\n")).not.toContain(secretBearer);
+    expect(loggedLines.join("\n")).not.toContain(secretSigning);
+
+    // 8. Clearing signingSecret resets signingSecretConfigured while keeping URL intact
+    const clearSignRes = await ctx.app.request("/api/v1/settings/reminders", {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ clearSigningSecret: true }),
+    });
+    expect(clearSignRes.status).toBe(200);
+    const { settings: afterClear } = (await clearSignRes.json()) as {
+      settings: ReminderSettingsView;
+    };
+    expect(afterClear.webhookUrlConfigured).toBe(true);
+    expect(afterClear.signingSecretConfigured).toBe(false);
+  });
+
+  it("E2E-EXPIRING-WEBHOOK-REMINDER: signs Feishu webhook payloads and fails closed on Feishu HTTP 200 error code", async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentmeal-feishu-"));
+    const fixedNowMs = 1_765_432_100_000;
+    const expectedTs = "1765432100";
+    const signingSecret = "feishu-e2e-signing-secret";
+    let lastPostedBody = "";
+    let feishuResponseBody = JSON.stringify({ code: 0, msg: "success", data: {} });
+
+    const sender = new HttpWebhookSender({
+      dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      now: () => fixedNowMs,
+      fetchFn: (async (_url, init) => {
+        lastPostedBody = String(init?.body ?? "");
+        return new Response(feishuResponseBody, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+
+    const ctx = createServerApp({
+      dataDir,
+      secretsMasterKey: TEST_SECRETS_MASTER_KEY,
+      visionProvider: new FakeVisionIntakeProvider(),
+      webhookSender: sender,
+      clock: new FakeClock("2026-12-11T10:00:00.000Z"),
+      ids: new SequentialIdGenerator(),
+    });
+    cleanups.push(() => {
+      ctx.close();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    const cookie = await bootstrapAdminCookie(ctx.app);
+    const saveRes = await ctx.app.request("/api/v1/settings/reminders", {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({
+        enabled: true,
+        channel: "feishu",
+        webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/feishu-e2e",
+        signingSecret,
+      }),
+    });
+    expect(saveRes.status).toBe(200);
+
+    const okTest = await ctx.app.request("/api/v1/settings/reminders/test", {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(okTest.status).toBe(200);
+    const posted = JSON.parse(lastPostedBody) as Record<string, unknown>;
+    expect(posted.timestamp).toBe(expectedTs);
+    expect(posted.sign).toBe(
+      computeFeishuWebhookSignature(expectedTs, signingSecret),
+    );
+    expect(posted.msg_type).toBe("text");
+
+    feishuResponseBody = JSON.stringify({
+      code: 19021,
+      msg: "sign match fail or timestamp is not within one hour from current time",
+    });
+    const failTest = await ctx.app.request("/api/v1/settings/reminders/test", {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(failTest.status).toBe(502);
+    const failJson = (await failTest.json()) as {
+      error: { code: string; message: string };
+    };
+    expect(failJson.error.code).toBe("WEBHOOK_DELIVERY_FAILED");
+    expect(failJson.error.message).toContain("19021");
   });
 
   it("E2E-WEBHOOK-SSRF-BLOCK: rejects private IPs, HTTP, cloud metadata, DNS-to-private, and 3xx redirects", async () => {

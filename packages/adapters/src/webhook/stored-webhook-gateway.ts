@@ -25,19 +25,28 @@ export class StoredWebhookGateway implements ReminderWebhookGateway {
   private summarize(
     webhookUrl: string | null | undefined,
     authSecret: string | null | undefined,
+    signingSecret: string | null | undefined,
   ): WebhookCredentialsSummary {
     const hasUrl = Boolean(webhookUrl && webhookUrl.trim().length > 0);
     const hasAuthSecret = Boolean(authSecret && authSecret.trim().length > 0);
+    const hasSigningSecret = Boolean(
+      signingSecret && signingSecret.trim().length > 0,
+    );
     return {
       webhookUrlConfigured: hasUrl,
       webhookUrlMasked: hasUrl ? maskWebhookUrl(webhookUrl) : null,
       authSecretConfigured: hasAuthSecret,
+      signingSecretConfigured: hasSigningSecret,
     };
   }
 
   getSummary(): WebhookCredentialsSummary {
     const secrets = this.secretStore.getWebhookSecrets();
-    return this.summarize(secrets?.webhookUrl, secrets?.authSecret);
+    return this.summarize(
+      secrets?.webhookUrl,
+      secrets?.authSecret,
+      secrets?.signingSecret,
+    );
   }
 
   async validateUrl(url: string): Promise<void> {
@@ -54,14 +63,19 @@ export class StoredWebhookGateway implements ReminderWebhookGateway {
       patch.authSecret !== undefined
         ? patch.authSecret?.trim() || null
         : (existing?.authSecret ?? null);
+    const nextSigningSecret =
+      patch.signingSecret !== undefined
+        ? patch.signingSecret?.trim() || null
+        : (existing?.signingSecret ?? null);
 
     this.secretStore.saveWebhookSecrets({
       webhookUrl: nextWebhookUrl,
       authSecret: nextAuthSecret,
+      signingSecret: nextSigningSecret,
       updatedAt: patch.updatedAt,
     });
 
-    return this.summarize(nextWebhookUrl, nextAuthSecret);
+    return this.summarize(nextWebhookUrl, nextAuthSecret, nextSigningSecret);
   }
 
   async dispatch(input: {
@@ -92,6 +106,7 @@ export class StoredWebhookGateway implements ReminderWebhookGateway {
       body: input.body,
       items: input.items,
       authSecret: secrets?.authSecret ?? null,
+      signingSecret: secrets?.signingSecret ?? null,
       isTest: input.isTest,
       signal: input.signal,
     });
