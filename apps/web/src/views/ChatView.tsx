@@ -17,7 +17,6 @@ import {
   Square,
   SquarePen,
   Trash2,
-  Wrench,
   X,
 } from "lucide-react";
 import type {
@@ -31,20 +30,18 @@ import type {
   WorkingContext,
 } from "@agent-meal/protocol";
 import { api, ApiClientError } from "../lib/api";
-import { formatTimeShort, getToolLabel } from "../lib/format";
+import { formatTimeShort } from "../lib/format";
 import { MarkdownMessage } from "../components/MarkdownMessage";
+import {
+  ToolActivityBar,
+  type ToolActivityTrace,
+} from "../components/ToolActivityBar";
 import {
   OnboardingGuide,
   type OnboardingFinishAction,
 } from "../components/OnboardingGuide";
 import { WorkingContextBar } from "../components/WorkingContextBar";
 import { PendingActionCard } from "../components/PendingActionCard";
-
-interface ToolTraceItem {
-  toolCallId: string;
-  toolName: string;
-  status: "running" | "done" | "error";
-}
 
 interface ChatViewProps {
   apiKeyConfigured: boolean;
@@ -103,7 +100,10 @@ export function ChatView({
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState("");
-  const [toolTraces, setToolTraces] = useState<ToolTraceItem[]>([]);
+  const [toolTraces, setToolTraces] = useState<ToolActivityTrace[]>([]);
+  const [tracesByMessageId, setTracesByMessageId] = useState<
+    Record<string, ToolActivityTrace[]>
+  >({});
   const [approvingAll, setApprovingAll] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
@@ -119,10 +119,12 @@ export function ChatView({
       setMessages(detail.messages);
       setWorkingContext(detail.workingContext);
       setPendingActions(detail.pendingActions);
+      return detail.messages;
     } catch (err) {
       setErrorBanner(
         err instanceof Error ? err.message : "加载对话详情失败。",
       );
+      return null;
     } finally {
       setLoadingDetail(false);
     }
@@ -213,6 +215,7 @@ export function ChatView({
       setWorkingContext(created.workingContext);
       setPendingActions([]);
       setToolTraces([]);
+      setTracesByMessageId({});
       setStreamingText("");
     } catch (err) {
       setErrorBanner(
@@ -226,6 +229,7 @@ export function ChatView({
     if (streaming || id === activeId) return;
     setActiveId(id);
     setToolTraces([]);
+    setTracesByMessageId({});
     setStreamingText("");
     await loadDetail(id);
   }
@@ -451,31 +455,35 @@ export function ChatView({
     abortRef.current = controller;
 
     let receivedDone = false;
+    const turnTraces: ToolActivityTrace[] = [];
 
     const handleEvent = (ev: AgentSseEvent) => {
       switch (ev.type) {
         case "text_delta":
           setStreamingText((prev) => prev + ev.delta);
           break;
-        case "tool_start":
-          setToolTraces((prev) => [
-            ...prev,
-            {
-              toolCallId: ev.toolCallId,
-              toolName: ev.toolName,
-              status: "running",
-            },
-          ]);
+        case "tool_start": {
+          const item: ToolActivityTrace = {
+            toolCallId: ev.toolCallId,
+            toolName: ev.toolName,
+            status: "running",
+          };
+          turnTraces.push(item);
+          setToolTraces([...turnTraces]);
           break;
-        case "tool_end":
-          setToolTraces((prev) =>
-            prev.map((t) =>
-              t.toolCallId === ev.toolCallId
-                ? { ...t, status: ev.isError ? "error" : "done" }
-                : t,
-            ),
-          );
+        }
+        case "tool_end": {
+          for (let idx = 0; idx < turnTraces.length; idx += 1) {
+            if (turnTraces[idx]?.toolCallId === ev.toolCallId) {
+              turnTraces[idx] = {
+                ...turnTraces[idx]!,
+                status: ev.isError ? "error" : "done",
+              };
+            }
+          }
+          setToolTraces([...turnTraces]);
           break;
+        }
         case "working_context_updated":
           setWorkingContext(ev.workingContext);
           break;
@@ -526,7 +534,18 @@ export function ChatView({
         controller.signal,
       );
       if (receivedDone || !controller.signal.aborted) {
-        await loadDetail(targetId);
+        const refreshedMessages = await loadDetail(targetId);
+        if (refreshedMessages && turnTraces.length > 0) {
+          const lastAssistant = [...refreshedMessages]
+            .reverse()
+            .find((m) => m.role === "assistant");
+          if (lastAssistant) {
+            setTracesByMessageId((prev) => ({
+              ...prev,
+              [lastAssistant.id]: [...turnTraces],
+            }));
+          }
+        }
         const list = await api.listConversations({ includeArchived: true });
         setConversations(list);
       }
@@ -983,6 +1002,9 @@ export function ChatView({
                     <Bot className="h-4 w-4" strokeWidth={1.75} />
                   </div>
                   <div className="min-w-0 flex-1">
+                    {tracesByMessageId[msg.id]?.length ? (
+                      <ToolActivityBar traces={tracesByMessageId[msg.id]!} />
+                    ) : null}
                     <MarkdownMessage content={msg.content} />
                     <p className="mt-2 hidden text-[11px] text-ink-3 tabular-nums md:block">
                       {formatTimeShort(msg.createdAt)}
@@ -1006,42 +1028,17 @@ export function ChatView({
                 <div className="mt-1 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-ink md:flex">
                   <Bot className="h-4 w-4" strokeWidth={1.75} />
                 </div>
-                <div className="min-w-0 flex-1 space-y-2.5">
-                  {toolTraces.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {toolTraces.map((trace) => (
-                        <span
-                          key={trace.toolCallId}
-                          className={`badge h-6 px-2.5 ${
-                            trace.status === "running"
-                              ? "badge-warn"
-                              : trace.status === "error"
-                                ? "badge-danger"
-                                : "badge-ok"
-                          }`}
-                        >
-                          {trace.status === "running" ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : trace.status === "error" ? (
-                            <AlertTriangle className="h-3 w-3" />
-                          ) : (
-                            <Check className="h-3 w-3" />
-                          )}
-                          <Wrench className="h-3 w-3 opacity-70" />
-                          {getToolLabel(trace.toolName)}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
+                <div className="min-w-0 flex-1 space-y-2">
+                  <ToolActivityBar traces={toolTraces} />
 
                   {streamingText ? (
-                    <MarkdownMessage content={streamingText} />
-                  ) : (
+                    <MarkdownMessage content={streamingText} isStreaming />
+                  ) : toolTraces.length === 0 ? (
                     <div className="flex items-center gap-2 py-1 text-sm text-ink-3">
                       <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                      <span>正在结合库存与画像思考方案...</span>
+                      <span>正在想这顿吃什么好…</span>
                     </div>
-                  )}
+                  ) : null}
                 </div>
               </div>
             ) : null}

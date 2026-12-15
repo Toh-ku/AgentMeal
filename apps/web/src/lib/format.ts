@@ -75,6 +75,55 @@ export function getToolLabel(toolName: string): string {
   return TOOL_LABELS[toolName] ?? toolName;
 }
 
+const TOOL_LIVE_LABELS: Record<string, string> = {
+  inventory_search: "翻翻冰箱里有什么…",
+  inventory_list_expiring: "看看哪些食材快到期…",
+  meal_log_recent: "回想一下最近吃过什么…",
+  profile_get: "核对一下忌口和口味…",
+  shopping_list_get: "看看待买清单…",
+  working_context_patch: "记下这顿的要求…",
+  inventory_propose_add: "整理要入库的食材…",
+  inventory_propose_adjust: "核对要调整的库存…",
+  inventory_propose_consume: "估算食材消耗量…",
+  meal_log_propose_record: "整理这顿的餐食记录…",
+  meal_propose_adopt: "整理采纳与库存扣减方案…",
+  profile_propose_update: "整理画像偏好更新…",
+  shopping_list_propose_add: "整理要加购的食材…",
+};
+
+export function getToolLiveLabel(toolName: string): string {
+  return TOOL_LIVE_LABELS[toolName] ?? "正在处理中…";
+}
+
+export function summarizeToolTraces(toolNames: string[]): string {
+  const unique = new Set(toolNames);
+  const checkedInventory =
+    unique.has("inventory_search") || unique.has("inventory_list_expiring");
+  const checkedMeals = unique.has("meal_log_recent");
+  const checkedShopping = unique.has("shopping_list_get");
+  const proposedAction = [...unique].some((name) => name.includes("_propose_"));
+
+  const parts: string[] = [];
+  if (checkedInventory && checkedMeals) {
+    parts.push("已核对冰箱与餐史");
+  } else if (checkedInventory) {
+    parts.push("已查看冰箱库存");
+  } else if (checkedMeals) {
+    parts.push("已回顾近期餐史");
+  }
+  if (checkedShopping) {
+    parts.push("已查看待买清单");
+  }
+  if (proposedAction) {
+    parts.push("已准备确认项");
+  }
+
+  const summary = parts.length > 0 ? parts.join("、") : "已完成核对";
+  return toolNames.length > 1
+    ? `${summary}（${toolNames.length} 步）`
+    : summary;
+}
+
 export function getDaysRemaining(expiresAt: string | null): number | null {
   if (!expiresAt) return null;
   const target = new Date(expiresAt);

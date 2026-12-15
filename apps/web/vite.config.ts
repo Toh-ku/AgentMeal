@@ -15,7 +15,6 @@ export default defineConfig({
   root: webDir,
   plugins: [react(), tailwindcss()],
   resolve: {
-    preserveSymlinks: true,
     alias: {
       "@agent-meal/protocol": path.resolve(
         rootDir,
