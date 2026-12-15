@@ -315,6 +315,7 @@ export interface AgentTurnInput {
   systemPrompt: string;
   historyMessages: Message[];
   userMessage: Message;
+  tailStateContext?: string | null;
   tools: AgentToolDefinition[];
   maxToolRounds: number;
   allergens: string[];

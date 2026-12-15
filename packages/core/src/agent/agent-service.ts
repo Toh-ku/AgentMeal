@@ -121,12 +121,17 @@ export class AgentService {
         includeExpired: true,
         limit: 10,
       });
+      const activeInventoryItems = [
+        ...this.inventoryService.list({ status: "active" }),
+        ...this.inventoryService.list({ status: "low" }),
+      ];
       const recentMeals = this.mealLogService.listRecent({
         days: 5,
         limit: 10,
       });
 
-      const userNowIso = this.clock.now().toISOString();
+      const userNow = this.clock.now();
+      const userNowIso = userNow.toISOString();
       const userMessage = this.conversationsRepo.appendMessage({
         id: this.ids.nextId("msg"),
         conversationId,
@@ -141,6 +146,8 @@ export class AgentService {
       const assembled = this.assembler.assemble({
         profile,
         expiringItems,
+        activeInventoryItems,
+        now: userNow,
         recentMeals,
         workingContext,
         latestSummary,
@@ -161,6 +168,7 @@ export class AgentService {
         systemPrompt: assembled.systemPrompt,
         historyMessages: assembled.historyMessages,
         userMessage,
+        tailStateContext: assembled.tailInventorySnapshot,
         tools,
         maxToolRounds: options?.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS,
         allergens: profile.allergens,

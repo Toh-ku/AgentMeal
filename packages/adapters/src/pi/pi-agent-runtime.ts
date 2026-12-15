@@ -391,9 +391,13 @@ export class PiAgentRuntime implements AgentRuntime {
       timeoutTimer.unref?.();
     });
 
+    const userPromptText = input.tailStateContext
+      ? `${redactString(input.tailStateContext)}\n\n用户消息：${redactString(input.userMessage.content)}`
+      : redactString(input.userMessage.content);
+
     try {
       await Promise.race([
-        agent.prompt(redactString(input.userMessage.content)),
+        agent.prompt(userPromptText),
         timeoutPromise,
       ]);
     } finally {

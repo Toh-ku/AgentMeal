@@ -35,7 +35,7 @@ export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
     {
       name: "inventory_search",
       description:
-        "按关键词、分类、存储位置或状态分页检索用户当前真实食材库存，推荐菜品前应调用核实库存。",
+        "按关键词、分类、存储位置或状态分页检索食材库存；仅当本轮尾部在库快照标记已截断或需按特定条件筛选时按需调用，快照完整时无需重复调用。",
       permissionLevel: "read",
       execute(rawArgs) {
         const input = InventorySearchInputSchema.parse(rawArgs ?? {});
@@ -57,7 +57,8 @@ export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
     },
     {
       name: "inventory_list_expiring",
-      description: "查询指定天数内临期或已过期食材，优先推荐消耗快过期食材。",
+      description:
+        "查询指定天数内临期或已过期食材；L2 与尾部在库快照已包含常规临期信息，仅需自定义天数范围时按需调用。",
       permissionLevel: "read",
       execute(rawArgs) {
         const input = InventoryListExpiringInputSchema.parse(rawArgs ?? {});
@@ -71,7 +72,8 @@ export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
     },
     {
       name: "meal_log_recent",
-      description: "查询近 N 天的餐食记录（菜名、食材与备注），避免重复推荐。",
+      description:
+        "查询近 N 天的餐食记录（菜名、食材与备注）；L2 已含近 5 天餐史，仅需查询更长时间范围或备注详情时按需调用。",
       permissionLevel: "read",
       execute(rawArgs) {
         const input = MealLogRecentInputSchema.parse(rawArgs ?? {});
@@ -84,7 +86,8 @@ export function createAgentTools(deps: AgentToolDeps): AgentToolDefinition[] {
     },
     {
       name: "profile_get",
-      description: "读取完整用户画像（过敏原、忌口、口味、人数、厨具与全部常备调料）。",
+      description:
+        "读取完整用户画像（过敏原、忌口、口味、人数、厨具与全部常备调料）；L2 已注入核心画像，仅需核查被截断的常备调料全量时按需调用。",
       permissionLevel: "read",
       execute(rawArgs) {
         ProfileGetInputSchema.parse(rawArgs ?? {});
