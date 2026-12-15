@@ -12,6 +12,9 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { ProviderKind } from "@agent-meal/protocol";
 import type { SecretStore, StoredProviderSettings } from "@agent-meal/core";
 
+export const DEFAULT_CHAT_MAX_TOKENS = 4_096;
+export const DEFAULT_VISION_MAX_TOKENS = 16_384;
+
 const DEFAULT_BASE_URLS: Record<ProviderKind, string> = {
   deepseek: "https://api.deepseek.com",
   openai_compatible: "https://api.openai.com/v1",
@@ -92,7 +95,8 @@ export function resolvePiModelConfig(
     reasoning: false,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 65536,
-    maxTokens: mode === "vision" ? 8192 : 4096,
+    maxTokens:
+      mode === "vision" ? DEFAULT_VISION_MAX_TOKENS : DEFAULT_CHAT_MAX_TOKENS,
   };
 
   return { model, apiKey: effectiveApiKey };
@@ -155,6 +159,7 @@ export async function runSinglePiStream(params: {
   apiKey?: string;
   temperature: number;
   maxTokens: number;
+  reasoning?: SimpleStreamOptions["reasoning"];
   samplingParams?: Record<string, unknown>;
   timeoutMs: number;
   timeoutMessage: string;
@@ -179,11 +184,12 @@ export async function runSinglePiStream(params: {
     ? AbortSignal.any([params.signal, timeoutController.signal])
     : timeoutController.signal;
 
-  const streamOptions = {
+  const streamOptions: SimpleStreamOptions = {
     apiKey: params.apiKey,
     temperature: params.temperature,
     maxTokens: params.maxTokens,
     signal: combinedSignal,
+    ...(params.reasoning ? { reasoning: params.reasoning } : {}),
     ...(params.samplingParams ? { samplingParams: params.samplingParams } : {}),
   };
 

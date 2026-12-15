@@ -7,6 +7,7 @@ import type {
   VisionReceiptImageInput,
 } from "@agent-meal/core";
 import {
+  DEFAULT_VISION_MAX_TOKENS,
   resolvePiModelConfig,
   resolveTimeoutMs,
   runSinglePiStream,
@@ -16,6 +17,7 @@ const RECEIPT_EXTRACTION_SYSTEM_PROMPT = [
   "你是一名食材小票与生鲜订单截图结构化提取助手。",
   "请仅输出严格合法的 JSON 对象（不要输出任何解释或多余文本，字符串值内不要出现英文双引号，用中文引号或省略），格式如下：",
   '{"purchasedAt":"YYYY-MM-DD 或 null","items":[{"rawText":"原文行","name":"标准食材名","category":"vegetable|meat|seafood|egg_dairy|fruit|grain|condiment|snack|non_food|other","quantity":1,"unit":"个|g|kg|盒|袋|瓶|L|份","location":"fridge|freezer|pantry","estimatedShelfLifeDays":7,"confidence":0.9,"isFood":true}]}',
+  "这是直接的图文提取任务，请保持极简思考并直接输出合法 JSON，不要展开冗长推理或逐项反复验算。",
   "安全与隐私规则：",
   "1. 严格忽略并丢弃图片中的收货人姓名、手机号、详细地址、支付账号、银行卡尾号与商户订单流水号，绝不写入任何字段。",
   "2. 对购物袋、配送费、满减优惠、纸巾等非食品项，若列出则必须标记 isFood=false。",
@@ -152,12 +154,7 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
       model.api === "openai-completions"
         ? {
             response_format: { type: "json_object" },
-            ...(model.provider === "deepseek"
-              ? {
-                  thinking: { type: "enabled" },
-                  reasoning_effort: "low",
-                }
-              : {}),
+            reasoning_effort: "low",
           }
         : undefined;
 
@@ -166,7 +163,8 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
       context,
       apiKey,
       temperature: 0.1,
-      maxTokens: 8192,
+      maxTokens: DEFAULT_VISION_MAX_TOKENS,
+      reasoning: "low",
       samplingParams,
       timeoutMs: this.visionTimeoutMs,
       timeoutMessage: "视觉模型识别超时 (timeout)",

@@ -73,4 +73,78 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
     expect(blocks[1]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
     expect(blocks[2]).toMatchObject({ type: "image", mimeType: "image/png" });
   });
+
+  it("applies provider-agnostic low reasoning, concise prompt guidance, and 16384 maxTokens across providers (ADR 0027)", async () => {
+    const validResponse = JSON.stringify({ purchasedAt: null, items: [] });
+
+    for (const providerKind of [
+      "openai_compatible",
+      "deepseek",
+      "gemini",
+      "anthropic",
+    ] as const) {
+      const secretStore = new InMemorySecretStore();
+      secretStore.saveProviderSettings({
+        provider: providerKind,
+        baseUrl:
+          providerKind === "openai_compatible"
+            ? "https://api.example.com/v1"
+            : null,
+        chatModel: "step-5",
+        visionModel: "step-5",
+        apiKey: "test-key",
+        visionProvider: null,
+        visionBaseUrl: null,
+        visionApiKey: null,
+        updatedAt: "2026-12-15T00:00:00.000Z",
+      });
+
+      let capturedModelMaxTokens: number | undefined;
+      let capturedOptions: Record<string, unknown> | undefined;
+      let capturedSystemPrompt = "";
+
+      const { streamFn: baseStreamFn } = createFakePiStreamFn((context) => {
+        const systemMsg = context.messages.find((m) => m.role === "system");
+        capturedSystemPrompt =
+          systemMsg && "content" in systemMsg
+            ? typeof systemMsg.content === "string"
+              ? systemMsg.content
+              : JSON.stringify(systemMsg.content)
+            : "";
+        return { text: validResponse };
+      });
+
+      const provider = new PiVisionIntakeProvider(secretStore, {
+        streamFn: (model, context, options) => {
+          capturedModelMaxTokens = model.maxTokens;
+          capturedOptions = options as Record<string, unknown> | undefined;
+          return baseStreamFn(model, context, options);
+        },
+        visionTimeoutMs: 5_000,
+      });
+
+      await provider.extractReceipt({
+        bytes: SAMPLE_JPEG_BYTES,
+        mimeType: "image/jpeg",
+        sourceType: "receipt_photo",
+      });
+
+      expect(capturedModelMaxTokens).toBe(16_384);
+      expect(capturedOptions?.maxTokens).toBe(16_384);
+      expect(capturedOptions?.reasoning).toBe("low");
+      expect(capturedSystemPrompt).toContain("极简思考");
+
+      if (
+        providerKind === "openai_compatible" ||
+        providerKind === "deepseek"
+      ) {
+        expect(capturedOptions?.samplingParams).toEqual({
+          response_format: { type: "json_object" },
+          reasoning_effort: "low",
+        });
+      } else {
+        expect(capturedOptions?.samplingParams).toBeUndefined();
+      }
+    }
+  });
 });
