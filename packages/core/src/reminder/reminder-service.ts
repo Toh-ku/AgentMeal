@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
   UpdateReminderSettingsInputSchema,
   type ReminderChannel,
@@ -69,28 +70,64 @@ export function formatReminderMessage(params: {
   };
 }
 
+/**
+ * Computes Feishu custom bot webhook signature per Feishu Open Platform docs:
+ * `Base64(HMAC-SHA256(key = "${timestamp}\n${secret}", data = ""))`.
+ */
+export function computeFeishuWebhookSignature(
+  timestampSec: string,
+  signingSecret: string,
+): string {
+  const stringToSign = `${timestampSec}\n${signingSecret}`;
+  return crypto
+    .createHmac("sha256", Buffer.from(stringToSign, "utf8"))
+    .update("")
+    .digest("base64");
+}
+
 export function buildChannelWebhookPayload(params: {
   channel: ReminderChannel;
   title: string;
   body: string;
   items: WebhookExpiringItemSummary[];
   isTest: boolean;
+  signingSecret?: string | null;
+  timestampSec?: number | string;
 }): {
   contentType: string;
   bodyText: string;
   extraHeaders?: Record<string, string>;
 } {
   switch (params.channel) {
-    case "feishu":
+    case "feishu": {
+      const trimmedSigningSecret = params.signingSecret?.trim() ?? "";
+      const signatureFields =
+        trimmedSigningSecret.length > 0
+          ? (() => {
+              const timestamp =
+                params.timestampSec !== undefined
+                  ? String(params.timestampSec)
+                  : String(Math.floor(Date.now() / 1000));
+              return {
+                timestamp,
+                sign: computeFeishuWebhookSignature(
+                  timestamp,
+                  trimmedSigningSecret,
+                ),
+              };
+            })()
+          : {};
       return {
         contentType: "application/json",
         bodyText: JSON.stringify({
+          ...signatureFields,
           msg_type: "text",
           content: {
             text: `${params.title}\n${params.body}`,
           },
         }),
       };
+    }
     case "wecom":
       return {
         contentType: "application/json",
@@ -211,6 +248,7 @@ export class ReminderService {
       webhookUrlConfigured: summary.webhookUrlConfigured,
       webhookUrlMasked: summary.webhookUrlMasked,
       authSecretConfigured: summary.authSecretConfigured,
+      signingSecretConfigured: summary.signingSecretConfigured,
       lastSentLocalDate: settings.lastSentLocalDate,
       lastAttemptAt: settings.lastAttemptAt,
       lastStatus: settings.lastStatus,
@@ -253,6 +291,13 @@ export class ReminderService {
       nextAuthSecretPatch = input.authSecret.trim();
     }
 
+    let nextSigningSecretPatch: string | null | undefined;
+    if (input.clearSigningSecret) {
+      nextSigningSecretPatch = null;
+    } else if (input.signingSecret !== undefined) {
+      nextSigningSecretPatch = input.signingSecret.trim();
+    }
+
     const nextEnabled = input.enabled ?? existing.enabled;
     if (nextEnabled && !willHaveWebhookUrl) {
       throw new AppError({
@@ -264,7 +309,9 @@ export class ReminderService {
     }
 
     const shouldWriteSecrets =
-      nextWebhookUrlPatch !== undefined || nextAuthSecretPatch !== undefined;
+      nextWebhookUrlPatch !== undefined ||
+      nextAuthSecretPatch !== undefined ||
+      nextSigningSecretPatch !== undefined;
 
     const { saved, summary } = runInOptionalTx(this.tx, () => {
       const { settings: latest } = this.getWithPersistedFlag();
@@ -289,6 +336,9 @@ export class ReminderService {
             ...(nextAuthSecretPatch !== undefined
               ? { authSecret: nextAuthSecretPatch }
               : {}),
+            ...(nextSigningSecretPatch !== undefined
+              ? { signingSecret: nextSigningSecretPatch }
+              : {}),
             updatedAt: nowIso,
           })
         : existingSummary;
@@ -308,6 +358,7 @@ export class ReminderService {
           webhookUrlConfigured: nextSummary.webhookUrlConfigured,
           webhookUrlMasked: nextSummary.webhookUrlMasked,
           authSecretConfigured: nextSummary.authSecretConfigured,
+          signingSecretConfigured: nextSummary.signingSecretConfigured,
         }),
         createdAt: nowIso,
       });

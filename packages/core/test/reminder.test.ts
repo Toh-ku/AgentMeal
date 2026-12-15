@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   InventoryService,
   ReminderService,
   buildChannelWebhookPayload,
+  computeFeishuWebhookSignature,
 } from "../src/index.js";
 import {
   FakeClock,
@@ -61,6 +63,64 @@ describe("ReminderService scheduling, idempotency, and channel formatting", () =
         expect(() => JSON.parse(out.bodyText)).not.toThrow();
       }
     }
+  });
+
+  it("adds Feishu timestamp and HmacSHA256 Base64 sign only when channel is feishu and signingSecret is configured", () => {
+    const timestamp = "1599360473";
+    const secret = "feishu-bot-signing-secret";
+    const expectedSign = crypto
+      .createHmac("sha256", `${timestamp}\n${secret}`)
+      .update("")
+      .digest("base64");
+
+    expect(computeFeishuWebhookSignature(timestamp, secret)).toBe(expectedSign);
+
+    const signedFeishu = buildChannelWebhookPayload({
+      channel: "feishu",
+      title: "AgentMeal 临期提醒",
+      body: "• 西红柿（500g，剩 2 天）",
+      items: [],
+      isTest: false,
+      signingSecret: `  ${secret}  `,
+      timestampSec: timestamp,
+    });
+    const parsedSigned = JSON.parse(signedFeishu.bodyText) as Record<
+      string,
+      unknown
+    >;
+    expect(parsedSigned.timestamp).toBe(timestamp);
+    expect(parsedSigned.sign).toBe(expectedSign);
+    expect(parsedSigned.msg_type).toBe("text");
+
+    const unsignedFeishu = buildChannelWebhookPayload({
+      channel: "feishu",
+      title: "AgentMeal 临期提醒",
+      body: "• 西红柿（500g，剩 2 天）",
+      items: [],
+      isTest: false,
+      signingSecret: null,
+      timestampSec: timestamp,
+    });
+    const parsedUnsigned = JSON.parse(unsignedFeishu.bodyText) as Record<
+      string,
+      unknown
+    >;
+    expect(parsedUnsigned.timestamp).toBeUndefined();
+    expect(parsedUnsigned.sign).toBeUndefined();
+
+    // Non-feishu channels ignore signingSecret
+    const wecom = buildChannelWebhookPayload({
+      channel: "wecom",
+      title: "AgentMeal 临期提醒",
+      body: "• 西红柿（500g，剩 2 天）",
+      items: [],
+      isTest: false,
+      signingSecret: secret,
+      timestampSec: timestamp,
+    });
+    const parsedWecom = JSON.parse(wecom.bodyText) as Record<string, unknown>;
+    expect(parsedWecom.timestamp).toBeUndefined();
+    expect(parsedWecom.sign).toBeUndefined();
   });
 
   it("sends once per local day when expiring items exist, skips when empty, and masks secrets", async () => {
@@ -245,27 +305,34 @@ describe("ReminderService scheduling, idempotency, and channel formatting", () =
       "2026-12-11T10:00:00.000Z",
     );
 
-    await reminderService.updateSettings({
+    const saved = await reminderService.updateSettings({
       enabled: true,
       channel: "feishu",
       webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/top-secret-key",
       authSecret: "bearer-super-secret",
+      signingSecret: "feishu-signing-super-secret",
     });
+    expect(saved.signingSecretConfigured).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain("feishu-signing-super-secret");
 
     const cleared = await reminderService.updateSettings({
       enabled: false,
       clearWebhookUrl: true,
       clearAuthSecret: true,
+      clearSigningSecret: true,
     });
 
     expect(cleared.webhookUrlConfigured).toBe(false);
     expect(cleared.webhookUrlMasked).toBeNull();
     expect(cleared.authSecretConfigured).toBe(false);
+    expect(cleared.signingSecretConfigured).toBe(false);
     expect(secretStore.getWebhookSecrets()?.webhookUrl).toBeNull();
     expect(secretStore.getWebhookSecrets()?.authSecret).toBeNull();
+    expect(secretStore.getWebhookSecrets()?.signingSecret).toBeNull();
 
     const auditJson = JSON.stringify(audit.listRecent(10));
     expect(auditJson).not.toContain("top-secret-key");
     expect(auditJson).not.toContain("bearer-super-secret");
+    expect(auditJson).not.toContain("feishu-signing-super-secret");
   });
 });

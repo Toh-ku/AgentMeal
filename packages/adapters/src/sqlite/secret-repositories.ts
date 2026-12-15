@@ -224,6 +224,7 @@ export class SqliteUserWebhookSecretStore implements WebhookSecretStore {
     const normalized: StoredWebhookSecrets = {
       webhookUrl: parsed.webhookUrl ?? null,
       authSecret: parsed.authSecret ?? null,
+      signingSecret: parsed.signingSecret ?? null,
       updatedAt: parsed.updatedAt ?? null,
     };
     this.sharedCache?.set(this.userId, normalized);
@@ -233,8 +234,9 @@ export class SqliteUserWebhookSecretStore implements WebhookSecretStore {
   saveWebhookSecrets(secrets: StoredWebhookSecrets): void {
     const webhookUrl = secrets.webhookUrl?.trim() || null;
     const authSecret = secrets.authSecret?.trim() || null;
+    const signingSecret = secrets.signingSecret?.trim() || null;
 
-    if (!webhookUrl && !authSecret) {
+    if (!webhookUrl && !authSecret && !signingSecret) {
       this.sqlite
         .prepareCached("DELETE FROM user_secrets WHERE user_id = ?")
         .run(this.userId);
@@ -246,6 +248,7 @@ export class SqliteUserWebhookSecretStore implements WebhookSecretStore {
     const payload: StoredWebhookSecrets = {
       webhookUrl,
       authSecret,
+      signingSecret,
       updatedAt: nowIso,
     };
     const envelope = this.cipher.encrypt(JSON.stringify(payload), this.aad);

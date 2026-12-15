@@ -322,8 +322,10 @@ describe("@agent-meal/protocol schemas", () => {
       remindHour: 18,
       timezone: "Asia/Shanghai",
       webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/secret-token",
+      signingSecret: "feishu-sign-secret-abc",
     });
     expect(reminderUpdate.channel).toBe("feishu");
+    expect(reminderUpdate.signingSecret).toBe("feishu-sign-secret-abc");
 
     const reminderView = ReminderSettingsViewSchema.parse({
       enabled: true,
@@ -334,6 +336,7 @@ describe("@agent-meal/protocol schemas", () => {
       webhookUrlConfigured: true,
       webhookUrlMasked: "https://open.feishu.cn/…",
       authSecretConfigured: false,
+      signingSecretConfigured: true,
       lastSentLocalDate: null,
       lastAttemptAt: null,
       lastStatus: "never",
@@ -341,6 +344,7 @@ describe("@agent-meal/protocol schemas", () => {
       updatedAt: "2026-12-11T00:00:00.000Z",
     });
     expect("webhookUrl" in reminderView).toBe(false);
+    expect("signingSecret" in reminderView).toBe(false);
 
     const testOut = TestReminderOutputSchema.parse({
       delivered: true,

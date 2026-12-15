@@ -58,25 +58,47 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
       ).toBeVisible();
 
       await page.getByLabel("启用每日临期提醒").check();
+      // Signing secret field is only shown when Feishu channel is selected
+      await expect(page.locator("#reminder-signing-secret")).toBeHidden();
       await page.locator("#reminder-channel").selectOption("feishu");
+      await expect(page.locator("#reminder-signing-secret")).toBeVisible();
       await page
         .locator("#reminder-webhook-url")
         .fill("https://open.feishu.cn/open-apis/bot/v2/hook/playwright-secret");
+      await page
+        .locator("#reminder-signing-secret")
+        .fill("playwright-feishu-signing-secret");
       await page.getByRole("button", { name: "保存提醒设置" }).click();
 
       await expect(
         page.getByText(/临期 Webhook 提醒设置已保存/),
       ).toBeVisible();
-      // Plaintext URL input is cleared & masked host placeholder is shown
+      // Plaintext URL and signing secret inputs are cleared & masked placeholders are shown
       await expect(page.locator("#reminder-webhook-url")).toHaveValue("");
       await expect(page.locator("#reminder-webhook-url")).toHaveAttribute(
         "placeholder",
         /https:\/\/open\.feishu\.cn\/…/,
       );
+      await expect(page.locator("#reminder-signing-secret")).toHaveValue("");
+      await expect(page.locator("#reminder-signing-secret")).toHaveAttribute(
+        "placeholder",
+        /已保存签名校验密钥/,
+      );
 
       await page.getByRole("button", { name: "发送测试提醒" }).click();
       await expect(page.getByText(/测试提醒已发送/)).toBeVisible();
       await expect(page.getByText("已送达")).toBeVisible();
+
+      // Clear saved Feishu signing secret via inline toggle
+      await page.getByRole("button", { name: "清空已存密钥" }).click();
+      await page.getByRole("button", { name: "保存提醒设置" }).click();
+      await expect(
+        page.getByRole("button", { name: "清空已存密钥" }),
+      ).toBeHidden();
+      await expect(page.locator("#reminder-signing-secret")).toHaveAttribute(
+        "placeholder",
+        /开启「签名校验」后复制密钥/,
+      );
     } finally {
       await server.stop();
     }

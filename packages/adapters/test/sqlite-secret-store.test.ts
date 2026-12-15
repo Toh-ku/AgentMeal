@@ -126,6 +126,7 @@ describe("Encrypted SQLite secret tables & master key rotation (ADR 0022)", () =
     const userCache = new SecretMemoryCache<{
       webhookUrl: string | null;
       authSecret: string | null;
+      signingSecret?: string | null;
       updatedAt: string | null;
     } | null>();
     const sysStoreV1 = new SqliteSystemSecretStore(sqlite, cipherV1, {
@@ -141,6 +142,7 @@ describe("Encrypted SQLite secret tables & master key rotation (ADR 0022)", () =
     const sharedKey = "sk-deepseek-encrypted-shared-999888";
     const webhookUrl = "https://open.feishu.cn/open-apis/bot/v2/hook/secret-a";
     const authSecret = "wh-auth-secret-777";
+    const signingSecret = "feishu-signing-secret-666";
 
     sysStoreV1.saveProviderSettings({
       provider: "deepseek",
@@ -156,6 +158,7 @@ describe("Encrypted SQLite secret tables & master key rotation (ADR 0022)", () =
     userStoreA.saveWebhookSecrets({
       webhookUrl,
       authSecret,
+      signingSecret,
       updatedAt: "2026-12-13T01:00:00.000Z",
     });
 
@@ -163,6 +166,7 @@ describe("Encrypted SQLite secret tables & master key rotation (ADR 0022)", () =
     expect(sysStoreV1.getProviderSettings()?.apiKey).toBe(sharedKey);
     expect(userStoreA.getWebhookSecrets()?.webhookUrl).toBe(webhookUrl);
     expect(userStoreA.getWebhookSecrets()?.authSecret).toBe(authSecret);
+    expect(userStoreA.getWebhookSecrets()?.signingSecret).toBe(signingSecret);
 
     // Zero plaintext in raw SQLite bytes
     sqlite.db.exec("PRAGMA wal_checkpoint(FULL);");
@@ -170,6 +174,7 @@ describe("Encrypted SQLite secret tables & master key rotation (ADR 0022)", () =
     expect(rawDb.includes(Buffer.from(sharedKey))).toBe(false);
     expect(rawDb.includes(Buffer.from(webhookUrl))).toBe(false);
     expect(rawDb.includes(Buffer.from(authSecret))).toBe(false);
+    expect(rawDb.includes(Buffer.from(signingSecret))).toBe(false);
 
     // Cross-user ciphertext copy attack: copy Alice's user_secrets envelope to Bob -> AAD verification MUST reject!
     const aliceRow = sqlite.db
@@ -264,11 +269,15 @@ describe("Encrypted SQLite secret tables & master key rotation (ADR 0022)", () =
     expect(sysStoreV2Only.getProviderSettings()?.apiKey).toBe(sharedKey);
     expect(userStoreAV2Only.getWebhookSecrets()?.webhookUrl).toBe(webhookUrl);
     expect(userStoreAV2Only.getWebhookSecrets()?.authSecret).toBe(authSecret);
+    expect(userStoreAV2Only.getWebhookSecrets()?.signingSecret).toBe(
+      signingSecret,
+    );
 
-    // Clearing both webhookUrl and authSecret deletes the user_secrets row cleanly
+    // Clearing webhookUrl, authSecret, and signingSecret deletes the user_secrets row cleanly
     userStoreAV2Only.saveWebhookSecrets({
       webhookUrl: null,
       authSecret: null,
+      signingSecret: null,
       updatedAt: "2026-12-13T00:05:00.000Z",
     });
     expect(userStoreAV2Only.getWebhookSecrets()).toBeNull();

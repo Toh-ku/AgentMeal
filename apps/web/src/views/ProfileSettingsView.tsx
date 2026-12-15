@@ -170,6 +170,9 @@ export function ProfileSettingsView({
   const [reminderTimezone, setReminderTimezone] = useState("Asia/Shanghai");
   const [webhookUrlInput, setWebhookUrlInput] = useState("");
   const [webhookAuthSecretInput, setWebhookAuthSecretInput] = useState("");
+  const [webhookSigningSecretInput, setWebhookSigningSecretInput] =
+    useState("");
+  const [clearSigningSecret, setClearSigningSecret] = useState(false);
   const [savingReminder, setSavingReminder] = useState(false);
   const [testingReminder, setTestingReminder] = useState(false);
 
@@ -194,6 +197,7 @@ export function ProfileSettingsView({
       setReminderWithinDays(reminders.withinDays);
       setReminderHour(reminders.remindHour);
       setReminderTimezone(reminders.timezone);
+      setClearSigningSecret(false);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "加载画像与设置失败。",
@@ -313,6 +317,7 @@ export function ProfileSettingsView({
     setSavingReminder(true);
     setErrorMsg(null);
     try {
+      const isFeishu = reminderChannel === "feishu";
       const saved = await api.updateReminderSettings({
         enabled: reminderEnabled,
         channel: reminderChannel,
@@ -325,10 +330,17 @@ export function ProfileSettingsView({
         ...(webhookAuthSecretInput.trim()
           ? { authSecret: webhookAuthSecretInput.trim() }
           : {}),
+        ...(isFeishu && webhookSigningSecretInput.trim()
+          ? { signingSecret: webhookSigningSecretInput.trim() }
+          : isFeishu && clearSigningSecret
+            ? { clearSigningSecret: true }
+            : {}),
       });
       setReminderView(saved);
       setWebhookUrlInput("");
       setWebhookAuthSecretInput("");
+      setWebhookSigningSecretInput("");
+      setClearSigningSecret(false);
       showToast("临期 Webhook 提醒设置已保存（地址与密钥仅加密存服务端）");
     } catch (err) {
       setErrorMsg(
@@ -838,9 +850,13 @@ export function ProfileSettingsView({
                   <select
                     id="reminder-channel"
                     value={reminderChannel}
-                    onChange={(e) =>
-                      setReminderChannel(e.target.value as ReminderChannel)
-                    }
+                    onChange={(e) => {
+                      const nextChannel = e.target.value as ReminderChannel;
+                      setReminderChannel(nextChannel);
+                      if (nextChannel !== "feishu") {
+                        setClearSigningSecret(false);
+                      }
+                    }}
                     className="input h-9 text-xs"
                   >
                     {(
@@ -945,6 +961,55 @@ export function ProfileSettingsView({
                   />
                 </div>
               </div>
+
+              {reminderChannel === "feishu" ? (
+                <div>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label
+                      className="label !mb-0"
+                      htmlFor="reminder-signing-secret"
+                    >
+                      签名校验密钥（可选）
+                    </label>
+                    {reminderView?.signingSecretConfigured ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearSigningSecret((prev) => !prev);
+                          setWebhookSigningSecretInput("");
+                        }}
+                        className="text-[11px] font-medium text-ink-3 underline underline-offset-2 hover:text-ink"
+                      >
+                        {clearSigningSecret ? "取消清空" : "清空已存密钥"}
+                      </button>
+                    ) : null}
+                  </div>
+                  <input
+                    id="reminder-signing-secret"
+                    type="password"
+                    autoComplete="off"
+                    value={webhookSigningSecretInput}
+                    onChange={(e) => {
+                      setWebhookSigningSecretInput(e.target.value);
+                      if (e.target.value.trim().length > 0 && clearSigningSecret) {
+                        setClearSigningSecret(false);
+                      }
+                    }}
+                    placeholder={
+                      clearSigningSecret
+                        ? "保存后将清空已存签名校验密钥"
+                        : reminderView?.signingSecretConfigured
+                          ? "已保存签名校验密钥（留空保持不变）"
+                          : "在飞书机器人安全设置开启「签名校验」后复制密钥"
+                    }
+                    className="input h-9 font-mono text-xs"
+                  />
+                  <p className="mt-1 text-[11px] text-ink-3">
+                    若飞书自定义机器人启用了「签名校验」，填写密钥后推送将自动附带{" "}
+                    <code>timestamp</code> 与 HmacSHA256 <code>sign</code>；未开启请留空。
+                  </p>
+                </div>
+              ) : null}
 
               {reminderView && reminderView.lastStatus !== "never" ? (
                 <div className="rounded-lg border border-line bg-subtle px-3.5 py-2.5 text-xs text-ink-2">

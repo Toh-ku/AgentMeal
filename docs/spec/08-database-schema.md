@@ -354,7 +354,7 @@ erDiagram
 | 表名 | 主键与 AAD 绑定 | 存放内容 | 共有密文列 |
 | --- | --- | --- | --- |
 | `system_secrets` | `id TEXT PRIMARY KEY CHECK (id = 'default')`；AAD = `system_secrets:default` | 管理员共享模型 Provider 配置（对话/视觉 API Key、Base URL 与模型名） | `key_id`、`format CHECK (= 'v1:aes-256-gcm')`、`iv`、`tag`、`ciphertext`、`updated_at` |
-| `user_secrets` | `user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE`；AAD = `user_secrets:<userId>` | 用户可选临期 Webhook 的 `{ webhookUrl, authSecret, updatedAt }`；两字段均清空时直接 `DELETE` 该行 | 同上 |
+| `user_secrets` | `user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE`；AAD = `user_secrets:<userId>` | 用户可选临期 Webhook 的 `{ webhookUrl, authSecret, signingSecret, updatedAt }`；三字段均清空时直接 `DELETE` 该行 | 同上 |
 
 ### `schema_migrations`（统一迁移记录表）
 
