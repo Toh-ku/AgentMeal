@@ -35,3 +35,5 @@
 | [0025](0025-remove-user-byok-and-use-admin-shared-provider.md) | 取消普通用户个人模型 API 配置，统一使用管理员共享模型配置 | 01, 02, 03, 04, 07, 08 | Accepted |
 | [0026](0026-webhook-gateway-boundary-and-lightweight-reminder-sweep.md) | 单库架构下临期 Webhook 凭据网关边界与轻量巡检重构 | 02, 03, 06, 08 | Accepted |
 | [0027](0027-provider-agnostic-vision-low-reasoning-and-output-budget.md) | 视觉小票识别采用跨厂商通用低思考策略、精简提示词与 16384 输出上限 | 07 | Accepted |
+| [0028](0028-streamdown-markdown-and-collapsible-tool-activity-ui.md) | 前端对话消息采用 Streamdown 流式渲染与折叠式工具活动条 | 01, 04 | Accepted |
+| [0029](0029-natural-conversational-persona-and-pacing-in-l1-policy.md) | 核心 L1 提示词分离「沟通风格与节奏」与「后台安全规则」 | 05 | Accepted |
