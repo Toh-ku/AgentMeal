@@ -456,6 +456,29 @@ export function ChatView({
 
     let receivedDone = false;
     const turnTraces: ToolActivityTrace[] = [];
+    const bufferedPendingActions: PendingAction[] = [];
+
+    const bufferPendingAction = (pa: PendingAction) => {
+      const idx = bufferedPendingActions.findIndex((p) => p.id === pa.id);
+      if (idx >= 0) {
+        bufferedPendingActions[idx] = pa;
+      } else {
+        bufferedPendingActions.push(pa);
+      }
+    };
+
+    const flushBufferedPendingActions = () => {
+      if (bufferedPendingActions.length === 0) return;
+      const toMerge = [...bufferedPendingActions];
+      bufferedPendingActions.length = 0;
+      setPendingActions((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]));
+        for (const pa of toMerge) {
+          map.set(pa.id, pa);
+        }
+        return [...map.values()];
+      });
+    };
 
     const handleEvent = (ev: AgentSseEvent) => {
       switch (ev.type) {
@@ -488,10 +511,10 @@ export function ChatView({
           setWorkingContext(ev.workingContext);
           break;
         case "pending_action_created":
-          setPendingActions((prev) => {
-            if (prev.some((p) => p.id === ev.pendingAction.id)) return prev;
-            return [...prev, ev.pendingAction];
-          });
+          // Defer rendering newly created write-confirmation cards until the
+          // assistant finishes streaming its text response, preventing cards
+          // from jumping ahead of the explanation.
+          bufferPendingAction(ev.pendingAction);
           break;
         case "done":
           receivedDone = true;
@@ -506,14 +529,8 @@ export function ChatView({
               ),
             );
           }
-          if (ev.pendingActions.length > 0) {
-            setPendingActions((prev) => {
-              const map = new Map(prev.map((p) => [p.id, p]));
-              for (const pa of ev.pendingActions) {
-                map.set(pa.id, pa);
-              }
-              return [...map.values()];
-            });
+          for (const pa of ev.pendingActions) {
+            bufferPendingAction(pa);
           }
           break;
         case "error":
@@ -564,6 +581,7 @@ export function ChatView({
         setErrorBanner("发送消息失败，请稍后重试。");
       }
     } finally {
+      flushBufferedPendingActions();
       abortRef.current = null;
       setStreaming(false);
       setStreamingText("");
