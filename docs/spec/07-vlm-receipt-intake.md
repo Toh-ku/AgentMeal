@@ -120,6 +120,6 @@ flowchart LR
 
 | 测试层级 | 覆盖范围 | 测试文件 |
 | --- | --- | --- |
-| 前端与适配器单测 | 客户端预压缩缩放/白底/回退、魔数校验/路径穿越、`PiVisionIntakeProvider` JSON 容错/多图/DeepSeek 参数/超时 | `apps/web/test/image-compress.test.ts`、`packages/adapters/test/image-store.test.ts`、`packages/adapters/test/pi-vision-provider.test.ts` |
+| 前端与适配器单测 | 客户端预压缩缩放/白底/回退、魔数校验/路径穿越、`PiVisionIntakeProvider` JSON 容错/多图/跨厂商低思考参数/超时 | `apps/web/test/image-compress.test.ts`、`packages/adapters/test/image-store.test.ts`、`packages/adapters/test/pi-vision-provider.test.ts` |
 | 核心逻辑单测 | 草稿创建/确认/幂等/失败降级、原图存储配额、24h 孤儿清理与手动/留存清理 | `packages/core/test/intake.test.ts` |
 | 端到端与离线夹具 E2E | 权威场景 ID（含 `E2E-INTAKE-DRAFT`、`E2E-RECEIPT-PURGE`、`E2E-OFFLINE-FIXTURES`、`E2E-INTAKE-MULTI-IMAGE`、`E2E-ORPHAN-RECEIPT-AND-STORAGE-QUOTA`、`E2E-WEB-CORE-FLOW`、`E2E-WEB-MULTI-IMAGE-INTAKE` 等）与测试文件路径统一维护于 [04-delivery.md#3-e2e-验收场景表](04-delivery.md#3-e2e-验收场景表) | 见 `04-delivery.md` |

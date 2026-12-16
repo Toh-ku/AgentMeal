@@ -5,14 +5,14 @@
 **拍小票管库存，聊两句定三餐——懂你冰箱和口味的饮食决策 Agent。**
 
 [![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-339933)](package.json) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)](package.json) [![SQLite](https://img.shields.io/badge/storage-node%3Asqlite-003b57)](docs/spec/02-architecture.md) [![PWA](https://img.shields.io/badge/client-Web%20%2F%20PWA-111)](docs/spec/02-architecture.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
-[![Version: v0.5.1](https://img.shields.io/badge/version-v0.5.1-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Model: DeepSeek](https://img.shields.io/badge/model-DeepSeek-444)](docs/spec/02-architecture.md)
+[![Version: v0.5.5](https://img.shields.io/badge/version-v0.5.5-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Model: DeepSeek](https://img.shields.io/badge/model-DeepSeek-444)](docs/spec/02-architecture.md)
 <img src="assets/agentmeal-promo-loop.gif" alt="AgentMeal 30s Demo" width="100%">
 
 [一个例子](#一个例子) · [能做什么](#能做什么) · [模型与配额](#模型与配额) · [开始使用](#开始使用) · [文档](#文档)
 
 </div>
 
-> **状态：** `v0.5.1`（M0–M11 已完成，自托管可用）
+> **状态：** `v0.5.5`（M0–M11 及后续体验优化已完成，自托管可用）
 
 AgentMeal 是一个可部署在个人服务器上的自托管食材管理与饮食决策 Agent。亲友打开手机或电脑浏览器，凭邀请码注册登录即可使用，无需在本地安装任何环境。
 
@@ -51,7 +51,7 @@ AgentMeal 是一个可部署在个人服务器上的自托管食材管理与饮�
 
 ### 一台服务器，亲友免部署共用
 
-- **单一 SQLite 库 + 复合外键多租户隔离。** 全站统一落盘在单一 `<DATA_DIR>/agentmeal.db`（控制面 5 表 + `user_id` 租户业务 15 表 + 密文凭据 2 表）与扁平 `<DATA_DIR>/receipts/<yyyy-mm>/` 目录，通过作用域仓储与 SQLite 复合外键从结构层杜绝跨账号串户。
+- **单一 SQLite 库 + 复合外键多租户隔离。** 全站统一落盘在单一 `<DATA_DIR>/agentmeal.db`（共 23 张表：控制面 5 表 + `user_id` 租户业务 15 表 + 密文凭据 2 表 + 迁移元表 1 表）与扁平 `<DATA_DIR>/receipts/<yyyy-mm>/` 目录，通过作用域仓储与 SQLite 复合外键从结构层杜绝跨账号串户。
 - **邀请码准入 + 管理员统一托管模型。** 管理员在 Web 后台统一配置共享模型 Key、一键生成注册链接（`?invite=INV-...`），随时查看全站与单用户磁盘占用、调整单人每日配额或即时禁用账号；亲友无需懂 API Key，凭邀请码注册登录即可直接使用。
 - **手机像 App 一样打开。** 响应式移动端优先设计，接入自有域名与 Cloudflare Tunnel 后，iOS / Android 浏览器「添加到主屏幕」即可全屏使用。
 
@@ -143,7 +143,7 @@ WantedBy=multi-user.target
 
 数据默认存放在 `~/.agent-meal`（可用 `AGENTMEAL_DATA_DIR` 指定）：
 
-- `<DATA_DIR>/agentmeal.db`：全站唯一 SQLite 数据库（含控制面 5 表、按 `user_id` 隔离的 15 张业务表，以及 `AES-256-GCM` 密文存储的 `system_secrets` / `user_secrets`）。
+- `<DATA_DIR>/agentmeal.db`：全站唯一 SQLite 数据库（共 23 张表：含控制面 5 表、按 `user_id` 隔离的 15 张业务表、`AES-256-GCM` 密文存储的 `system_secrets` / `user_secrets` 与迁移元表 `schema_migrations`）。
 - `<DATA_DIR>/receipts/<yyyy-mm>/<id>.<ext>`：扁平化小票原图存储目录。
 - `<DATA_DIR>/logs/server.log*`：脱敏 JSONL 运行日志（10MB × 5 份轮转）。
 - `<DATA_DIR>/backups/<YYYYMMDDTHHMMSSZ>/`：一致性热备目录（默认按 `--keep-last 7` 自动轮转旧备份）。
@@ -188,7 +188,7 @@ pnpm secrets:rotate -- --data-dir /var/lib/agentmeal
 
 ## 文档
 
-[基线 (0.5.2)](docs/spec/00-baseline.md) · [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [安全](docs/spec/03-security.md) · [交付与验收](docs/spec/04-delivery.md) · [Agent 与上下文](docs/spec/05-agent-context.md) · [Webhook 推送](docs/spec/06-webhook-reminders.md) · [VLM 小票识别](docs/spec/07-vlm-receipt-intake.md) · [数据库结构](docs/spec/08-database-schema.md) · [术语表](docs/spec/glossary.md) · [ADR](docs/adr/README.md) · [实施计划](docs/plans/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
+[基线 (0.5.5)](docs/spec/00-baseline.md) · [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [安全](docs/spec/03-security.md) · [交付与验收](docs/spec/04-delivery.md) · [Agent 与上下文](docs/spec/05-agent-context.md) · [Webhook 推送](docs/spec/06-webhook-reminders.md) · [VLM 小票识别](docs/spec/07-vlm-receipt-intake.md) · [数据库结构](docs/spec/08-database-schema.md) · [术语表](docs/spec/glossary.md) · [ADR](docs/adr/README.md) · [实施计划](docs/plans/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
 
 ## 许可证
 

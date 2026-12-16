@@ -54,8 +54,8 @@ flowchart TB
 ### 核心主路径 B：Agent 对话推荐与上下文闭环
 
 1. `apps/web` 向 `apps/server` 发起 SSE 流式对话请求（携带 `conversationId` 与用户消息）。
-2. `packages/core/context` 组装四层上下文（静态红线 + 用户画像/临期/餐史摘要 + 当餐 `WorkingContext` + 历史 `ContextSummary` 与最近窗口消息），详细机制见 [05-agent-context.md](05-agent-context.md)。
-3. `packages/core/agent` 通过抽象 `AgentRuntime` 接口委托给 `packages/adapters/pi`（基于 `@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`）驱动受控 Agent Loop：在 `transformContext` / `convertToLlm` 阶段挂载四层上下文与脱敏，在 `beforeToolCall` / `afterToolCall` 阶段执行轮次守卫、过敏原校验与审计；按需执行只读 Tool（查库存、临期、餐史、画像）与会话工作记忆更新 Tool；遇到涉及库存扣减、餐食记录或长期画像变更的提案类 Tool 时，生成 `PendingAction` 并以事件形式推送给前端，不在模型循环中直接落库。
+2. `packages/core/context` 组装四层上下文（静态红线 + 用户画像/临期/餐史摘要 + 当餐 `WorkingContext` + 历史 `ContextSummary`、最近窗口消息与尾部动态在库清单快照），详细机制见 [05-agent-context.md](05-agent-context.md)。
+3. `packages/core/agent` 通过抽象 `AgentRuntime` 接口委托给 `packages/adapters/pi`（基于 `@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`）驱动受控 Agent Loop：在 `transformContext` / `convertToLlm` 阶段挂载四层上下文与脱敏，在 `beforeToolCall` / `afterToolCall` 阶段执行轮次守卫、过敏原校验与审计；按需执行只读 Tool（查库存、临期、餐史、画像、待买清单）与会话工作记忆更新 Tool；遇到涉及库存增减/盘点、餐食记录、采纳扣减、待买清单加购或长期画像变更的提案类 Tool 时，生成 `PendingAction` 并以事件形式推送给前端，不在模型循环中直接落库。
 4. 对话回合结束后，若满足压缩阈值，触发 `ContextSummary` 滚动压缩并持久化；用户点击前端待确认卡片的「确认」后，后端校验状态与幂等键并在事务中执行持久化副作用。
 
 ### 多用户自托管架构（单进程 + 单库 SQLite 作用域隔离 + 扁平附件目录）

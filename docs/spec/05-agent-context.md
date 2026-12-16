@@ -40,7 +40,7 @@ flowchart LR
 | **L1 静态规则** | 代码内置模板（按 [ADR 0029](../adr/0029-natural-conversational-persona-and-pacing-in-l1-policy.md) 拆分为「沟通风格与对话节奏」和「后台安全与工具规则」两段） | System Prompt 首段 | ~800 tokens | 不可裁剪 |
 | **L2 持久化记忆** | `UserProfile` + 临期 Top-10 + 近 5 天 `MealLog` 菜名 | System Prompt 结构化块 | ~1,200 tokens | 超限时优先保留过敏原、忌口、厨具与临期 Top-5，精简常备调料与餐史条数；**过敏原与忌口永不裁剪** |
 | **L3 工作记忆** | 当前会话 `WorkingContext` JSON 摘要 | System Prompt 尾部动态块 | ~600 tokens | 超限时仅保留最近 5 条候选/已拒绝记录；当前餐次、耗时上限与临时排除项永不裁剪 |
-| **L4 历史与工具结果** | `ContextSummary` + 最近 6–8 轮消息 + 尾部动态在库清单快照（[ADR 0030](../adr/0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md)，仅当前轮生效不落历史表，保护前部前缀 KV-Cache）+ 本轮按需 Tool 返回 | Messages 列表 | ~5,400 tokens | 触发滚动压缩（见第 4 节）；在库快照默认最多注入 40 条（确定性排序 `expires_at ASC, id ASC`）并标注是否截断；单条 Tool 返回超过上限时由核心层分页/截断并提示筛选条件 |
+| **L4 历史与工具结果** | `ContextSummary` + 最近 4 轮（8 条）原始消息 + 尾部动态在库清单快照（[ADR 0030](../adr/0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md)，仅当前轮生效不落历史表，保护前部前缀 KV-Cache）+ 本轮按需 Tool 返回 | Messages 列表 | ~5,400 tokens | 触发滚动压缩（见第 4 节）；在库快照默认最多注入 40 条（确定性排序 `expires_at ASC, id ASC`）并标注是否截断；单条 Tool 返回超过上限时由核心层分页/截断并提示筛选条件 |
 
 > 上述 Token 估算阈值基于典型 8k–16k 有效关注窗口设计（避免长上下文注意力退化与过高费用），支持通过配置按模型档位调整；本地零依赖四分桶 Token 估算器（汉字 `1.2`、全角标点 `1.0`、数字/JSON 结构符 `0.5`、其他 ASCII `0.28`）已在 M2 校准并验证，默认压缩阈值（16 条消息 / 4,500 tokens）保持不变（见 [open-questions.md](open-questions.md) `Q03`）。
 
@@ -118,10 +118,10 @@ Agent Loop 默认由封装在 `packages/adapters/pi` 中的 **`@earendil-works/p
 
 核心护栏规则（独立于底层 SDK 必须恒成立）：
 
-1. **最大工具轮次限制：** 单次用户消息触发的推理循环最多执行 **6 次 Tool 轮次**（支持单轮并行多个只读 Tool）。达到上限仍未结束时，在 `beforeToolCall` 拦截后续调用并注入收敛指令，要求模型基于已获取数据直接回复。
+1. **最大工具轮次与优先并行策略：** 单次用户消息触发的推理循环最多执行 **6 次 Tool 轮次**（支持并鼓励单轮并行调用多个互不依赖的 Tool，如同时调用 `working_context_patch` 与 `meal_propose_adopt`）。达到上限仍未结束时，在 `beforeToolCall` 拦截后续调用并注入收敛指令，要求模型基于已获取数据直接回复。
 2. **输入输出严格校验：** 模型生成的 Tool 参数在 `beforeToolCall` / 工具入口经 `packages/protocol` Zod Schema 校验；若参数非法，向模型返回结构化校验错误供其自修复（单 Tool 最多重试 1 次），再次失败则终止该 Tool 并安全提示用户。
-3. **禁止编造库存原则：** 若本轮用户询问可做什么菜且模型尚未通过 `inventory_search` / `inventory_list_expiring` 核实库存，核心层在 System Prompt 中强制约束先查后推；推荐输出结构中必须区分「现有库存食材」「常备调料」与「缺少/可替代食材」。
-4. **过敏原确定性二次防线：** 当 `UserProfile.allergens` 非空时，核心层在 `beforeToolCall` 对即将生成的 `PendingAction`（如 `meal_log_propose_record` 与 `inventory_propose_consume`）执行零豁免确定性关键词/食材别名硬拦截；对最终自然语言回复执行分句级规避语境消歧（`checkAllergensInReplyText`），避免对「已为您避开花生油」类安全说明误报警告，同时对所有正向或不确定提及坚持 Fail-safe 追加安全警告并写入 `AuditEvent`。
+3. **禁止编造库存与去模板化推荐原则：** L2 与尾部动态在库快照已实时注入画像、临期、近 5 天餐史及在库食材清单（含精确 `itemId`）。若尾部快照未截断，模型应直接据此核对与推荐，**无需重复调用** `inventory_search` / `inventory_list_expiring` / `profile_get` / `meal_log_recent`；仅在快照标记「已截断」或需按特殊条件筛选时按需调用只读 Tool。面向用户回复采用自然口语（禁止复述内部工具名与系统术语，不强制机械三栏台账），同时必须实事求是区分家里现有库存、常备调料与缺少/可替代项，严禁编造库存。
+4. **过敏原确定性二次防线：** 当 `UserProfile.allergens` 非空时，核心层在 `beforeToolCall` 对即将生成的 `PendingAction`（`inventory_propose_consume`、`meal_log_propose_record`、`meal_propose_adopt` 与 `shopping_list_propose_add`）执行零豁免确定性关键词/食材别名硬拦截；对最终自然语言回复执行分句级规避语境消歧（`checkAllergensInReplyText`），避免对「已为您避开花生油」类安全说明误报警告，同时对所有正向或不确定提及坚持 Fail-safe 追加安全警告并写入 `AuditEvent`。
 
 ## 6. PendingAction 生命周期
 

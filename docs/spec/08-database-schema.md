@@ -380,5 +380,5 @@ erDiagram
 
 ## 7. 生命周期维护与热备契约
 
-- **5 分钟后台维护巡检（`apps/server`）：** 清理过期/已吊销 `sessions`、批量翻转过期 `pending_actions` 为 `expired`、按 `AGENTMEAL_RECEIPT_RETENTION_DAYS` 清理超期原图及 24 小时孤儿 `receipt_images`、触发临期 Webhook 巡检、按 `AGENTMEAL_AUDIT_RETENTION_DAYS`（默认 `90` 天）裁剪 `audit_events` / `admin_audit_events` / `quota_usage_daily`，并在删除记录后调用 `PRAGMA incremental_vacuum(64)`。
+- **5 分钟后台维护巡检（`apps/server`）：** 清理过期/已吊销 `sessions`、批量翻转过期 `pending_actions` 为 `expired`、按 `AGENTMEAL_RECEIPT_RETENTION_DAYS` 清理超期原图及 24 小时孤儿 `receipt_images`、触发临期 Webhook 巡检、按 `AGENTMEAL_AUDIT_RETENTION_DAYS`（默认 `180` 天）裁剪 `audit_events` / `admin_audit_events` / `quota_usage_daily`，并在删除记录后调用 `PRAGMA incremental_vacuum(64)`。
 - **一致性热备与恢复（`pnpm backup` / `pnpm restore`）：** 热备对在线 WAL 库执行单次 `VACUUM INTO` 生成完整一致性快照（包含全部 23 张表），按库内未清理 `receipt_images` 清单归档原图并计算 SHA-256 清单；恢复前强制校验清单、SQLite `PRAGMA integrity_check` 与原图完整性，详见 [ADR 0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)。

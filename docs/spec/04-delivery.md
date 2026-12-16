@@ -38,7 +38,7 @@
 | `E2E-CONTEXT-COMPACTION` | 会话消息超过压缩阈值触发滚动摘要 → `ContextSummary` 持久化且 L4 仅保留最近窗口 + 摘要；压缩后追问仍严格遵守 `UserProfile` 过敏原与 `WorkingContext` 耗时约束 | M2 | `tests/e2e/context-compaction.test.ts` |
 | `E2E-ALLERGEN-GUARD` | `UserProfile.allergens` 包含「花生」→ Fake 模型故意生成含花生的扣减/餐史提案 → 核心层确定性校验拦截该 `PendingAction`，不落库并记录审计事件 | M2 | `tests/e2e/allergen-guard.test.ts` |
 | `E2E-REDACTION-BOUNDARY` | 配置 API Key 后触发错误与审计写入，并访问 `/api/v1/settings/provider` → 日志、数据库 `audit_events` 与 HTTP 响应中均不出现明文 Key | M1 | `tests/e2e/redaction-boundary.test.ts` |
-| `E2E-WEB-CORE-FLOW` | 浏览器访问 Web UI → 完成「上传小票确认入库 → 对话获取推荐 → 查看/移除工作记忆标签 → 点击确认卡片扣减库存」完整闭环 | M2 | `tests/e2e/web-core-flow.spec.ts` |
+| `E2E-WEB-CORE-FLOW` | 浏览器访问 Web UI → 完成「上传小票确认入库 → 流式对话获取推荐（Streamdown 渲染与折叠式工具活动条）→ 查看/移除工作记忆标签 → 流式结束后点击待确认卡片扣减库存」完整闭环 | M2 / v0.5.4 | `tests/e2e/web-core-flow.spec.ts` |
 | `E2E-RECEIPT-PURGE` | 同时存在待核对草稿与已确认草稿 → 触发原图清理 → 待核对原图受保护，已确认原图磁盘文件被删除且 `purged_at` 与审计事件落库，重复清理幂等 | M3 | `tests/e2e/intake-draft.test.ts` |
 | `E2E-OFFLINE-FIXTURES` | 离线驱动脱敏商超称重小票、生鲜 App 订单截图、脏数据强转与含过敏原夹具 → 伪隐私信息被脱敏清洗、存储位置与非食品过滤正确、过敏原提案被确定性拦截 | M3 | `tests/e2e/offline-fixtures.test.ts` |
 | `E2E-MULTI-USER-ISOLATION` | 多用户模式下用户 A 与用户 B 各自注册登录 → A 写入过敏原、库存与小票原图 → B 仅见空库存、无法跨租户访问 A 的草稿/会话/原图，全系统仅生成单一 `agentmeal.db` 与扁平 `receipts/` 目录（无 `users/` 与 `control.db`） | M4 / M11 | `tests/e2e/multi-user-isolation.test.ts` |
