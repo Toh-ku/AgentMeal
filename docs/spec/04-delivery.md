@@ -1,6 +1,6 @@
 # 04. 交付、测试与验收规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)、[0028](../adr/0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)、[0028](../adr/0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)、[0031](../adr/0031-detached-conversation-runs-sse-reattach-and-per-conversation-web-store.md)。
 
 > 里程碑进度、核心产出与退出验收标准统一维护在 [`../plans/README.md`](../plans/README.md#里程碑)，本页只保留完成定义、测试策略与 E2E 验收场景契约。
 
@@ -69,3 +69,5 @@
 | `E2E-ENCRYPTED-SECRETS-AND-ROTATION` | 缺失 `AGENTMEAL_SECRETS_MASTER_KEY` 时管理员模型配置与用户 Webhook 写入均 Fail-closed 返回 `500` 且原子回滚零落库；配置 `KEY_V1` 后密文写入 `system_secrets`/`user_secrets`、零 `secrets.json` 与零明文入库；跨用户复制密文触发 AAD 校验失败；运行 `scripts/rotate-master-key.mjs` 轮换至 `KEY_V2`（二次运行幂等），移除 `KEY_V1` 重启后仍可正常解密使用 | M11 | `tests/e2e/redaction-boundary.test.ts` |
 | `E2E-ORPHAN-RECEIPT-AND-STORAGE-QUOTA` | 多图上传中途失败立即回滚前序已落盘原图与记录（零孤儿残留）；单用户未清理原图超配额上限返回 `413 PAYLOAD_TOO_LARGE` 且清理后恢复上传；后台维护巡检仅清理超 24h 宽限期的无主原图与空月目录（24h 内新图受保护）、翻转过期 `pending_actions` 并按保留天数裁剪历史审计与配额表 | M11 | `tests/e2e/p1-quality-and-ops.test.ts` |
 | `E2E-BACKUP-RESTORE` | 单库 `agentmeal.db`（含密文 `system_secrets`）与未清理 `receipts/` 执行 `backup-data.mjs` v2（生成 SHA-256 清单并按 `--keep-last` 轮转旧备份）→ 篡改备份原图时 `restore-data.mjs` 前置校验拒恢 → `--force` 覆盖非空目标目录前自动转移 `.pre-restore-*` 回退副本 → 重启服务验证库存、密文凭据与原图 100% 还原 | M11 | `apps/server/test/backup-data.test.ts` |
+| `E2E-DETACHED-CHAT-RUN-REATTACH` | 流式对话途中客户端主动断开 SSE → 后台 `ConversationRun` 继续完成落库并支持 `GET /stream?afterSeq=` 无损续流；支持多会话并行与单用户并发上限（`429`）、运行中删除返回 `409 CONVERSATION_BUSY`；显式 `POST /cancel` 在已产出正文时保留截断落库（不回滚配额）、无正文时不写助手消息并回滚共享配额 | v0.5.6 | `tests/e2e/detached-chat-run.test.ts` |
+| `E2E-WEB-CHAT-PERSISTENCE` | 浏览器发起慢速流式对话 → 生成期间切去「食材库存」再切回不断流；生成期间切换历史会话与新建对话并行发消息互不串台；刷新页面后自动续接流式回复直至完成，并支持显式停止单会话生成 | v0.5.6 | `tests/e2e/web-chat-persistence.spec.ts` |

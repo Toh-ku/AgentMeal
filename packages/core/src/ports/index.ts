@@ -334,6 +334,7 @@ export interface AgentTurnOutput {
   createdPendingActions: PendingAction[];
   latestWorkingContext?: WorkingContext;
   allergenBlockedReasons: string[];
+  aborted?: boolean;
 }
 
 export interface AgentRuntime {

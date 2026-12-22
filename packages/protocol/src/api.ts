@@ -372,6 +372,36 @@ export type ContextCompactionResult = z.infer<
   typeof ContextCompactionResultSchema
 >;
 
+export const ActiveRunToolTraceSchema = z.object({
+  toolCallId: z.string().min(1),
+  toolName: z.string().min(1),
+  status: z.enum(["running", "done", "error"]),
+});
+export type ActiveRunToolTrace = z.infer<typeof ActiveRunToolTraceSchema>;
+
+export const ActiveConversationRunViewSchema = z.object({
+  runId: z.string().min(1),
+  conversationId: z.string().min(1),
+  status: z.enum(["running", "done", "cancelled", "error"]),
+  seq: z.number().int().min(0),
+  text: z.string(),
+  toolTraces: z.array(ActiveRunToolTraceSchema),
+  pendingActions: z.array(PendingActionSchema),
+  workingContext: WorkingContextSchema.nullable(),
+  startedAt: z.string().min(1),
+});
+export type ActiveConversationRunView = z.infer<
+  typeof ActiveConversationRunViewSchema
+>;
+
+export const CancelConversationRunOutputSchema = z.object({
+  cancelled: z.boolean(),
+  conversationId: z.string().min(1),
+});
+export type CancelConversationRunOutput = z.infer<
+  typeof CancelConversationRunOutputSchema
+>;
+
 export const AgentSseEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("text_delta"),
@@ -400,6 +430,15 @@ export const AgentSseEventSchema = z.discriminatedUnion("type", [
     type: z.literal("done"),
     conversationId: z.string().min(1),
     assistantMessageId: z.string().min(1),
+    content: z.string(),
+    pendingActions: z.array(PendingActionSchema),
+    workingContext: WorkingContextSchema,
+    conversationTitle: z.string().min(1).max(160).optional(),
+  }),
+  z.object({
+    type: z.literal("cancelled"),
+    conversationId: z.string().min(1),
+    assistantMessageId: z.string().min(1).nullable(),
     content: z.string(),
     pendingActions: z.array(PendingActionSchema),
     workingContext: WorkingContextSchema,

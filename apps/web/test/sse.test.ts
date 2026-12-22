@@ -103,4 +103,47 @@ describe("SseStreamParser", () => {
     expect(res.errors).toHaveLength(2);
     expect(res.events).toEqual([{ type: "text_delta", delta: "ok" }]);
   });
+
+  it("extracts monotonic SSE frame ids and parses cancelled events", () => {
+    const parser = new SseStreamParser();
+    const now = "2026-12-22T10:00:00.000Z";
+    const workingContext = {
+      conversationId: "conv_1",
+      mealSlot: "dinner",
+      servings: 2,
+      maxPrepMinutes: null,
+      cravings: [],
+      exclusions: [],
+      prioritizeIngredients: [],
+      candidates: [],
+      updatedAt: now,
+    };
+    const payload = [
+      "id: 7",
+      "event: text_delta",
+      'data: {"type":"text_delta","delta":"番茄"}',
+      "",
+      "id: 8",
+      "event: cancelled",
+      `data: ${JSON.stringify({
+        type: "cancelled",
+        conversationId: "conv_1",
+        assistantMessageId: "msg_partial_1",
+        content: "番茄",
+        pendingActions: [],
+        workingContext,
+      })}`,
+      "",
+    ].join("\n");
+
+    const res = parser.push(payload);
+    const tail = parser.flush();
+    const frames = [...res.frames, ...tail.frames];
+
+    expect(res.errors).toEqual([]);
+    expect(frames.map((f) => [f.id, f.event.type])).toEqual([
+      [7, "text_delta"],
+      [8, "cancelled"],
+    ]);
+  });
 });

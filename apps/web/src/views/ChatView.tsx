@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -20,22 +20,15 @@ import {
   X,
 } from "lucide-react";
 import type {
-  AgentSseEvent,
   Conversation,
-  Message,
   PatchWorkingContextInput,
-  PendingAction,
   UpdateUserProfileInput,
   UserProfile,
-  WorkingContext,
 } from "@agent-meal/protocol";
-import { api, ApiClientError } from "../lib/api";
+import { useChatRunStore } from "../lib/chat-run-store";
 import { formatTimeShort } from "../lib/format";
 import { MarkdownMessage } from "../components/MarkdownMessage";
-import {
-  ToolActivityBar,
-  type ToolActivityTrace,
-} from "../components/ToolActivityBar";
+import { ToolActivityBar } from "../components/ToolActivityBar";
 import {
   OnboardingGuide,
   type OnboardingFinishAction,
@@ -56,7 +49,6 @@ interface ChatViewProps {
   onSkipOnboarding?: () => Promise<void>;
   onGoToSettings: () => void;
   onGoToInventory?: () => void;
-  onDataMutated: () => void;
 }
 
 const STARTER_PROMPTS = [
@@ -64,6 +56,8 @@ const STARTER_PROMPTS = [
   "帮我看看冰箱里有哪些食材快过期了，推荐两道清淡快手菜。",
   "刚才做了番茄炒蛋，用了 2 个番茄和 3 个鸡蛋，帮我记录并扣减库存。",
 ];
+
+const NEW_DRAFT_KEY = "__new__";
 
 export function ChatView({
   apiKeyConfigured,
@@ -75,18 +69,32 @@ export function ChatView({
   onSkipOnboarding,
   onGoToSettings,
   onGoToInventory,
-  onDataMutated,
 }: ChatViewProps) {
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [workingContext, setWorkingContext] = useState<WorkingContext | null>(
-    null,
-  );
-  const [pendingActions, setPendingActions] = useState<PendingAction[]>([]);
+  const {
+    conversations,
+    activeId,
+    activeStreamingIds,
+    loadingList,
+    loadingDetail,
+    detailsById,
+    runsById,
+    draftById,
+    errorById,
+    globalError,
+    initIfNeeded,
+    selectConversation,
+    createConversation,
+    renameConversation,
+    toggleArchiveConversation,
+    deleteConversation,
+    patchWorkingContext,
+    decidePendingAction,
+    approveAllPendingActions,
+    setDraft,
+    sendMessage,
+    stopRun,
+  } = useChatRunStore();
 
-  const [loadingList, setLoadingList] = useState(true);
-  const [loadingDetail, setLoadingDetail] = useState(false);
   const [patchingContext, setPatchingContext] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionFilter, setSessionFilter] = useState<"active" | "archived">(
@@ -96,72 +104,36 @@ export function ChatView({
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [mutatingConvId, setMutatingConvId] = useState<string | null>(null);
-
-  const [input, setInput] = useState("");
-  const [streaming, setStreaming] = useState(false);
-  const [streamingText, setStreamingText] = useState("");
-  const [toolTraces, setToolTraces] = useState<ToolActivityTrace[]>([]);
-  const [tracesByMessageId, setTracesByMessageId] = useState<
-    Record<string, ToolActivityTrace[]>
-  >({});
   const [approvingAll, setApprovingAll] = useState(false);
-  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
 
-  const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const sessionMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const loadDetail = useCallback(async (conversationId: string) => {
-    setLoadingDetail(true);
-    setErrorBanner(null);
-    try {
-      const detail = await api.getConversationDetail(conversationId);
-      setMessages(detail.messages);
-      setWorkingContext(detail.workingContext);
-      setPendingActions(detail.pendingActions);
-      return detail.messages;
-    } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "加载对话详情失败。",
-      );
-      return null;
-    } finally {
-      setLoadingDetail(false);
-    }
-  }, []);
+  useEffect(() => {
+    void initIfNeeded();
+  }, [initIfNeeded]);
 
-  const initConversations = useCallback(async () => {
-    setLoadingList(true);
-    try {
-      const list = await api.listConversations({ includeArchived: true });
-      const activeList = list.filter((c) => !c.archivedAt);
-      if (activeList.length > 0 && activeList[0]) {
-        setConversations(list);
-        setActiveId(activeList[0].id);
-        await loadDetail(activeList[0].id);
-      } else {
-        const created = await api.createConversation();
-        setConversations([created.conversation, ...list]);
-        setActiveId(created.conversation.id);
-        setMessages([]);
-        setWorkingContext(created.workingContext);
-        setPendingActions([]);
-      }
-    } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "无法加载对话列表。",
-      );
-    } finally {
-      setLoadingList(false);
-    }
-  }, [loadDetail]);
+  const activeDetail = activeId ? detailsById[activeId] : undefined;
+  const activeRun = activeId ? runsById[activeId] : undefined;
+  const streaming = Boolean(activeRun);
+  const stopping = activeRun?.status === "stopping";
+  const streamingText = activeRun?.streamingText ?? "";
+  const toolTraces = activeRun?.toolTraces ?? [];
+  const messages = activeDetail?.messages ?? [];
+  const workingContext =
+    activeRun?.workingContext ?? activeDetail?.workingContext ?? null;
+  const pendingActions = activeDetail?.pendingActions ?? [];
+  const tracesByMessageId = activeDetail?.tracesByMessageId ?? {};
+
+  const draftKey = activeId ?? NEW_DRAFT_KEY;
+  const input = draftById[draftKey] ?? "";
+  const errorBanner =
+    localError ?? (activeId ? errorById[activeId] : null) ?? globalError;
 
   useEffect(() => {
-    void initConversations();
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, [initConversations]);
+    setLocalError(null);
+  }, [activeId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -203,35 +175,17 @@ export function ChatView({
   }, [sessionMenuOpen, renamingId, confirmDeleteId]);
 
   async function handleNewConversation() {
-    if (streaming) return;
     setSessionMenuOpen(false);
     setSessionFilter("active");
-    setErrorBanner(null);
-    try {
-      const created = await api.createConversation();
-      setConversations((prev) => [created.conversation, ...prev]);
-      setActiveId(created.conversation.id);
-      setMessages([]);
-      setWorkingContext(created.workingContext);
-      setPendingActions([]);
-      setToolTraces([]);
-      setTracesByMessageId({});
-      setStreamingText("");
-    } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "创建新会话失败。",
-      );
-    }
+    setLocalError(null);
+    await createConversation();
   }
 
   async function handleSelectConversation(id: string) {
     setSessionMenuOpen(false);
-    if (streaming || id === activeId) return;
-    setActiveId(id);
-    setToolTraces([]);
-    setTracesByMessageId({});
-    setStreamingText("");
-    await loadDetail(id);
+    if (id === activeId) return;
+    setLocalError(null);
+    await selectConversation(id);
   }
 
   function startRenaming(conv: Conversation) {
@@ -247,58 +201,28 @@ export function ChatView({
       return;
     }
     setMutatingConvId(id);
-    setErrorBanner(null);
+    setLocalError(null);
     try {
-      const updated = await api.updateConversation(id, { title: trimmed });
-      setConversations((prev) =>
-        prev.map((c) => (c.id === id ? updated : c)),
-      );
+      await renameConversation(id, trimmed);
       setRenamingId(null);
     } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "重命名对话失败。",
-      );
+      setLocalError(err instanceof Error ? err.message : "重命名对话失败。");
     } finally {
       setMutatingConvId(null);
     }
   }
 
   async function handleToggleArchive(conv: Conversation) {
-    if (streaming) return;
+    if (activeStreamingIds.includes(conv.id)) return;
     const nextArchived = !conv.archivedAt;
     setMutatingConvId(conv.id);
     setConfirmDeleteId(null);
     setRenamingId(null);
-    setErrorBanner(null);
+    setLocalError(null);
     try {
-      const updated = await api.updateConversation(conv.id, {
-        archived: nextArchived,
-      });
-      const nextList = conversations.map((c) =>
-        c.id === conv.id ? updated : c,
-      );
-      setConversations(nextList);
-
-      if (nextArchived && conv.id === activeId) {
-        const fallback = nextList.find(
-          (c) => !c.archivedAt && c.id !== conv.id,
-        );
-        if (fallback) {
-          setActiveId(fallback.id);
-          await loadDetail(fallback.id);
-        } else {
-          const created = await api.createConversation();
-          setConversations([created.conversation, ...nextList]);
-          setActiveId(created.conversation.id);
-          setMessages([]);
-          setWorkingContext(created.workingContext);
-          setPendingActions([]);
-          setToolTraces([]);
-          setStreamingText("");
-        }
-      }
+      await toggleArchiveConversation(conv);
     } catch (err) {
-      setErrorBanner(
+      setLocalError(
         err instanceof Error
           ? err.message
           : nextArchived
@@ -311,40 +235,18 @@ export function ChatView({
   }
 
   async function handleDeleteConversation(id: string) {
-    if (streaming) return;
+    if (activeStreamingIds.includes(id)) {
+      setLocalError("该会话正在生成回复，请先停止生成后再删除。");
+      return;
+    }
     setMutatingConvId(id);
-    setErrorBanner(null);
+    setLocalError(null);
     try {
-      await api.deleteConversation(id);
-      const remaining = conversations.filter((c) => c.id !== id);
+      await deleteConversation(id);
       setConfirmDeleteId(null);
       setRenamingId(null);
-
-      if (id === activeId) {
-        const nextActive = remaining.find((c) => !c.archivedAt);
-        if (nextActive) {
-          setConversations(remaining);
-          setActiveId(nextActive.id);
-          setToolTraces([]);
-          setStreamingText("");
-          await loadDetail(nextActive.id);
-        } else {
-          const created = await api.createConversation();
-          setConversations([created.conversation, ...remaining]);
-          setActiveId(created.conversation.id);
-          setMessages([]);
-          setWorkingContext(created.workingContext);
-          setPendingActions([]);
-          setToolTraces([]);
-          setStreamingText("");
-        }
-      } else {
-        setConversations(remaining);
-      }
     } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "删除对话失败。",
-      );
+      setLocalError(err instanceof Error ? err.message : "删除对话失败。");
     } finally {
       setMutatingConvId(null);
     }
@@ -353,14 +255,11 @@ export function ChatView({
   async function handlePatchWorkingContext(patch: PatchWorkingContextInput) {
     if (!activeId) return;
     setPatchingContext(true);
-    setErrorBanner(null);
+    setLocalError(null);
     try {
-      const updated = await api.patchWorkingContext(activeId, patch);
-      setWorkingContext(updated);
+      await patchWorkingContext(activeId, patch);
     } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "更新当餐约束失败。",
-      );
+      setLocalError(err instanceof Error ? err.message : "更新当餐约束失败。");
     } finally {
       setPatchingContext(false);
     }
@@ -371,44 +270,17 @@ export function ChatView({
     decision: "approve" | "reject",
     overridePayload?: Record<string, unknown>,
   ) {
-    const out = await api.decidePendingAction(id, {
-      decision,
-      ...(overridePayload ? { overridePayload } : {}),
-    });
-    setPendingActions((prev) =>
-      prev.map((item) => (item.id === id ? out.pendingAction : item)),
-    );
-    if (decision === "approve") {
-      onDataMutated();
-    }
+    if (!activeId) return;
+    await decidePendingAction(activeId, id, decision, overridePayload);
   }
 
   async function handleApproveAllPending() {
-    const openPending = pendingActions.filter((p) => p.status === "pending");
-    if (openPending.length === 0 || approvingAll) return;
+    if (!activeId || approvingAll) return;
     setApprovingAll(true);
-    setErrorBanner(null);
-    let anyApproved = false;
+    setLocalError(null);
     try {
-      for (const pa of openPending) {
-        const out = await api.decidePendingAction(pa.id, {
-          decision: "approve",
-        });
-        anyApproved = true;
-        setPendingActions((prev) =>
-          prev.map((item) => (item.id === pa.id ? out.pendingAction : item)),
-        );
-      }
-    } catch (err) {
-      setErrorBanner(
-        err instanceof Error
-          ? err.message
-          : "批量确认过程中出现错误，请检查剩余卡片。",
-      );
+      await approveAllPendingActions(activeId);
     } finally {
-      if (anyApproved) {
-        onDataMutated();
-      }
       setApprovingAll(false);
     }
   }
@@ -416,181 +288,13 @@ export function ChatView({
   async function handleSend(textOverride?: string) {
     const text = (textOverride ?? input).trim();
     if (!text || streaming) return;
-
-    let targetId = activeId;
-    if (!targetId) {
-      try {
-        const created = await api.createConversation();
-        setConversations((prev) => [created.conversation, ...prev]);
-        targetId = created.conversation.id;
-        setActiveId(targetId);
-        setWorkingContext(created.workingContext);
-      } catch (err) {
-        setErrorBanner(
-          err instanceof Error ? err.message : "创建会话失败。",
-        );
-        return;
-      }
-    }
-
-    setErrorBanner(null);
-    setInput("");
-    setStreaming(true);
-    setStreamingText("");
-    setToolTraces([]);
-
-    const optimisticUserMsg: Message = {
-      id: `local_user_${Date.now()}`,
-      conversationId: targetId,
-      role: "user",
-      content: text,
-      toolName: null,
-      toolCallId: null,
-      metadata: null,
-      createdAt: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, optimisticUserMsg]);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    let receivedDone = false;
-    const turnTraces: ToolActivityTrace[] = [];
-    const bufferedPendingActions: PendingAction[] = [];
-
-    const bufferPendingAction = (pa: PendingAction) => {
-      const idx = bufferedPendingActions.findIndex((p) => p.id === pa.id);
-      if (idx >= 0) {
-        bufferedPendingActions[idx] = pa;
-      } else {
-        bufferedPendingActions.push(pa);
-      }
-    };
-
-    const flushBufferedPendingActions = () => {
-      if (bufferedPendingActions.length === 0) return;
-      const toMerge = [...bufferedPendingActions];
-      bufferedPendingActions.length = 0;
-      setPendingActions((prev) => {
-        const map = new Map(prev.map((p) => [p.id, p]));
-        for (const pa of toMerge) {
-          map.set(pa.id, pa);
-        }
-        return [...map.values()];
-      });
-    };
-
-    const handleEvent = (ev: AgentSseEvent) => {
-      switch (ev.type) {
-        case "text_delta":
-          setStreamingText((prev) => prev + ev.delta);
-          break;
-        case "tool_start": {
-          const item: ToolActivityTrace = {
-            toolCallId: ev.toolCallId,
-            toolName: ev.toolName,
-            status: "running",
-          };
-          turnTraces.push(item);
-          setToolTraces([...turnTraces]);
-          break;
-        }
-        case "tool_end": {
-          for (let idx = 0; idx < turnTraces.length; idx += 1) {
-            if (turnTraces[idx]?.toolCallId === ev.toolCallId) {
-              turnTraces[idx] = {
-                ...turnTraces[idx]!,
-                status: ev.isError ? "error" : "done",
-              };
-            }
-          }
-          setToolTraces([...turnTraces]);
-          break;
-        }
-        case "working_context_updated":
-          setWorkingContext(ev.workingContext);
-          break;
-        case "pending_action_created":
-          // Defer rendering newly created write-confirmation cards until the
-          // assistant finishes streaming its text response, preventing cards
-          // from jumping ahead of the explanation.
-          bufferPendingAction(ev.pendingAction);
-          break;
-        case "done":
-          receivedDone = true;
-          setWorkingContext(ev.workingContext);
-          if (ev.conversationTitle) {
-            const nextTitle = ev.conversationTitle;
-            setConversations((prev) =>
-              prev.map((c) =>
-                c.id === ev.conversationId
-                  ? { ...c, title: nextTitle, archivedAt: null }
-                  : c,
-              ),
-            );
-          }
-          for (const pa of ev.pendingActions) {
-            bufferPendingAction(pa);
-          }
-          break;
-        case "error":
-          setErrorBanner(
-            ev.code === "MODEL_TIMEOUT"
-              ? "模型响应超时，请稍后重试（本次未扣减共享配额）。"
-              : ev.message,
-          );
-          break;
-      }
-    };
-
-    try {
-      await api.streamConversationMessage(
-        targetId,
-        text,
-        handleEvent,
-        controller.signal,
-      );
-      if (receivedDone || !controller.signal.aborted) {
-        const refreshedMessages = await loadDetail(targetId);
-        if (refreshedMessages && turnTraces.length > 0) {
-          const lastAssistant = [...refreshedMessages]
-            .reverse()
-            .find((m) => m.role === "assistant");
-          if (lastAssistant) {
-            setTracesByMessageId((prev) => ({
-              ...prev,
-              [lastAssistant.id]: [...turnTraces],
-            }));
-          }
-        }
-        const list = await api.listConversations({ includeArchived: true });
-        setConversations(list);
-      }
-    } catch (err) {
-      if (err instanceof ApiClientError) {
-        if (err.code === "CONVERSATION_BUSY") {
-          setErrorBanner("当前会话仍在生成回复，请稍候完成后再发送。");
-        } else if (err.code === "MODEL_TIMEOUT") {
-          setErrorBanner("模型响应超时，请稍后重试。");
-        } else {
-          setErrorBanner(err.message);
-        }
-      } else if (err instanceof Error) {
-        setErrorBanner(err.message);
-      } else {
-        setErrorBanner("发送消息失败，请稍后重试。");
-      }
-    } finally {
-      flushBufferedPendingActions();
-      abortRef.current = null;
-      setStreaming(false);
-      setStreamingText("");
-    }
+    setLocalError(null);
+    await sendMessage(activeId, text);
   }
 
   function handleStop() {
-    abortRef.current?.abort();
-    setStreaming(false);
+    if (!activeId || stopping) return;
+    void stopRun(activeId);
   }
 
   const activeConversation = conversations.find((c) => c.id === activeId);
@@ -602,10 +306,27 @@ export function ChatView({
     sessionFilter === "active" ? activeConversations : archivedConversations;
   const quickPrepActive = workingContext?.maxPrepMinutes === 20;
 
-  const visibleMessages = messages.filter(
+  const baseVisibleMessages = messages.filter(
     (m) =>
       m.role === "user" || m.role === "assistant" || m.role === "system_note",
   );
+  const optimistic = activeRun?.optimisticUserMessage ?? null;
+  const lastBaseMsg = baseVisibleMessages[baseVisibleMessages.length - 1];
+  const shouldAppendOptimistic = Boolean(
+    optimistic &&
+      !(
+        lastBaseMsg &&
+        lastBaseMsg.role === "user" &&
+        lastBaseMsg.content === optimistic.content
+      ),
+  );
+  const visibleMessages = shouldAppendOptimistic && optimistic
+    ? [...baseVisibleMessages, optimistic]
+    : baseVisibleMessages;
+
+  const otherBackgroundRunningCount = activeStreamingIds.filter(
+    (id) => id !== activeId,
+  ).length;
 
   return (
     <div className="flex h-full flex-col bg-canvas">
@@ -614,7 +335,7 @@ export function ChatView({
         <div ref={sessionMenuRef} className="relative min-w-0">
           <button
             type="button"
-            disabled={loadingList || streaming}
+            disabled={loadingList}
             aria-label="选择对话会话"
             aria-expanded={sessionMenuOpen}
             aria-haspopup="listbox"
@@ -624,6 +345,12 @@ export function ChatView({
             <span className="truncate">
               {activeConversation?.title ?? "今天吃什么"}
             </span>
+            {otherBackgroundRunningCount > 0 ? (
+              <span
+                title={`另有 ${otherBackgroundRunningCount} 个对话正在后台生成`}
+                className="inline-flex h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse"
+              />
+            ) : null}
             <ChevronDown
               className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${
                 sessionMenuOpen ? "rotate-180" : ""
@@ -689,6 +416,7 @@ export function ChatView({
                     const isRenaming = renamingId === conv.id;
                     const isConfirmingDelete = confirmDeleteId === conv.id;
                     const isBusy = mutatingConvId === conv.id;
+                    const isConvStreaming = activeStreamingIds.includes(conv.id);
 
                     if (isRenaming) {
                       return (
@@ -742,7 +470,7 @@ export function ChatView({
                           <div className="flex shrink-0 items-center gap-1">
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || isConvStreaming}
                               onClick={() =>
                                 void handleDeleteConversation(conv.id)
                               }
@@ -779,6 +507,12 @@ export function ChatView({
                           onClick={() => void handleSelectConversation(conv.id)}
                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-1 py-0.5 text-left"
                         >
+                          {isConvStreaming ? (
+                            <Loader2
+                              aria-label="生成中"
+                              className="h-3.5 w-3.5 shrink-0 animate-spin text-accent"
+                            />
+                          ) : null}
                           <span className="truncate">{conv.title}</span>
                           {selected ? (
                             <Check className="h-3.5 w-3.5 shrink-0 text-ink" />
@@ -807,11 +541,17 @@ export function ChatView({
                           </button>
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || isConvStreaming}
                             aria-label={
                               conv.archivedAt ? "取消归档" : "归档对话"
                             }
-                            title={conv.archivedAt ? "取消归档" : "归档"}
+                            title={
+                              isConvStreaming
+                                ? "生成中暂不可归档"
+                                : conv.archivedAt
+                                  ? "取消归档"
+                                  : "归档"
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
                               void handleToggleArchive(conv);
@@ -826,9 +566,9 @@ export function ChatView({
                           </button>
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || isConvStreaming}
                             aria-label="删除对话"
-                            title="删除"
+                            title={isConvStreaming ? "生成中暂不可删除" : "删除"}
                             onClick={(e) => {
                               e.stopPropagation();
                               setRenamingId(null);
@@ -861,7 +601,6 @@ export function ChatView({
 
         <button
           type="button"
-          disabled={streaming}
           onClick={() => void handleNewConversation()}
           className="btn btn-ghost h-9 px-3 text-[13.5px]"
         >
@@ -935,7 +674,7 @@ export function ChatView({
             </div>
           ) : null}
 
-          {loadingList || loadingDetail ? (
+          {loadingList || (loadingDetail && !activeDetail) ? (
             <div className="flex flex-1 items-center justify-center py-16 text-sm text-ink-3">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               正在加载会话...
@@ -1054,7 +793,9 @@ export function ChatView({
                   ) : toolTraces.length === 0 ? (
                     <div className="flex items-center gap-2 py-1 text-sm text-ink-3">
                       <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                      <span>正在想这顿吃什么好…</span>
+                      <span>
+                        {stopping ? "正在停止生成…" : "正在想这顿吃什么好…"}
+                      </span>
                     </div>
                   ) : null}
                 </div>
@@ -1122,7 +863,7 @@ export function ChatView({
             rows={1}
             value={input}
             disabled={streaming}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => setDraft(draftKey, e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -1167,12 +908,17 @@ export function ChatView({
             {streaming ? (
               <button
                 type="button"
+                disabled={stopping}
                 onClick={handleStop}
                 aria-label="停止"
                 title="停止"
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-white transition-transform active:scale-95 hover:bg-ink/85"
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-white transition-transform active:scale-95 hover:bg-ink/85 disabled:opacity-50"
               >
-                <Square className="h-3 w-3 fill-current" />
+                {stopping ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Square className="h-3 w-3 fill-current" />
+                )}
               </button>
             ) : (
               <button

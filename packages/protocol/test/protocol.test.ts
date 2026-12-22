@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_TOOL_NAMES,
+  ActiveConversationRunViewSchema,
   AdminOverviewSchema,
   AdminUpdateUserInputSchema,
   AdminUserSummarySchema,
@@ -10,6 +11,7 @@ import {
   AuthLoginInputSchema,
   AuthRegisterInputSchema,
   AuthStatusViewSchema,
+  CancelConversationRunOutputSchema,
   ConfirmIntakeDraftInputSchema,
   ContextCompactionResultSchema,
   CreateInviteInputSchema,
@@ -152,6 +154,51 @@ describe("@agent-meal/protocol schemas", () => {
       toolName: "inventory_search",
     });
     expect(sse.type).toBe("tool_start");
+
+    const cancelledEvent = AgentSseEventSchema.parse({
+      type: "cancelled",
+      conversationId: "conv_1",
+      assistantMessageId: null,
+      content: "",
+      pendingActions: [],
+      workingContext: {
+        conversationId: "conv_1",
+        mealSlot: "dinner",
+        servings: 2,
+        maxPrepMinutes: 20,
+        cravings: [],
+        exclusions: [],
+        prioritizeIngredients: [],
+        candidates: [],
+        updatedAt: "2026-12-22T00:00:00.000Z",
+      },
+    });
+    expect(cancelledEvent.type).toBe("cancelled");
+
+    const activeRun = ActiveConversationRunViewSchema.parse({
+      runId: "run_1",
+      conversationId: "conv_1",
+      status: "running",
+      seq: 3,
+      text: "推荐番茄炒蛋",
+      toolTraces: [
+        {
+          toolCallId: "tc_1",
+          toolName: "inventory_search",
+          status: "done",
+        },
+      ],
+      pendingActions: [],
+      workingContext: null,
+      startedAt: "2026-12-22T00:00:00.000Z",
+    });
+    expect(activeRun.seq).toBe(3);
+
+    const cancelOut = CancelConversationRunOutputSchema.parse({
+      cancelled: true,
+      conversationId: "conv_1",
+    });
+    expect(cancelOut.cancelled).toBe(true);
 
     const decision = DecidePendingActionInputSchema.parse({
       decision: "approve",

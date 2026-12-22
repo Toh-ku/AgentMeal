@@ -30,10 +30,11 @@ const DEFAULT_MAX_TOOL_ROUNDS = 6;
 
 export interface SendMessageResult {
   userMessage: Message;
-  assistantMessage: Message;
+  assistantMessage: Message | null;
   pendingActions: PendingAction[];
   workingContext: WorkingContext;
   compacted: boolean;
+  cancelled: boolean;
 }
 
 export class AgentService {
@@ -193,6 +194,108 @@ export class AgentService {
         });
       }
 
+      const latestWorkingContext =
+        turnResult.latestWorkingContext ??
+        this.conversationService.getWorkingContext(conversationId);
+
+      if (turnResult.aborted) {
+        const partialText = redactString(turnResult.assistantText).trim();
+        if (partialText.length > 0) {
+          let finalPartialText = partialText;
+          const textCheck = checkAllergensInReplyText(
+            profile.allergens,
+            finalPartialText,
+          );
+          if (textCheck.blocked) {
+            const matchedSummary = textCheck.matches
+              .map((m) => `${m.allergen}(${m.matchedTerm})`)
+              .join("、");
+            this.audit.append({
+              id: this.ids.nextId("aud"),
+              eventType: "allergen.text_warning",
+              actor: "system",
+              entityType: "Conversation",
+              entityId: conversationId,
+              payload: redact({
+                matches: textCheck.matches,
+                matchedClauseIndexes: textCheck.matchedClauseIndexes,
+              }),
+              createdAt: this.clock.now().toISOString(),
+            });
+            const warning = `\n\n[安全警告] 检测到回复中提及您的已知过敏原（${matchedSummary}），已拦截相关执行提案，请勿食用或替换该食材。`;
+            finalPartialText = `${finalPartialText}${warning}`;
+            options?.onEvent?.({ type: "text_delta", delta: warning });
+          }
+
+          const assistantNowIso = this.clock.now().toISOString();
+          const assistantMessage = this.conversationsRepo.appendMessage({
+            id: this.ids.nextId("msg"),
+            conversationId,
+            role: "assistant",
+            content: finalPartialText,
+            toolName: null,
+            toolCallId: null,
+            metadata: {
+              ...(turnResult.allergenBlockedReasons.length > 0
+                ? { allergenBlockedReasons: turnResult.allergenBlockedReasons }
+                : {}),
+              cancelled: true,
+            },
+            createdAt: assistantNowIso,
+          });
+
+          const nextTitle = deriveConversationTitle({
+            currentTitle: conversation.title,
+            userMessage: userMessage.content,
+            workingContext: latestWorkingContext,
+          });
+
+          this.conversationsRepo.updateConversation({
+            ...conversation,
+            title: nextTitle,
+            archivedAt: null,
+            updatedAt: assistantNowIso,
+          });
+
+          options?.onEvent?.({
+            type: "cancelled",
+            conversationId,
+            assistantMessageId: assistantMessage.id,
+            content: assistantMessage.content,
+            pendingActions: turnResult.createdPendingActions,
+            workingContext: latestWorkingContext,
+            conversationTitle: nextTitle,
+          });
+
+          return {
+            userMessage,
+            assistantMessage,
+            pendingActions: turnResult.createdPendingActions,
+            workingContext: latestWorkingContext,
+            compacted: false,
+            cancelled: true,
+          };
+        }
+
+        options?.onEvent?.({
+          type: "cancelled",
+          conversationId,
+          assistantMessageId: null,
+          content: "",
+          pendingActions: turnResult.createdPendingActions,
+          workingContext: latestWorkingContext,
+        });
+
+        return {
+          userMessage,
+          assistantMessage: null,
+          pendingActions: turnResult.createdPendingActions,
+          workingContext: latestWorkingContext,
+          compacted: false,
+          cancelled: true,
+        };
+      }
+
       let finalAssistantText = redactString(turnResult.assistantText);
       const textCheck = checkAllergensInReplyText(
         profile.allergens,
@@ -234,10 +337,6 @@ export class AgentService {
         createdAt: assistantNowIso,
       });
 
-      const latestWorkingContext =
-        turnResult.latestWorkingContext ??
-        this.conversationService.getWorkingContext(conversationId);
-
       const nextTitle = deriveConversationTitle({
         currentTitle: conversation.title,
         userMessage: userMessage.content,
@@ -272,6 +371,7 @@ export class AgentService {
         pendingActions: turnResult.createdPendingActions,
         workingContext: latestWorkingContext,
         compacted: compaction.compacted,
+        cancelled: false,
       };
     } finally {
       this.activeConversations.delete(lockKey);

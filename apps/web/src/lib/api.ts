@@ -1,5 +1,6 @@
 import {
   ApiErrorSchema,
+  type ActiveConversationRunView,
   type AdminOverview,
   type AdminUpdateUserInput,
   type AdminUserSummary,
@@ -8,6 +9,7 @@ import {
   type AuthLoginInput,
   type AuthRegisterInput,
   type AuthStatusView,
+  type CancelConversationRunOutput,
   type ClearPurchasedShoppingListOutput,
   type ConfirmIntakeDraftInput,
   type ConfirmIntakeDraftOutput,
@@ -81,6 +83,12 @@ export interface ConversationDetail {
   messages: Message[];
   workingContext: WorkingContext;
   pendingActions: PendingAction[];
+  activeRun?: ActiveConversationRunView | null;
+}
+
+export interface ConversationListResult {
+  conversations: Conversation[];
+  activeConversationIds: string[];
 }
 
 let unauthorizedHandler: (() => void) | null = null;
@@ -173,6 +181,42 @@ function requestJsonBody<T>(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+async function readSseResponse(
+  res: Response,
+  onEvent: (event: AgentSseEvent, seq: number | null) => void,
+): Promise<void> {
+  if (!res.body) {
+    throw new ApiClientError({
+      code: "INTERNAL_ERROR",
+      message: "服务端未返回可读的 SSE 事件流。",
+      retryable: true,
+      status: res.status,
+    });
+  }
+
+  const reader = res.body.getReader();
+  const parser = new SseStreamParser();
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) {
+        const { frames } = parser.push(value);
+        for (const frame of frames) {
+          onEvent(frame.event, frame.id);
+        }
+      }
+    }
+    const { frames } = parser.flush();
+    for (const frame of frames) {
+      onEvent(frame.event, frame.id);
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export const api = {
@@ -387,17 +431,28 @@ export const api = {
     );
   },
 
-  async listConversations(
+  async listConversationsWithActive(
     query: ListConversationsQuery = {},
-  ): Promise<Conversation[]> {
+  ): Promise<ConversationListResult> {
     const params = new URLSearchParams();
     if (query.includeArchived) params.set("includeArchived", "true");
     if (query.archivedOnly) params.set("archivedOnly", "true");
     if (query.limit !== undefined) params.set("limit", String(query.limit));
     const qs = params.toString();
-    const res = await requestJson<{ conversations: Conversation[] }>(
-      `/api/v1/conversations${qs ? `?${qs}` : ""}`,
-    );
+    const res = await requestJson<{
+      conversations: Conversation[];
+      activeConversationIds?: string[];
+    }>(`/api/v1/conversations${qs ? `?${qs}` : ""}`);
+    return {
+      conversations: res.conversations,
+      activeConversationIds: res.activeConversationIds ?? [],
+    };
+  },
+
+  async listConversations(
+    query: ListConversationsQuery = {},
+  ): Promise<Conversation[]> {
+    const res = await this.listConversationsWithActive(query);
     return res.conversations;
   },
 
@@ -451,7 +506,7 @@ export const api = {
   async streamConversationMessage(
     conversationId: string,
     content: string,
-    onEvent: (event: AgentSseEvent) => void,
+    onEvent: (event: AgentSseEvent, seq: number | null) => void,
     signal?: AbortSignal,
   ): Promise<void> {
     let res: Response;
@@ -476,36 +531,55 @@ export const api = {
       throw err;
     }
 
-    if (!res.body) {
-      throw new ApiClientError({
-        code: "INTERNAL_ERROR",
-        message: "服务端未返回可读的 SSE 事件流。",
-        retryable: true,
-        status: res.status,
-      });
+    await readSseResponse(res, onEvent);
+  },
+
+  async reattachConversationStream(
+    conversationId: string,
+    afterSeq: number,
+    onEvent: (event: AgentSseEvent, seq: number | null) => void,
+    signal?: AbortSignal,
+  ): Promise<{ attached: boolean }> {
+    const params = new URLSearchParams();
+    if (afterSeq > 0) {
+      params.set("afterSeq", String(afterSeq));
     }
-
-    const reader = res.body.getReader();
-    const parser = new SseStreamParser();
-
+    const qs = params.toString();
+    let res: Response;
     try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (value) {
-          const { events } = parser.push(value);
-          for (const ev of events) {
-            onEvent(ev);
-          }
-        }
+      res = await fetchChecked(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/stream${qs ? `?${qs}` : ""}`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "text/event-stream",
+          },
+          signal,
+        },
+        "重连对话流失败，请稍后重试。",
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return { attached: false };
       }
-      const { events } = parser.flush();
-      for (const ev of events) {
-        onEvent(ev);
-      }
-    } finally {
-      reader.releaseLock();
+      throw err;
     }
+
+    if (res.status === 204) {
+      return { attached: false };
+    }
+
+    await readSseResponse(res, onEvent);
+    return { attached: true };
+  },
+
+  cancelConversationRun(
+    conversationId: string,
+  ): Promise<CancelConversationRunOutput> {
+    return requestJson<CancelConversationRunOutput>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/cancel`,
+      { method: "POST" },
+    );
   },
 
   decidePendingAction(

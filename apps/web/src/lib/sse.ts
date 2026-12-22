@@ -3,8 +3,14 @@ import {
   type AgentSseEvent,
 } from "@agent-meal/protocol";
 
+export interface SseFrame {
+  id: number | null;
+  event: AgentSseEvent;
+}
+
 export interface SseParseResult {
   events: AgentSseEvent[];
+  frames: SseFrame[];
   errors: string[];
 }
 
@@ -31,35 +37,46 @@ export class SseStreamParser {
 
   private drain(flushTail: boolean): SseParseResult {
     const events: AgentSseEvent[] = [];
+    const frames: SseFrame[] = [];
     const errors: string[] = [];
 
     let delimiterIndex = this.buffer.indexOf("\n\n");
     while (delimiterIndex !== -1) {
       const rawBlock = this.buffer.slice(0, delimiterIndex);
       this.buffer = this.buffer.slice(delimiterIndex + 2);
-      this.parseBlock(rawBlock, events, errors);
+      this.parseBlock(rawBlock, events, frames, errors);
       delimiterIndex = this.buffer.indexOf("\n\n");
     }
 
     if (flushTail && this.buffer.trim().length > 0) {
       const tailBlock = this.buffer;
       this.buffer = "";
-      this.parseBlock(tailBlock, events, errors);
+      this.parseBlock(tailBlock, events, frames, errors);
     }
 
-    return { events, errors };
+    return { events, frames, errors };
   }
 
   private parseBlock(
     rawBlock: string,
     events: AgentSseEvent[],
+    frames: SseFrame[],
     errors: string[],
   ): void {
     const lines = rawBlock.split("\n");
     const dataLines: string[] = [];
+    let frameId: number | null = null;
 
     for (const line of lines) {
       if (line.length === 0 || line.startsWith(":")) {
+        continue;
+      }
+      if (line.startsWith("id:")) {
+        const rawId = line.slice(3).trim();
+        const parsedId = Number(rawId);
+        if (rawId.length > 0 && Number.isInteger(parsedId) && parsedId >= 0) {
+          frameId = parsedId;
+        }
         continue;
       }
       if (line.startsWith("data:")) {
@@ -94,5 +111,6 @@ export class SseStreamParser {
     }
 
     events.push(checked.data);
+    frames.push({ id: frameId, event: checked.data });
   }
 }

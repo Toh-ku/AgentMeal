@@ -28,3 +28,4 @@
 | **临期提醒配置** | `ReminderSettings` | 绑定单个租户的临期主动提醒非敏感元数据（启停开关、通道类型、提前天数、提醒整点、时区、退避状态与最近送达状态）；对应 Webhook URL/Secret 经强制信封加密存放于 `user_secrets` 表 | 推送任务、告警规则 |
 | **Webhook 出站安全守卫** | `WebhookUrlGuard` | 对用户配置的外部 Webhook 目标执行 HTTPS 校验、本地域名拦截、DNS 全量 IPv4/IPv6 私网拦截与禁用重定向的 SSRF 防护组件 | URL 过滤器、代理网关 |
 | **密文密钥信封** | `EncryptedSecretEnvelope` | 使用 `AGENTMEAL_SECRETS_MASTER_KEY` 经 `AES-256-GCM` + 随机 IV + AAD 派生的密文存储结构（含 `key_id`、`format`、`iv`、`tag`、`ciphertext`），仅存密文于 `system_secrets` / `user_secrets` 表并支持主密钥平滑轮换 | 明文密钥行、密钥配置 JSON |
+| **后台对话回合** | `ConversationRun` | 与单条客户端 HTTP/SSE 连接解耦的进程内会话推理执行实例（按 `userId:conversationId` 索引），缓存本轮有序事件与状态快照，支持客户端切走/断连后继续落库、按 `afterSeq` 续流及显式取消 | SSE 任务、流连接、聊天线程 |

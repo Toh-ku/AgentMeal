@@ -84,6 +84,33 @@ async function main() {
       const userText = extractLatestUserText(msgs);
       const toolResultsAfterUser = countToolResultsAfterLastUser(msgs);
 
+      if (userText.includes("慢速测试停止")) {
+        return {
+          textChunks: [
+            "停止前已输出前半段。",
+            "这段延迟输出应该被停止拦截。",
+            "尾巴内容不应出现。",
+          ],
+          chunkDelayMs: 900,
+        };
+      }
+
+      if (userText.includes("慢速")) {
+        const tag = userText.includes("规划A方案")
+          ? "方案A专属结论"
+          : userText.includes("重载续流")
+            ? "重载续流完整结论"
+            : "附带15分钟快手步骤";
+        return {
+          textChunks: [
+            "第一阶段：正在分析冰箱库存。",
+            "第二阶段：推荐番茄滑蛋。",
+            `第三阶段：${tag}。`,
+          ],
+          chunkDelayMs: 450,
+        };
+      }
+
       if (userText.includes("待买") || userText.includes("加购")) {
         if (toolResultsAfterUser === 0) {
           return {

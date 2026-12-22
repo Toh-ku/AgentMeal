@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { ZodError } from "zod";
@@ -47,6 +47,10 @@ import {
   type RateLimitConfig,
 } from "./rate-limit.js";
 import { RotatingFileLogSink, type LogSink } from "./rotating-log-sink.js";
+import {
+  ConversationRunManager,
+  type ManagedConversationRun,
+} from "./conversation-run-manager.js";
 import { TenantScopeManager } from "./tenant-scope.js";
 
 export const SESSION_COOKIE_NAME = "agentmeal_session";
@@ -76,6 +80,8 @@ export interface CreateServerAppOptions {
   visionTimeoutMs?: number;
   summarizerTimeoutMs?: number;
   sseKeepaliveMs?: number;
+  maxConcurrentRunsPerUser?: number;
+  completedRunRetentionMs?: number;
   jsonBodyLimitBytes?: number;
   uploadBodyLimitBytes?: number;
   receiptRetentionDays?: number | null;
@@ -298,6 +304,16 @@ export function createServerApp(
   let draining = false;
   let closed = false;
   const activeSseControllers = new Set<AbortController>();
+  const runManager = new ConversationRunManager({
+    tenantScope,
+    quotaService,
+    clock,
+    ids,
+    logSink,
+    hasCustomPiStreamFn: Boolean(options.piStreamFn),
+    maxConcurrentRunsPerUser: options.maxConcurrentRunsPerUser,
+    completedRunRetentionMs: options.completedRunRetentionMs,
+  });
 
   const app = new Hono<{ Variables: { user: UserAccount } }>();
 
@@ -608,6 +624,9 @@ export function createServerApp(
       c.req.param("id"),
       body,
     );
+    if (user.status === "disabled") {
+      runManager.cancelAllForUser(user.id);
+    }
     return c.json({ user });
   });
 
@@ -882,18 +901,102 @@ export function createServerApp(
     return c.json({ deleted: true });
   });
 
+  const pipeRunToSse = (
+    c: Context,
+    run: ManagedConversationRun,
+    afterSeq: number,
+  ) => {
+    const streamAbortController = new AbortController();
+    activeSseControllers.add(streamAbortController);
+
+    return streamSSE(c, async (stream) => {
+      let streamClosed = false;
+      let writeChain: Promise<void> = Promise.resolve();
+      let resolveDone!: () => void;
+      const donePromise = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+
+      const closeLocalStream = () => {
+        if (streamClosed) return;
+        streamClosed = true;
+        resolveDone();
+      };
+
+      const enqueueWrite = (fn: () => Promise<unknown>) => {
+        writeChain = writeChain
+          .then(async () => {
+            if (streamClosed || stream.aborted) return;
+            await fn();
+          })
+          .catch(() => {
+            closeLocalStream();
+          });
+      };
+
+      const keepaliveTimer = setInterval(() => {
+        enqueueWrite(() => stream.write(": ping\n\n"));
+      }, sseKeepaliveMs);
+      keepaliveTimer.unref?.();
+
+      if (c.req.raw.signal.aborted || streamAbortController.signal.aborted) {
+        closeLocalStream();
+      } else {
+        c.req.raw.signal.addEventListener("abort", closeLocalStream, {
+          once: true,
+        });
+        streamAbortController.signal.addEventListener(
+          "abort",
+          closeLocalStream,
+          { once: true },
+        );
+      }
+      stream.onAbort(closeLocalStream);
+
+      const unsubscribe = runManager.subscribeRun(run, afterSeq, {
+        onEvent: ({ seq, event }) => {
+          enqueueWrite(() =>
+            stream.writeSSE({
+              id: String(seq),
+              event: event.type,
+              data: JSON.stringify(event),
+            }),
+          );
+        },
+        onEnd: () => {
+          resolveDone();
+        },
+      });
+
+      try {
+        await donePromise;
+        await writeChain;
+      } finally {
+        clearInterval(keepaliveTimer);
+        streamClosed = true;
+        unsubscribe();
+        c.req.raw.signal.removeEventListener("abort", closeLocalStream);
+        streamAbortController.signal.removeEventListener(
+          "abort",
+          closeLocalStream,
+        );
+        activeSseControllers.delete(streamAbortController);
+      }
+    });
+  };
+
   app.get("/api/v1/conversations", async (c) => {
+    const user = c.get("user");
     const query = c.req.query();
-    const conversations = await tenantScope.withTenant(
-      c.get("user").id,
-      (tenant) =>
-        tenant.conversationService.listConversations({
-          includeArchived: query.includeArchived === "true" ? true : undefined,
-          archivedOnly: query.archivedOnly === "true" ? true : undefined,
-          limit: query.limit !== undefined ? Number(query.limit) : undefined,
-        }),
+    const conversations = await tenantScope.withTenant(user.id, (tenant) =>
+      tenant.conversationService.listConversations({
+        includeArchived: query.includeArchived === "true" ? true : undefined,
+        archivedOnly: query.archivedOnly === "true" ? true : undefined,
+        limit: query.limit !== undefined ? Number(query.limit) : undefined,
+      }),
     );
-    return c.json({ conversations });
+    const activeConversationIds = runManager.getActiveConversationIds(user.id);
+    return c.json({ conversations, activeConversationIds });
   });
 
   app.post("/api/v1/conversations", async (c) => {
@@ -910,10 +1013,13 @@ export function createServerApp(
   });
 
   app.get("/api/v1/conversations/:id", async (c) => {
-    const detail = await tenantScope.withTenant(c.get("user").id, (tenant) =>
-      tenant.conversationService.getConversationDetail(c.req.param("id")),
+    const user = c.get("user");
+    const conversationId = c.req.param("id");
+    const detail = await tenantScope.withTenant(user.id, (tenant) =>
+      tenant.conversationService.getConversationDetail(conversationId),
     );
-    return c.json(detail);
+    const activeRun = runManager.getActiveRunView(user.id, conversationId);
+    return c.json({ ...detail, activeRun });
   });
 
   app.patch("/api/v1/conversations/:id", async (c) => {
@@ -927,9 +1033,27 @@ export function createServerApp(
   });
 
   app.delete("/api/v1/conversations/:id", async (c) => {
-    await tenantScope.withTenant(c.get("user").id, (tenant) =>
-      tenant.conversationService.deleteConversation(c.req.param("id")),
-    );
+    const user = c.get("user");
+    const conversationId = c.req.param("id");
+    if (runManager.isConversationRunning(user.id, conversationId)) {
+      throw new AppError({
+        code: "CONVERSATION_BUSY",
+        message: "当前会话正在生成回复，请先停止生成后再删除。",
+        statusCode: 409,
+        retryable: true,
+      });
+    }
+    await tenantScope.withTenant(user.id, (tenant) => {
+      if (tenant.agentService.isConversationBusy(conversationId)) {
+        throw new AppError({
+          code: "CONVERSATION_BUSY",
+          message: "当前会话正在生成回复，请先停止生成后再删除。",
+          statusCode: 409,
+          retryable: true,
+        });
+      }
+      return tenant.conversationService.deleteConversation(conversationId);
+    });
     return c.json({ deleted: true });
   });
 
@@ -949,132 +1073,49 @@ export function createServerApp(
     const rawBody = await c.req.json();
     const { content } = SendMessageInputSchema.parse(rawBody);
 
-    const lease = tenantScope.acquire(user.id);
-    const { tenant } = lease;
-    let reservation: QuotaReservation | null = null;
-    try {
-      tenant.conversationService.getConversationDetail(conversationId);
-      if (tenant.agentService.isConversationBusy(conversationId)) {
-        throw new AppError({
-          code: "CONVERSATION_BUSY",
-          message: "当前会话正在生成回复，请等待本轮完成后再发送。",
-          statusCode: 409,
-          retryable: true,
-        });
-      }
-
-      if (!options.piStreamFn && !tenant.hasSharedApiKey()) {
-        throw new AppError({
-          code: "VALIDATION_ERROR",
-          message: "管理员尚未配置模型服务，请联系管理员在管理后台完成配置。",
-          statusCode: 400,
-        });
-      }
-
-      reservation = quotaService.reserveSharedQuota(user, "chat");
-    } catch (err) {
-      lease.release();
-      throw err;
-    }
-
-    const sseController = new AbortController();
-    activeSseControllers.add(sseController);
-    const onClientAbort = () => sseController.abort();
-    if (c.req.raw.signal.aborted) {
-      sseController.abort();
-    } else {
-      c.req.raw.signal.addEventListener("abort", onClientAbort, { once: true });
-    }
-
-    return streamSSE(c, async (stream) => {
-      let streamClosed = false;
-      let hasProducedOutput = false;
-      let writeChain: Promise<void> = Promise.resolve();
-
-      const enqueueWrite = (fn: () => Promise<unknown>) => {
-        writeChain = writeChain
-          .then(async () => {
-            if (streamClosed || stream.aborted) return;
-            await fn();
-          })
-          .catch(() => {
-            streamClosed = true;
-          });
-      };
-
-      const enqueueEvent = (eventType: string, data: unknown) => {
-        enqueueWrite(() =>
-          stream.writeSSE({
-            event: eventType,
-            data: JSON.stringify(data),
-          }),
-        );
-      };
-
-      const keepaliveTimer = setInterval(() => {
-        enqueueWrite(() => stream.write(": ping\n\n"));
-      }, sseKeepaliveMs);
-      keepaliveTimer.unref?.();
-
-      try {
-        await tenant.agentService.sendMessage(conversationId, content, {
-          onEvent: (ev) => {
-            if (
-              (ev.type === "text_delta" && ev.delta.length > 0) ||
-              ev.type === "tool_end" ||
-              ev.type === "done"
-            ) {
-              hasProducedOutput = true;
-            }
-            enqueueEvent(ev.type, ev);
-          },
-          signal: sseController.signal,
-        });
-        await writeChain;
-      } catch (err) {
-        if (reservation && !hasProducedOutput) {
-          quotaService.refundSharedQuota(reservation);
-          logSink.write({
-            level: "info",
-            timestamp: clock.now().toISOString(),
-            path: c.req.path,
-            code: "QUOTA_REFUNDED",
-            message: "对话上游失败且未产出有效回复，已回滚本次共享对话配额。",
-            details: { userId: user.id, kind: "chat" },
-          });
-        }
-        const appErr =
-          err instanceof AppError
-            ? err
-            : new AppError({
-                code: "INTERNAL_ERROR",
-                message:
-                  err instanceof Error ? err.message : "对话处理失败，请重试。",
-                statusCode: 500,
-                retryable: true,
-              });
-        logSink.write({
-          level: "error",
-          timestamp: clock.now().toISOString(),
-          path: c.req.path,
-          code: appErr.code,
-          message: appErr.message,
-        });
-        enqueueEvent("error", {
-          type: "error",
-          code: appErr.code,
-          message: appErr.message,
-          retryable: appErr.retryable,
-        });
-        await writeChain;
-      } finally {
-        clearInterval(keepaliveTimer);
-        streamClosed = true;
-        c.req.raw.signal.removeEventListener("abort", onClientAbort);
-        activeSseControllers.delete(sseController);
-        lease.release();
-      }
+    const run = runManager.startRun({
+      user,
+      conversationId,
+      content,
+      requestPath: c.req.path,
     });
+
+    return pipeRunToSse(c, run, 0);
+  });
+
+  app.get("/api/v1/conversations/:id/stream", async (c) => {
+    const user = c.get("user");
+    const conversationId = c.req.param("id");
+    await tenantScope.withTenant(user.id, (tenant) =>
+      tenant.conversationService.getConversationDetail(conversationId),
+    );
+
+    const run = runManager.getRun(user.id, conversationId);
+    if (!run) {
+      return c.body(null, 204);
+    }
+
+    const rawAfterSeq =
+      c.req.query("afterSeq") ?? c.req.header("last-event-id") ?? "0";
+    const parsedSeq = Number(rawAfterSeq);
+    const afterSeq =
+      Number.isFinite(parsedSeq) && parsedSeq >= 0 ? Math.floor(parsedSeq) : 0;
+
+    if (run.status !== "running" && afterSeq >= run.seq) {
+      return c.body(null, 204);
+    }
+
+    return pipeRunToSse(c, run, afterSeq);
+  });
+
+  app.post("/api/v1/conversations/:id/cancel", async (c) => {
+    const user = c.get("user");
+    const conversationId = c.req.param("id");
+    await tenantScope.withTenant(user.id, (tenant) =>
+      tenant.conversationService.getConversationDetail(conversationId),
+    );
+    const cancelled = runManager.cancelRun(user.id, conversationId);
+    return c.json({ cancelled, conversationId });
   });
 
   app.post("/api/v1/pending-actions/:id/decision", async (c) => {
@@ -1158,6 +1199,7 @@ export function createServerApp(
   const closeResources = () => {
     if (closed) return;
     closed = true;
+    runManager.dispose();
     tenantScope.releaseAllWaiters();
     sqlite.close();
   };
@@ -1179,6 +1221,7 @@ export function createServerApp(
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
       draining = true;
+      runManager.abortAll();
       for (const controller of activeSseControllers) {
         controller.abort();
       }

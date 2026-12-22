@@ -333,6 +333,8 @@ export class PiAgentRuntime implements AgentRuntime {
 
     const assistantTextParts: string[] = [];
     let runtimeError: string | null = null;
+    let clientAborted = false;
+    let sawAbortedStop = false;
 
     agent.subscribe((event) => {
       if (
@@ -358,15 +360,25 @@ export class PiAgentRuntime implements AgentRuntime {
       } else if (
         event.type === "message_end" &&
         event.message.role === "assistant" &&
+        event.message.stopReason === "aborted"
+      ) {
+        sawAbortedStop = true;
+      } else if (
+        event.type === "message_end" &&
+        event.message.role === "assistant" &&
         event.message.stopReason === "error"
       ) {
         runtimeError = event.message.errorMessage ?? "模型调用失败";
       }
     });
 
-    const onClientAbort = () => agent.abort();
+    const onClientAbort = () => {
+      clientAborted = true;
+      agent.abort();
+    };
     if (input.signal) {
       if (input.signal.aborted) {
+        clientAborted = true;
         agent.abort();
       } else {
         input.signal.addEventListener("abort", onClientAbort, { once: true });
@@ -400,6 +412,12 @@ export class PiAgentRuntime implements AgentRuntime {
         agent.prompt(userPromptText),
         timeoutPromise,
       ]);
+    } catch (err) {
+      if (!timedOut && (clientAborted || input.signal?.aborted)) {
+        // Explicit cancellation may cause the underlying stream to reject with AbortError
+      } else {
+        throw err;
+      }
     } finally {
       if (timeoutTimer) clearTimeout(timeoutTimer);
       input.signal?.removeEventListener("abort", onClientAbort);
@@ -414,7 +432,10 @@ export class PiAgentRuntime implements AgentRuntime {
       });
     }
 
-    if (runtimeError) {
+    const aborted =
+      clientAborted || sawAbortedStop || Boolean(input.signal?.aborted);
+
+    if (!aborted && runtimeError) {
       throw new AppError({
         code: "INTERNAL_ERROR",
         message: `模型对话调用失败：${redactString(runtimeError)}`,
@@ -437,7 +458,7 @@ export class PiAgentRuntime implements AgentRuntime {
         }
       }
     }
-    if (!finalText) {
+    if (!aborted && !finalText) {
       finalText = "已根据您当前的冰箱库存完成检查，如需继续调整请告诉我。";
     }
 
@@ -447,6 +468,7 @@ export class PiAgentRuntime implements AgentRuntime {
       createdPendingActions,
       latestWorkingContext,
       allergenBlockedReasons,
+      ...(aborted ? { aborted: true } : {}),
     };
   }
 }

@@ -15,6 +15,7 @@ import type {
   UserProfile,
 } from "@agent-meal/protocol";
 import { api, setUnauthorizedHandler } from "./lib/api";
+import { ChatRunProvider, useChatRunStore } from "./lib/chat-run-store";
 import { partitionExpiringItems } from "./lib/format";
 import { AuthGate } from "./components/AuthGate";
 import type { OnboardingFinishAction } from "./components/OnboardingGuide";
@@ -184,6 +185,81 @@ export function App() {
   ];
 
   return (
+    <ChatRunProvider
+      key={authStatus?.user?.id ?? "anon"}
+      userId={authStatus?.user?.id ?? "anon"}
+      onDataMutated={handleDataMutated}
+    >
+      <AuthenticatedAppShell
+        effectiveTab={effectiveTab}
+        navItems={navItems}
+        serverOnline={serverOnline}
+        authStatus={authStatus}
+        aiReady={aiReady}
+        userProfile={userProfile}
+        isAdmin={isAdmin}
+        forceShowOnboarding={forceShowOnboarding}
+        openReceiptOnInventory={openReceiptOnInventory}
+        onSelectTab={setActiveTab}
+        onLogout={handleLogout}
+        onCompleteOnboarding={handleCompleteOnboarding}
+        onSkipOnboarding={handleSkipOnboarding}
+        onReplayOnboarding={handleReplayOnboarding}
+        onDataMutated={handleDataMutated}
+        onAutoOpenReceiptConsumed={() => setOpenReceiptOnInventory(false)}
+      />
+    </ChatRunProvider>
+  );
+}
+
+interface AuthenticatedAppShellProps {
+  effectiveTab: TabId;
+  navItems: Array<{
+    id: TabId;
+    label: string;
+    icon: typeof MessageSquareHeart;
+    badge?: number;
+  }>;
+  serverOnline: boolean | null;
+  authStatus: AuthStatusView | null;
+  aiReady: boolean;
+  userProfile: UserProfile | null;
+  isAdmin: boolean;
+  forceShowOnboarding: boolean;
+  openReceiptOnInventory: boolean;
+  onSelectTab: (tab: TabId) => void;
+  onLogout: () => Promise<void>;
+  onCompleteOnboarding: (
+    patch: UpdateUserProfileInput,
+    action: OnboardingFinishAction,
+  ) => Promise<void>;
+  onSkipOnboarding: () => Promise<void>;
+  onReplayOnboarding: () => Promise<void>;
+  onDataMutated: () => void;
+  onAutoOpenReceiptConsumed: () => void;
+}
+
+function AuthenticatedAppShell({
+  effectiveTab,
+  navItems,
+  serverOnline,
+  authStatus,
+  aiReady,
+  userProfile,
+  isAdmin,
+  forceShowOnboarding,
+  openReceiptOnInventory,
+  onSelectTab,
+  onLogout,
+  onCompleteOnboarding,
+  onSkipOnboarding,
+  onReplayOnboarding,
+  onDataMutated,
+  onAutoOpenReceiptConsumed,
+}: AuthenticatedAppShellProps) {
+  const { anyStreaming } = useChatRunStore();
+
+  return (
     <div className="flex h-[100dvh] flex-col bg-canvas text-ink md:flex-row">
       {/* Desktop sidebar (ChatGPT 260px #f9f9f9 rail) */}
       <aside className="hidden w-[260px] shrink-0 flex-col border-r border-line bg-subtle md:flex">
@@ -198,11 +274,12 @@ export function App() {
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = effectiveTab === item.id;
+            const showStreamingDot = item.id === "chat" && anyStreaming && !active;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => onSelectTab(item.id)}
                 aria-current={active ? "page" : undefined}
                 className={`flex h-10 w-full cursor-pointer items-center justify-between rounded-xl px-3 text-[14px] transition-colors ${
                   active
@@ -217,7 +294,13 @@ export function App() {
                   />
                   {item.label}
                 </span>
-                {item.badge ? (
+                {showStreamingDot ? (
+                  <span
+                    aria-label="后台生成中"
+                    title="对话正在后台生成回复"
+                    className="inline-flex h-2 w-2 rounded-full bg-accent animate-pulse"
+                  />
+                ) : item.badge ? (
                   <span className="badge badge-warn tabular-nums">
                     {item.badge}
                   </span>
@@ -260,7 +343,7 @@ export function App() {
               </div>
               <button
                 type="button"
-                onClick={() => void handleLogout()}
+                onClick={() => void onLogout()}
                 className="btn btn-ghost h-8 px-2.5 text-xs text-ink-3 hover:text-ink"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -288,7 +371,7 @@ export function App() {
           {authStatus?.user ? (
             <button
               type="button"
-              onClick={() => void handleLogout()}
+              onClick={() => void onLogout()}
               className="btn btn-ghost h-8 px-2.5 text-xs text-ink-2"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -307,27 +390,24 @@ export function App() {
             username={authStatus?.user?.username}
             isAdmin={isAdmin}
             forceShowOnboarding={forceShowOnboarding}
-            onCompleteOnboarding={handleCompleteOnboarding}
-            onSkipOnboarding={handleSkipOnboarding}
-            onGoToSettings={() => setActiveTab("admin")}
-            onGoToInventory={() => setActiveTab("inventory")}
-            onDataMutated={handleDataMutated}
+            onCompleteOnboarding={onCompleteOnboarding}
+            onSkipOnboarding={onSkipOnboarding}
+            onGoToSettings={() => onSelectTab("admin")}
+            onGoToInventory={() => onSelectTab("inventory")}
           />
         ) : effectiveTab === "inventory" ? (
           <InventoryView
-            onDataMutated={handleDataMutated}
+            onDataMutated={onDataMutated}
             autoOpenReceiptModal={openReceiptOnInventory}
-            onAutoOpenReceiptConsumed={() => setOpenReceiptOnInventory(false)}
+            onAutoOpenReceiptConsumed={onAutoOpenReceiptConsumed}
           />
         ) : effectiveTab === "admin" && isAdmin && authStatus?.user ? (
           <AdminView
             currentUserId={authStatus.user.id}
-            onSharedSettingsUpdated={handleDataMutated}
+            onSharedSettingsUpdated={onDataMutated}
           />
         ) : (
-          <ProfileSettingsView
-            onReplayOnboarding={handleReplayOnboarding}
-          />
+          <ProfileSettingsView onReplayOnboarding={onReplayOnboarding} />
         )}
       </main>
 
@@ -340,11 +420,12 @@ export function App() {
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = effectiveTab === item.id;
+          const showStreamingDot = item.id === "chat" && anyStreaming && !active;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => onSelectTab(item.id)}
               aria-current={active ? "page" : undefined}
               className={`relative flex min-h-[56px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[11px] transition-transform active:scale-95 ${
                 active ? "font-semibold text-ink" : "text-ink-3"
@@ -358,7 +439,12 @@ export function App() {
                 <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2 : 1.75} />
               </span>
               <span>{item.label}</span>
-              {item.badge ? (
+              {showStreamingDot ? (
+                <span
+                  aria-label="后台生成中"
+                  className="absolute top-2 right-[calc(50%-18px)] h-2 w-2 rounded-full bg-accent animate-pulse"
+                />
+              ) : item.badge ? (
                 <span className="absolute top-1.5 right-[calc(50%-22px)] flex h-4 min-w-4 items-center justify-center rounded-full bg-warn px-1 text-[9px] font-semibold text-white tabular-nums">
                   {item.badge}
                 </span>
