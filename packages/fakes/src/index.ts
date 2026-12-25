@@ -749,6 +749,7 @@ export const SAMPLE_JPEG_BYTES = Uint8Array.from([
 ]);
 
 export * from "./receipt-fixtures.js";
+export * from "./receipt-golden-dataset.js";
 export * from "./control-fakes.js";
 
 export class InMemoryShoppingListRepository implements ShoppingListRepository {
