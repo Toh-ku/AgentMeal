@@ -7,7 +7,6 @@ import type {
   CreditLedgerEntry,
   IntakeDraft,
   InventoryItem,
-  InviteCode,
   ListConversationsQuery,
   ListInventoryQuery,
   ListShoppingListQuery,
@@ -106,7 +105,6 @@ export function createInMemoryServerDeps(
 ): InMemoryServerInfra {
   const users = new Map<string, StoredUserRecord>();
   const sessions = new Map<string, StoredSessionRecord>();
-  const invites = new Map<string, InviteCode>();
   const adminAudits: AuditEvent[] = [];
 
   const creditAccounts = new Map<string, CreditAccount>();
@@ -255,33 +253,6 @@ export function createInMemoryServerDeps(
     },
     async deleteExpiredSessions() {
       return 0;
-    },
-    async createInvite(invite) {
-      invites.set(invite.id, { ...invite });
-      return { ...invite };
-    },
-    async findInviteByCode(code) {
-      for (const inv of invites.values()) {
-        if (inv.code === code) return { ...inv };
-      }
-      return null;
-    },
-    async listInvites() {
-      return [...invites.values()].map((i) => ({ ...i }));
-    },
-    async revokeInvite(id, revokedAt) {
-      const inv = invites.get(id);
-      if (!inv) return null;
-      const updated = { ...inv, revokedAt: inv.revokedAt ?? revokedAt };
-      invites.set(id, updated);
-      return { ...updated };
-    },
-    async incrementInviteUsedCount(id) {
-      const inv = invites.get(id);
-      if (!inv || inv.usedCount >= inv.maxUses) return null;
-      const updated = { ...inv, usedCount: inv.usedCount + 1 };
-      invites.set(id, updated);
-      return { ...updated };
     },
     async appendAdminAudit(event) {
       adminAudits.push(event);

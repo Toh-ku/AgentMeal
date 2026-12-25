@@ -20,22 +20,34 @@ function extractCookie(setCookie: string | null): string {
 }
 
 describe("apps/server stateless Core API routes", () => {
-  it("handles auth bootstrap, initial credits, admin overview, invites, credit adjustment, and idempotency", async () => {
-    const infra = createInMemoryServerDeps();
+  it("handles declarative admin seed, self-service registration, registrationEnabled switch, credits, and idempotency", async () => {
+    const infra = createInMemoryServerDeps({
+      seedAdmin: { username: "admin_one", password: "Password123!" },
+    });
     const ctx = createServerApp(infra.options);
 
     try {
-      const bootRes = await ctx.app.request("/api/v1/auth/bootstrap", {
+      await ctx.ready;
+
+      const statusRes = await ctx.app.request("/api/v1/auth/status");
+      expect(statusRes.status).toBe(200);
+      expect(await statusRes.json()).toEqual({
+        authenticated: false,
+        registrationEnabled: true,
+        user: null,
+      });
+
+      const loginRes = await ctx.app.request("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: "admin_one", password: "Password123!" }),
       });
-      expect(bootRes.status).toBe(201);
-      const adminCookie = extractCookie(bootRes.headers.get("set-cookie"));
-      const bootJson = (await bootRes.json()) as {
+      expect(loginRes.status).toBe(200);
+      const adminCookie = extractCookie(loginRes.headers.get("set-cookie"));
+      const loginJson = (await loginRes.json()) as {
         user: { id: string; role: string };
       };
-      expect(bootJson.user.role).toBe("admin");
+      expect(loginJson.user.role).toBe("admin");
 
       const creditsRes = await ctx.app.request("/api/v1/credits", {
         headers: { Cookie: adminCookie },
@@ -68,25 +80,13 @@ describe("apps/server stateless Core API routes", () => {
           .overview.llmGatewayConfigured,
       ).toBe(false);
 
-      // Invite & register regular user
-      const invRes = await ctx.app.request("/api/v1/admin/invites", {
-        method: "POST",
-        headers: {
-          Cookie: adminCookie,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ maxUses: 2 }),
-      });
-      expect(invRes.status).toBe(201);
-      const { invite } = (await invRes.json()) as { invite: { code: string } };
-
+      // Self-service register regular user directly (no invite code)
       const regRes = await ctx.app.request("/api/v1/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           username: "alice_user",
           password: "Password123!",
-          inviteCode: invite.code,
         }),
       });
       expect(regRes.status).toBe(201);
@@ -152,6 +152,33 @@ describe("apps/server stateless Core API routes", () => {
     } finally {
       await ctx.close();
     }
+
+    // Verify AUTH_REGISTRATION_ENABLED=false rejects registration with 403
+    const closedInfra = createInMemoryServerDeps({
+      registrationEnabled: false,
+      defaultInitialCredits: 0,
+    });
+    const closedCtx = createServerApp(closedInfra.options);
+    try {
+      await closedCtx.ready;
+      const closedStatus = await closedCtx.app.request("/api/v1/auth/status");
+      expect(await closedStatus.json()).toEqual({
+        authenticated: false,
+        registrationEnabled: false,
+        user: null,
+      });
+      const blockedReg = await closedCtx.app.request("/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "blocked_u", password: "Password123!" }),
+      });
+      expect(blockedReg.status).toBe(403);
+      expect(await blockedReg.json()).toMatchObject({
+        error: { code: "FORBIDDEN" },
+      });
+    } finally {
+      await closedCtx.close();
+    }
   });
 
   it("supports presigned uploads, async receipt jobs, Kafka rollback refund, and SSE streaming", async () => {
@@ -159,13 +186,15 @@ describe("apps/server stateless Core API routes", () => {
     const ctx = createServerApp(infra.options);
 
     try {
-      const bootRes = await ctx.app.request("/api/v1/auth/bootstrap", {
+      await ctx.ready;
+      const regRes = await ctx.app.request("/api/v1/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "admin_rcpt", password: "Password123!" }),
+        body: JSON.stringify({ username: "user_rcpt", password: "Password123!" }),
       });
-      const cookie = extractCookie(bootRes.headers.get("set-cookie"));
-      const { user } = (await bootRes.json()) as { user: { id: string } };
+      expect(regRes.status).toBe(201);
+      const cookie = extractCookie(regRes.headers.get("set-cookie"));
+      const { user } = (await regRes.json()) as { user: { id: string } };
 
       const presignRes = await ctx.app.request("/api/v1/receipt-uploads/presign", {
         method: "POST",
@@ -310,26 +339,19 @@ describe("apps/server stateless Core API routes", () => {
   });
 
   it("handles stateless conversation command dispatch, afterSeq SSE replay, cancel, and admin user disable", async () => {
-    const infra = createInMemoryServerDeps();
+    const infra = createInMemoryServerDeps({
+      seedAdmin: { username: "admin_chat", password: "Password123!" },
+    });
     const ctx = createServerApp(infra.options);
 
     try {
-      const bootRes = await ctx.app.request("/api/v1/auth/bootstrap", {
+      await ctx.ready;
+      const loginRes = await ctx.app.request("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: "admin_chat", password: "Password123!" }),
       });
-      const adminCookie = extractCookie(bootRes.headers.get("set-cookie"));
-
-      const invRes = await ctx.app.request("/api/v1/admin/invites", {
-        method: "POST",
-        headers: {
-          Cookie: adminCookie,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ maxUses: 1 }),
-      });
-      const { invite } = (await invRes.json()) as { invite: { code: string } };
+      const adminCookie = extractCookie(loginRes.headers.get("set-cookie"));
 
       const regRes = await ctx.app.request("/api/v1/auth/register", {
         method: "POST",
@@ -337,9 +359,9 @@ describe("apps/server stateless Core API routes", () => {
         body: JSON.stringify({
           username: "bob_user",
           password: "Password123!",
-          inviteCode: invite.code,
         }),
       });
+      expect(regRes.status).toBe(201);
       const userCookie = extractCookie(regRes.headers.get("set-cookie"));
       const { user } = (await regRes.json()) as { user: { id: string } };
 
@@ -570,13 +592,15 @@ describe("apps/server stateless Core API routes", () => {
     const ctx = createServerApp(infra.options);
 
     try {
-      const bootRes = await ctx.app.request("/api/v1/auth/bootstrap", {
+      await ctx.ready;
+      const regRes = await ctx.app.request("/api/v1/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "admin_msg", password: "Password123!" }),
+        body: JSON.stringify({ username: "user_msg", password: "Password123!" }),
       });
-      const cookie = extractCookie(bootRes.headers.get("set-cookie"));
-      const { user } = (await bootRes.json()) as { user: { id: string } };
+      expect(regRes.status).toBe(201);
+      const cookie = extractCookie(regRes.headers.get("set-cookie"));
+      const { user } = (await regRes.json()) as { user: { id: string } };
 
       const convRes = await ctx.app.request("/api/v1/conversations", {
         method: "POST",
@@ -675,13 +699,15 @@ describe("apps/server stateless Core API routes", () => {
     const ctx = createServerApp(infra.options);
 
     try {
-      const bootRes = await ctx.app.request("/api/v1/auth/bootstrap", {
+      await ctx.ready;
+      const regRes = await ctx.app.request("/api/v1/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "admin_lim", password: "Password123!" }),
+        body: JSON.stringify({ username: "user_lim", password: "Password123!" }),
       });
-      const cookie = extractCookie(bootRes.headers.get("set-cookie"));
-      const { user } = (await bootRes.json()) as { user: { id: string } };
+      expect(regRes.status).toBe(201);
+      const cookie = extractCookie(regRes.headers.get("set-cookie"));
+      const { user } = (await regRes.json()) as { user: { id: string } };
 
       // Exceeds maxUserReceiptBytes (100)
       const overRes = await ctx.app.request("/api/v1/receipt-uploads/presign", {
@@ -704,6 +730,9 @@ describe("apps/server stateless Core API routes", () => {
 
       // Legacy routes removed
       for (const legacy of [
+        { method: "POST", path: "/api/v1/auth/bootstrap" },
+        { method: "GET", path: "/api/v1/admin/invites" },
+        { method: "POST", path: "/api/v1/admin/invites" },
         { method: "POST", path: "/api/v1/intake-drafts/from-image" },
         { method: "GET", path: "/api/v1/admin/settings/shared-provider" },
         { method: "GET", path: "/api/v1/settings/provider" },

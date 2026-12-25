@@ -25,46 +25,15 @@ describe("Distributed E2E: Multi-Replica SSE Failover, Confirm Gate, Allergen Gu
     "E2E-DIST-SSE-FAILOVER + E2E-PENDING-ACTION-GATE + E2E-ALLERGEN-GUARD: survives killing api-1 mid-stream with zero dropped/duplicate chars and enforces confirm & allergen gates",
     async () => {
       const suffix = stack.stackId;
-      const adminUsername = `e2e_dist_admin_${suffix}`;
       const userUsername = `e2e_dist_user_${suffix}`;
 
-      // 1. Bootstrap admin on api-1 -> create invite on api-1 -> register user on api-2
-      const bootRes = await fetch(`${stack.api1Url}/api/v1/auth/bootstrap`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: adminUsername,
-          password: "AdminPassword123!",
-        }),
-      });
-      expect(bootRes.status).toBe(201);
-      const adminCookie = extractCookie(bootRes);
-      const bootJson = (await bootRes.json()) as {
-        user: { id: string; role: string };
-      };
-      expect(bootJson.user.role).toBe("admin");
-      stack.trackUserId(bootJson.user.id);
-
-      const inviteRes = await fetch(`${stack.api1Url}/api/v1/admin/invites`, {
-        method: "POST",
-        headers: {
-          Cookie: adminCookie,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ maxUses: 2, note: "e2e failover test" }),
-      });
-      expect(inviteRes.status).toBe(201);
-      const { invite } = (await inviteRes.json()) as {
-        invite: { code: string };
-      };
-
+      // 1. Self-service register user directly on api-2 (no invite code)
       const regRes = await fetch(`${stack.api2Url}/api/v1/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           username: userUsername,
           password: "UserPassword123!",
-          inviteCode: invite.code,
         }),
       });
       expect(regRes.status).toBe(201);

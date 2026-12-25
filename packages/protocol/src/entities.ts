@@ -421,19 +421,6 @@ export const LlmUsageLedgerSchema = z.object({
 });
 export type LlmUsageLedger = z.infer<typeof LlmUsageLedgerSchema>;
 
-export const InviteCodeSchema = z.object({
-  id: z.string().min(1),
-  code: z.string().min(6).max(64),
-  createdByUserId: z.string().min(1),
-  maxUses: z.number().int().min(1).max(1_000),
-  usedCount: z.number().int().min(0),
-  expiresAt: IsoDateStringSchema.nullable(),
-  revokedAt: IsoDateStringSchema.nullable(),
-  note: z.string().max(120).nullable(),
-  createdAt: IsoDateStringSchema,
-});
-export type InviteCode = z.infer<typeof InviteCodeSchema>;
-
 export const ShoppingListStatusSchema = z.enum([
   "pending",
   "purchased",

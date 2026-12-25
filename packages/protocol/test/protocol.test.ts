@@ -9,7 +9,6 @@ import {
   AdminUserSummarySchema,
   AgentSseEventSchema,
   ApiErrorSchema,
-  AuthBootstrapAdminInputSchema,
   AuthLoginInputSchema,
   AuthRegisterInputSchema,
   AuthStatusViewSchema,
@@ -19,7 +18,6 @@ import {
   ContextCompactionResultSchema,
   ConversationCancelSignalSchema,
   ConversationCommandEventSchema,
-  CreateInviteInputSchema,
   CreateReceiptJobInputSchema,
   CreateReceiptJobResponseSchema,
   CreateShoppingListItemInputSchema,
@@ -105,6 +103,9 @@ describe("@agent-meal/protocol schemas", () => {
       "UserModelStatusViewSchema",
       "ProviderSettingsViewSchema",
       "CreateIntakeDraftFromImageMetaSchema",
+      "InviteCodeSchema",
+      "CreateInviteInputSchema",
+      "AuthBootstrapAdminInputSchema",
     ]) {
       expect(exportedKeys).not.toContain(legacyKey);
     }
@@ -228,10 +229,10 @@ describe("@agent-meal/protocol schemas", () => {
     expect(compaction.confirmedDecisions).toHaveLength(1);
   });
 
-  it("validates multi-user auth, invite, credit ledger, and admin schemas", () => {
+  it("validates multi-user self-service auth, credit ledger, and admin schemas", () => {
     const status = AuthStatusViewSchema.parse({
       authenticated: true,
-      bootstrapRequired: false,
+      registrationEnabled: true,
       user: {
         id: "usr_0123456789abcdef",
         username: "kitchen_admin",
@@ -242,24 +243,17 @@ describe("@agent-meal/protocol schemas", () => {
       },
     });
     expect(status.user?.role).toBe("admin");
-
-    const bootstrap = AuthBootstrapAdminInputSchema.parse({
-      username: "admin_01",
-      password: "StrongPassword123!",
-    });
-    expect(bootstrap.username).toBe("admin_01");
+    expect(status.registrationEnabled).toBe(true);
 
     const register = AuthRegisterInputSchema.parse({
       username: "alice_01",
       password: "AlicePassword123!",
-      inviteCode: "INV-ABCDEF12",
     });
-    expect(register.inviteCode).toBe("INV-ABCDEF12");
+    expect(register.username).toBe("alice_01");
     expect(
       AuthRegisterInputSchema.safeParse({
         username: "a",
         password: "123",
-        inviteCode: "x",
       }).success,
     ).toBe(false);
 
@@ -268,13 +262,6 @@ describe("@agent-meal/protocol schemas", () => {
       password: "AlicePassword123!",
     });
     expect(login.username).toBe("alice_01");
-
-    const invite = CreateInviteInputSchema.parse({
-      maxUses: 5,
-      expiresInDays: 7,
-      note: "家人群邀请",
-    });
-    expect(invite.maxUses).toBe(5);
 
     const account = CreditAccountSchema.parse({
       userId: "usr_0123456789abcdef",
@@ -341,7 +328,6 @@ describe("@agent-meal/protocol schemas", () => {
     const overview = AdminOverviewSchema.parse({
       totalUsers: 2,
       activeUsers: 2,
-      activeInvites: 1,
       totalStorageBytes: 8192,
       totalCreditsConsumed: 150,
       llmGatewayConfigured: true,

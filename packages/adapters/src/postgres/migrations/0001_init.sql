@@ -31,18 +31,6 @@ CREATE TABLE sessions (
 CREATE INDEX idx_sessions_user_id ON sessions (user_id);
 CREATE INDEX idx_sessions_expires_revoked ON sessions (expires_at, revoked_at);
 
-CREATE TABLE invite_codes (
-  id TEXT PRIMARY KEY,
-  code TEXT NOT NULL UNIQUE,
-  created_by_user_id TEXT NOT NULL REFERENCES users(id),
-  max_uses INTEGER NOT NULL CHECK (max_uses >= 1),
-  used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
-  expires_at TIMESTAMPTZ,
-  revoked_at TIMESTAMPTZ,
-  note TEXT,
-  created_at TIMESTAMPTZ NOT NULL
-);
-
 CREATE TABLE admin_audit_events (
   id TEXT PRIMARY KEY,
   event_type TEXT NOT NULL,

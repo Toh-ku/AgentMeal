@@ -63,3 +63,4 @@
 | [020](020-stateless-llm-gateway-and-account-token-credits.md) | 落地独立无状态 LLM Gateway、账号 Token 额度账本与 Mock LLM 测试服 | M12（v1.0.0） | M | plan 018, plan 019, ADR 0038, ADR 0039, ADR 0041 | DONE |
 | [021](021-stateless-api-workers-cronjob-and-web-async-ui.md) | 拆解无状态 Core API、三大独立异步 Worker、CronJob 与前端异步交互 | M12（v1.0.0） | L | plan 018–020, ADR 0035–0037, ADR 0039, ADR 0040 | DONE |
 | [022](022-docker-kustomize-hpa-specs-and-full-e2e-verification.md) | 交付多服务 Docker、Kubernetes（Kustomize + HPA）编排与 v1.0.0 全量文档/E2E 闭环 | M12（v1.0.0） | M | plan 018–021, ADR 0040, ADR 0041 | DONE |
+| [023](023-self-service-registration-and-declarative-admin.md) | 落地自助注册（用户名 + 密码）与声明式管理员初始化（移除邀请码与网页抢注） | v1.0.1 | M | ADR 0042 | DONE |

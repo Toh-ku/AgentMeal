@@ -1,8 +1,4 @@
-import type {
-  AuditEvent,
-  InviteCode,
-  UserStatus,
-} from "@agent-meal/protocol";
+import type { AuditEvent, UserStatus } from "@agent-meal/protocol";
 import type {
   ControlRepository,
   StoredSessionRecord,
@@ -35,18 +31,6 @@ interface SessionRow {
   revoked_at: Date | string | null;
 }
 
-interface InviteRow {
-  id: string;
-  code: string;
-  created_by_user_id: string;
-  max_uses: number;
-  used_count: number;
-  expires_at: Date | string | null;
-  revoked_at: Date | string | null;
-  note: string | null;
-  created_at: Date | string;
-}
-
 interface AdminAuditRow {
   id: string;
   event_type: string;
@@ -77,20 +61,6 @@ function mapSessionRow(row: SessionRow): StoredSessionRecord {
     createdAt: toIsoString(row.created_at),
     expiresAt: toIsoString(row.expires_at),
     revokedAt: toNullableIsoString(row.revoked_at),
-  };
-}
-
-function mapInviteRow(row: InviteRow): InviteCode {
-  return {
-    id: row.id,
-    code: row.code,
-    createdByUserId: row.created_by_user_id,
-    maxUses: toInt(row.max_uses),
-    usedCount: toInt(row.used_count),
-    expiresAt: toNullableIsoString(row.expires_at),
-    revokedAt: toNullableIsoString(row.revoked_at),
-    note: row.note,
-    createdAt: toIsoString(row.created_at),
   };
 }
 
@@ -265,88 +235,6 @@ export class PgControlRepository implements ControlRepository {
         [cutoffIso],
       );
       return res.rowCount ?? 0;
-    });
-  }
-
-  async createInvite(invite: InviteCode): Promise<InviteCode> {
-    return this.txManager.withSystemClient(async (client) => {
-      const res = await client.query<InviteRow>(
-        `INSERT INTO invite_codes (
-           id, code, created_by_user_id, max_uses, used_count,
-           expires_at, revoked_at, note, created_at
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, code, created_by_user_id, max_uses, used_count,
-                   expires_at, revoked_at, note, created_at`,
-        [
-          invite.id,
-          invite.code,
-          invite.createdByUserId,
-          invite.maxUses,
-          invite.usedCount,
-          invite.expiresAt,
-          invite.revokedAt,
-          invite.note,
-          invite.createdAt,
-        ],
-      );
-      return mapInviteRow(res.rows[0]!);
-    });
-  }
-
-  async findInviteByCode(code: string): Promise<InviteCode | null> {
-    return this.txManager.withSystemClient(async (client) => {
-      const res = await client.query<InviteRow>(
-        `SELECT id, code, created_by_user_id, max_uses, used_count,
-                expires_at, revoked_at, note, created_at
-         FROM invite_codes
-         WHERE code = $1`,
-        [code],
-      );
-      return res.rows[0] ? mapInviteRow(res.rows[0]) : null;
-    });
-  }
-
-  async listInvites(): Promise<InviteCode[]> {
-    return this.txManager.withSystemClient(async (client) => {
-      const res = await client.query<InviteRow>(
-        `SELECT id, code, created_by_user_id, max_uses, used_count,
-                expires_at, revoked_at, note, created_at
-         FROM invite_codes
-         ORDER BY created_at DESC, id DESC`,
-      );
-      return res.rows.map(mapInviteRow);
-    });
-  }
-
-  async revokeInvite(
-    id: string,
-    revokedAt: string,
-  ): Promise<InviteCode | null> {
-    return this.txManager.withSystemClient(async (client) => {
-      const res = await client.query<InviteRow>(
-        `UPDATE invite_codes
-         SET revoked_at = COALESCE(revoked_at, $2)
-         WHERE id = $1
-         RETURNING id, code, created_by_user_id, max_uses, used_count,
-                   expires_at, revoked_at, note, created_at`,
-        [id, revokedAt],
-      );
-      return res.rows[0] ? mapInviteRow(res.rows[0]) : null;
-    });
-  }
-
-  async incrementInviteUsedCount(id: string): Promise<InviteCode | null> {
-    return this.txManager.withSystemClient(async (client) => {
-      const res = await client.query<InviteRow>(
-        `UPDATE invite_codes
-         SET used_count = used_count + 1
-         WHERE id = $1 AND used_count < max_uses
-         RETURNING id, code, created_by_user_id, max_uses, used_count,
-                   expires_at, revoked_at, note, created_at`,
-        [id],
-      );
-      return res.rows[0] ? mapInviteRow(res.rows[0]) : null;
     });
   }
 

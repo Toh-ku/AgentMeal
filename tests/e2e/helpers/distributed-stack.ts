@@ -77,6 +77,8 @@ export interface DistributedStackOptions {
   maxUserReceiptBytes?: number;
   maxConcurrentRunsPerUser?: number;
   defaultInitialCredits?: number;
+  registrationEnabled?: boolean;
+  seedAdmin?: { username: string; password: string };
   sseKeepaliveMs?: number;
   authRateLimit?: Partial<RateLimitConfig>;
   reminderTestRateLimit?: Partial<RateLimitConfig>;
@@ -107,6 +109,7 @@ export interface ApiReplicaHandle {
 
 export interface DistributedStack {
   stackId: string;
+  adminCredentials: { username: string; password: string };
   mockLlm: MockLlmServer;
   gatewayUrl: string;
   gatewayCtx: LlmGatewayAppContext;
@@ -174,10 +177,6 @@ function createCapturingLogSink(service: string, logs: string[]): LogSink {
 
 async function cleanupTestUsersInPg(pgPools: PgPools, userIds: string[]): Promise<void> {
   if (userIds.length === 0) return;
-  await pgPools.systemPool.query(
-    `DELETE FROM invite_codes WHERE created_by_user_id = ANY($1::text[])`,
-    [userIds],
-  );
   await pgPools.systemPool.query(
     `DELETE FROM outbox_events WHERE user_id = ANY($1::text[])`,
     [userIds],
@@ -288,8 +287,14 @@ export async function startDistributedStack(
   const gwHttp = await startHonoHttpServer(gatewayCtx.app);
 
   // 2. Helper to spin up an independent stateless Core API replica
+  const adminCredentials = options.seedAdmin ?? {
+    username: `e2e_dist_admin_${stackId}`,
+    password: "AdminPassword123!",
+  };
+
   const createApiReplica = async (
     name: "api-1" | "api-2",
+    seedAdmin?: { username: string; password: string },
   ): Promise<ApiReplicaHandle> => {
     const apiPgPools = createPgPools({ maxConnections: 5 });
     const apiTx = new PgTransactionManager(apiPgPools);
@@ -314,6 +319,8 @@ export async function startDistributedStack(
       maxUserReceiptBytes: options.maxUserReceiptBytes,
       maxConcurrentRunsPerUser: options.maxConcurrentRunsPerUser,
       defaultInitialCredits: options.defaultInitialCredits,
+      registrationEnabled: options.registrationEnabled,
+      seedAdmin,
       secretsMasterKey: E2E_SECRETS_MASTER_KEY,
       authRateLimit: options.authRateLimit,
       reminderTestRateLimit: options.reminderTestRateLimit,
@@ -371,8 +378,14 @@ export async function startDistributedStack(
     };
   };
 
-  const api1 = await createApiReplica("api-1");
+  const api1 = await createApiReplica("api-1", adminCredentials);
   const api2 = await createApiReplica("api-2");
+  const seededAdminRecord = await api1.ctx.controlRepo.findUserByUsername(
+    adminCredentials.username,
+  );
+  if (seededAdminRecord) {
+    trackedUserIds.add(seededAdminRecord.id);
+  }
   let api1Alive = true;
 
   // 3. Start worker-agent, worker-receipt, worker-async
@@ -472,6 +485,7 @@ export async function startDistributedStack(
 
   return {
     stackId,
+    adminCredentials,
     mockLlm,
     gatewayUrl: gwHttp.url,
     gatewayCtx,

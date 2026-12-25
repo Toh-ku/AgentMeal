@@ -9,7 +9,6 @@ import type {
   CreditLedgerEntry,
   IntakeDraft,
   InventoryItem,
-  InviteCode,
   ListConversationsQuery,
   ListInventoryQuery,
   ListShoppingListQuery,
@@ -364,12 +363,6 @@ export interface ControlRepository {
   revokeSessionByTokenHash(tokenHash: string, revokedAt: string): Promise<void>;
   revokeAllSessionsForUser(userId: string, revokedAt: string): Promise<void>;
   deleteExpiredSessions(cutoffIso: string): Promise<number>;
-
-  createInvite(invite: InviteCode): Promise<InviteCode>;
-  findInviteByCode(code: string): Promise<InviteCode | null>;
-  listInvites(): Promise<InviteCode[]>;
-  revokeInvite(id: string, revokedAt: string): Promise<InviteCode | null>;
-  incrementInviteUsedCount(id: string): Promise<InviteCode | null>;
 
   appendAdminAudit(event: AuditEvent): Promise<AuditEvent>;
   listRecentAdminAudits(limit?: number): Promise<AuditEvent[]>;

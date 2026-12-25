@@ -4,20 +4,13 @@ import {
   Ban,
   CheckCircle2,
   Coins,
-  Copy,
   HardDrive,
   Loader2,
-  Plus,
   RefreshCw,
   Server,
-  Ticket,
   Users,
 } from "lucide-react";
-import type {
-  AdminOverview,
-  AdminUserSummary,
-  InviteCode,
-} from "@agent-meal/protocol";
+import type { AdminOverview, AdminUserSummary } from "@agent-meal/protocol";
 import { MobileSectionNav } from "../components/MobileSectionNav";
 import { api } from "../lib/api";
 import { formatCredits, getAvailableCredits } from "../lib/credits";
@@ -43,32 +36,22 @@ export function AdminView({
   const { toastMsg, showToast } = useToast();
 
   const [overview, setOverview] = useState<AdminOverview | null>(null);
-  const [invites, setInvites] = useState<InviteCode[]>([]);
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
   const [creditDrafts, setCreditDrafts] = useState<
     Record<string, CreditAdjustDraft>
   >({});
 
-  // Create invite form
-  const [maxUses, setMaxUses] = useState("1");
-  const [expiresInDays, setExpiresInDays] = useState("7");
-  const [inviteNote, setInviteNote] = useState("");
-  const [creatingInvite, setCreatingInvite] = useState(false);
-
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
-  const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [ov, invList, userList] = await Promise.all([
+      const [ov, userList] = await Promise.all([
         api.getAdminOverview(),
-        api.listAdminInvites(),
         api.listAdminUsers(),
       ]);
       setOverview(ov);
-      setInvites(invList);
       setUsers(userList);
       setCreditDrafts((prev) =>
         Object.fromEntries(
@@ -90,54 +73,6 @@ export function AdminView({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
-
-  async function handleCreateInvite(e: React.FormEvent) {
-    e.preventDefault();
-    setCreatingInvite(true);
-    setErrorMsg(null);
-    try {
-      const parsedUses = Math.max(1, Number(maxUses) || 1);
-      const parsedDays = expiresInDays.trim()
-        ? Math.max(1, Number(expiresInDays) || 7)
-        : null;
-      const created = await api.createAdminInvite({
-        maxUses: parsedUses,
-        expiresInDays: parsedDays,
-        note: inviteNote.trim() || null,
-      });
-      setInviteNote("");
-      await loadAll();
-      showToast(`已生成邀请码 ${created.code}`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "生成邀请码失败。");
-    } finally {
-      setCreatingInvite(false);
-    }
-  }
-
-  async function handleCopyInviteLink(code: string) {
-    const url = `${window.location.origin}/?invite=${encodeURIComponent(code)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      showToast(`已复制注册链接（${code}）`);
-    } catch {
-      showToast(`注册链接：${url}`);
-    }
-  }
-
-  async function handleRevokeInvite(inviteId: string) {
-    setBusyInviteId(inviteId);
-    setErrorMsg(null);
-    try {
-      await api.revokeAdminInvite(inviteId);
-      await loadAll();
-      showToast("已吊销该邀请码");
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "吊销邀请码失败。");
-    } finally {
-      setBusyInviteId(null);
-    }
-  }
 
   async function handleAdjustUserCredits(user: AdminUserSummary) {
     const draft = creditDrafts[user.id] ?? { deltaCredits: "", reason: "" };
@@ -212,7 +147,7 @@ export function AdminView({
           <div>
             <h2 className="page-title">管理员轻运维后台</h2>
             <p className="page-desc">
-              统一查看 LLM 网关状态、管理邀请码、用户 Token 额度与对象存储占用。
+              统一查看 LLM 网关状态、管理用户账号状态、Token 额度与对象存储占用。
             </p>
           </div>
           <button
@@ -229,7 +164,6 @@ export function AdminView({
           items={[
             { id: "admin-overview", label: "概览" },
             { id: "admin-gateway", label: "网关状态" },
-            { id: "admin-invites", label: "邀请码" },
             { id: "admin-users", label: "用户与额度" },
           ]}
         />
@@ -253,7 +187,7 @@ export function AdminView({
           {overview ? (
             <div
               id="admin-overview"
-              className="grid scroll-mt-14 grid-cols-2 gap-3 sm:grid-cols-4"
+              className="grid scroll-mt-14 grid-cols-1 gap-3 sm:grid-cols-3"
             >
               <div className="card card-pad">
                 <div className="flex items-center gap-1.5 text-xs text-ink-3">
@@ -263,13 +197,6 @@ export function AdminView({
                 <p className="stat-value mt-2">
                   {overview.activeUsers} / {overview.totalUsers}
                 </p>
-              </div>
-              <div className="card card-pad">
-                <div className="flex items-center gap-1.5 text-xs text-ink-3">
-                  <Ticket className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  有效邀请码
-                </div>
-                <p className="stat-value mt-2">{overview.activeInvites}</p>
               </div>
               <div className="card card-pad">
                 <div className="flex items-center gap-1.5 text-xs text-ink-3">
@@ -324,163 +251,7 @@ export function AdminView({
             </section>
           ) : null}
 
-          {/* Section 3: Invite Codes */}
-          <section
-            id="admin-invites"
-            className="card card-pad scroll-mt-14 space-y-4"
-          >
-            <div>
-              <h3 className="section-title">邀请码管理</h3>
-              <p className="section-desc">
-                生成一次性或限次邀请码，复制注册链接发送给亲友即可自助注册（新账号自动获赠初始额度）。
-              </p>
-            </div>
-
-            <form
-              onSubmit={(e) => void handleCreateInvite(e)}
-              className="grid grid-cols-2 gap-2.5 sm:grid-cols-6"
-            >
-              <div>
-                <label htmlFor="invite-max-uses" className="label">
-                  可用次数
-                </label>
-                <input
-                  id="invite-max-uses"
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={maxUses}
-                  onChange={(e) => setMaxUses(e.target.value)}
-                  className="input h-10 text-base tabular-nums md:h-8 md:text-xs"
-                />
-              </div>
-              <div>
-                <label htmlFor="invite-expire-days" className="label">
-                  有效天数（留空不过期）
-                </label>
-                <input
-                  id="invite-expire-days"
-                  type="number"
-                  min={1}
-                  max={365}
-                  value={expiresInDays}
-                  onChange={(e) => setExpiresInDays(e.target.value)}
-                  className="input h-10 text-base tabular-nums md:h-8 md:text-xs"
-                />
-              </div>
-              <div className="col-span-2 sm:col-span-3">
-                <label htmlFor="invite-note" className="label">
-                  备注（可选）
-                </label>
-                <input
-                  id="invite-note"
-                  type="text"
-                  value={inviteNote}
-                  onChange={(e) => setInviteNote(e.target.value)}
-                  placeholder="例如：家人群 / 朋友试用"
-                  className="input h-10 text-base md:h-8 md:text-xs"
-                />
-              </div>
-              <div className="col-span-2 flex items-end sm:col-span-1">
-                <button
-                  type="submit"
-                  disabled={creatingInvite}
-                  className="btn btn-primary w-full"
-                >
-                  {creatingInvite ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Plus className="h-3.5 w-3.5" />
-                  )}
-                  生成邀请码
-                </button>
-              </div>
-            </form>
-
-            {invites.length === 0 ? (
-              <p className="py-4 text-center text-xs text-ink-3">
-                暂无邀请码，点击上方按钮生成
-              </p>
-            ) : (
-              <div className="divide-y divide-line rounded-lg border border-line">
-                {invites.map((inv) => {
-                  const exhausted = inv.usedCount >= inv.maxUses;
-                  const revoked = inv.revokedAt !== null;
-                  const expired =
-                    inv.expiresAt !== null &&
-                    Date.parse(inv.expiresAt) <= Date.now();
-                  const usable = !exhausted && !revoked && !expired;
-
-                  return (
-                    <div
-                      key={inv.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-xs"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <code className="rounded border border-line bg-subtle px-2 py-0.5 font-mono font-semibold text-ink">
-                            {inv.code}
-                          </code>
-                          <span
-                            className={`badge ${usable ? "badge-ok" : ""}`}
-                          >
-                            {revoked
-                              ? "已吊销"
-                              : exhausted
-                                ? "已用完"
-                                : expired
-                                  ? "已过期"
-                                  : "可用"}
-                          </span>
-                          <span className="text-ink-2 tabular-nums">
-                            已用 {inv.usedCount} / {inv.maxUses}
-                          </span>
-                          {inv.expiresAt ? (
-                            <span className="text-ink-3 tabular-nums">
-                              截止 {formatDateShort(inv.expiresAt)}
-                            </span>
-                          ) : null}
-                        </div>
-                        {inv.note ? (
-                          <p className="text-[11px] text-ink-3">
-                            备注：{inv.note}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        {usable ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleCopyInviteLink(inv.code)
-                              }
-                              className="btn btn-secondary btn-sm"
-                            >
-                              <Copy className="h-3 w-3" />
-                              复制注册链接
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyInviteId === inv.id}
-                              onClick={() => void handleRevokeInvite(inv.id)}
-                              className="btn btn-danger btn-sm"
-                            >
-                              <Ban className="h-3 w-3" />
-                              吊销
-                            </button>
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Section 4: User Ops & Account Token Credits */}
+          {/* Section 3: User Ops & Account Token Credits */}
           <section
             id="admin-users"
             className="card card-pad scroll-mt-14 space-y-4"
