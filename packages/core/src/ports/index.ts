@@ -5,24 +5,29 @@ import type {
   ContextCompactionResult,
   ContextSummary,
   Conversation,
+  CreditAccount,
+  CreditLedgerEntry,
   IntakeDraft,
   InventoryItem,
   InviteCode,
   ListConversationsQuery,
   ListInventoryQuery,
+  ListShoppingListQuery,
+  LlmUsageLedger,
   MealLog,
   Message,
+  OutboxEvent,
   PendingAction,
   PendingActionStatus,
-  ProviderKind,
   ReceiptImage,
+  ReceiptJob,
+  ReceiptPipelineStage,
   ReceiptSourceType,
   ReceiptStorageStats,
   ReminderChannel,
   ReminderDeliveryStatus,
   ReminderSettings,
   ShoppingListItem,
-  ListShoppingListQuery,
   UserAccount,
   UserProfile,
   UserStatus,
@@ -38,100 +43,69 @@ export interface IdGenerator {
 }
 
 export interface TransactionManager {
-  runInTransaction<T>(fn: () => T): T;
+  runInTransaction<T>(fn: () => Promise<T>): Promise<T>;
 }
 
 export function runInOptionalTx<T>(
   tx: TransactionManager | undefined,
-  fn: () => T,
-): T {
+  fn: () => Promise<T>,
+): Promise<T> {
   return tx ? tx.runInTransaction(fn) : fn();
 }
 
 export interface InventoryRepository {
-  create(item: InventoryItem): InventoryItem;
-  createMany(items: InventoryItem[]): InventoryItem[];
-  findById(id: string): InventoryItem | null;
-  findBySourceDraftId(draftId: string): InventoryItem[];
-  list(query?: ListInventoryQuery): InventoryItem[];
+  create(item: InventoryItem): Promise<InventoryItem>;
+  createMany(items: InventoryItem[]): Promise<InventoryItem[]>;
+  findById(id: string): Promise<InventoryItem | null>;
+  findBySourceDraftId(draftId: string): Promise<InventoryItem[]>;
+  list(query?: ListInventoryQuery): Promise<InventoryItem[]>;
   listExpiring(params: {
     maxExpiresAtIso: string;
     includeExpired: boolean;
     minExpiresAtIso?: string;
     limit: number;
-  }): InventoryItem[];
-  update(item: InventoryItem): InventoryItem;
-  delete(id: string): boolean;
+  }): Promise<InventoryItem[]>;
+  update(item: InventoryItem): Promise<InventoryItem>;
+  delete(id: string): Promise<boolean>;
 }
 
 export interface IntakeDraftRepository {
-  createReceiptImage(image: ReceiptImage): ReceiptImage;
-  findReceiptImageBySha256(sha256: string): ReceiptImage | null;
-  getReceiptStorageStats(): ReceiptStorageStats;
+  createReceiptImage(image: ReceiptImage): Promise<ReceiptImage>;
+  findReceiptImageBySha256(sha256: string): Promise<ReceiptImage | null>;
+  findReceiptImageByObjectKey?(
+    objectKey: string,
+  ): Promise<ReceiptImage | null>;
+  getReceiptStorageStats(): Promise<ReceiptStorageStats>;
   listPurgeableReceiptImages(params: {
     olderThanIso?: string;
     includeFailed: boolean;
     includeCancelled: boolean;
-  }): ReceiptImage[];
-  markReceiptImagePurged(id: string, purgedAt: string): ReceiptImage | null;
-  deleteReceiptImage(id: string): boolean;
-  listOrphanReceiptImages(olderThanIso: string): ReceiptImage[];
-  findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null;
-  findReusableDraftByImageHashes(sha256List: string[]): IntakeDraft | null;
-  createDraft(draft: IntakeDraft): IntakeDraft;
-  findDraftById(id: string): IntakeDraft | null;
-  updateDraft(draft: IntakeDraft): IntakeDraft;
+  }): Promise<ReceiptImage[]>;
+  markReceiptImagePurged(
+    id: string,
+    purgedAt: string,
+  ): Promise<ReceiptImage | null>;
+  deleteReceiptImage(id: string): Promise<boolean>;
+  listOrphanReceiptImages(olderThanIso: string): Promise<ReceiptImage[]>;
+  findLatestDraftByReceiptImageId(
+    receiptImageId: string,
+  ): Promise<IntakeDraft | null>;
+  findReusableDraftByImageHashes(
+    sha256List: string[],
+  ): Promise<IntakeDraft | null>;
+  createDraft(draft: IntakeDraft): Promise<IntakeDraft>;
+  findDraftById(id: string): Promise<IntakeDraft | null>;
+  updateDraft(draft: IntakeDraft): Promise<IntakeDraft>;
 }
 
 export interface ProfileRepository {
-  get(): UserProfile | null;
-  save(profile: UserProfile): UserProfile;
+  get(): Promise<UserProfile | null>;
+  save(profile: UserProfile): Promise<UserProfile>;
 }
 
 export interface AuditRepository {
-  append(event: AuditEvent): AuditEvent;
-  listRecent(limit?: number): AuditEvent[];
-}
-
-export interface SavedImageInfo {
-  relativePath: string;
-  mimeType: "image/jpeg" | "image/png" | "image/webp";
-  sizeBytes: number;
-}
-
-export interface StoredImageFileEntry {
-  relativePath: string;
-  mtimeMs: number;
-  sizeBytes: number;
-}
-
-export interface ImageStore {
-  saveImage(input: {
-    id: string;
-    bytes: Uint8Array;
-    declaredMimeType?: string;
-    createdAt: Date;
-  }): Promise<SavedImageInfo>;
-  purgeImage(relativePath: string): Promise<void>;
-  listStoredImages?(): Promise<StoredImageFileEntry[]>;
-  removeEmptyMonthDirs?(): Promise<number>;
-}
-
-export interface StoredProviderSettings {
-  provider: ProviderKind;
-  baseUrl: string | null;
-  chatModel: string;
-  visionModel: string;
-  apiKey: string | null;
-  visionProvider: ProviderKind | null;
-  visionBaseUrl: string | null;
-  visionApiKey: string | null;
-  updatedAt: string | null;
-}
-
-export interface SecretStore {
-  getProviderSettings(): StoredProviderSettings | null;
-  saveProviderSettings(settings: StoredProviderSettings): void;
+  append(event: AuditEvent): Promise<AuditEvent>;
+  listRecent(limit?: number): Promise<AuditEvent[]>;
 }
 
 export interface StoredWebhookSecrets {
@@ -142,19 +116,21 @@ export interface StoredWebhookSecrets {
 }
 
 export interface WebhookSecretStore {
-  getWebhookSecrets(): StoredWebhookSecrets | null;
-  saveWebhookSecrets(secrets: StoredWebhookSecrets): void;
+  getWebhookSecrets(): Promise<StoredWebhookSecrets | null>;
+  saveWebhookSecrets(secrets: StoredWebhookSecrets): Promise<void>;
 }
 
 export interface ShoppingListRepository {
-  create(item: ShoppingListItem): ShoppingListItem;
-  findById(id: string): ShoppingListItem | null;
-  findPendingByNormalizedName(normalizedName: string): ShoppingListItem | null;
-  findByLinkedDraftId(draftId: string): ShoppingListItem[];
-  list(query?: ListShoppingListQuery): ShoppingListItem[];
-  update(item: ShoppingListItem): ShoppingListItem;
-  delete(id: string): boolean;
-  deletePurchased(): number;
+  create(item: ShoppingListItem): Promise<ShoppingListItem>;
+  findById(id: string): Promise<ShoppingListItem | null>;
+  findPendingByNormalizedName(
+    normalizedName: string,
+  ): Promise<ShoppingListItem | null>;
+  findByLinkedDraftId(draftId: string): Promise<ShoppingListItem[]>;
+  list(query?: ListShoppingListQuery): Promise<ShoppingListItem[]>;
+  update(item: ShoppingListItem): Promise<ShoppingListItem>;
+  delete(id: string): Promise<boolean>;
+  deletePurchased(): Promise<number>;
 }
 
 export interface ReminderDeliveryOutcomePatch {
@@ -168,9 +144,11 @@ export interface ReminderDeliveryOutcomePatch {
 }
 
 export interface ReminderSettingsRepository {
-  get(): ReminderSettings | null;
-  save(settings: ReminderSettings): ReminderSettings;
-  recordDeliveryOutcome(patch: ReminderDeliveryOutcomePatch): ReminderSettings;
+  get(): Promise<ReminderSettings | null>;
+  save(settings: ReminderSettings): Promise<ReminderSettings>;
+  recordDeliveryOutcome(
+    patch: ReminderDeliveryOutcomePatch,
+  ): Promise<ReminderSettings>;
 }
 
 export interface WebhookExpiringItemSummary {
@@ -223,9 +201,11 @@ export interface WebhookCredentialsPatch {
  * Keeps decrypted webhook URLs and Bearer secrets out of `packages/core`.
  */
 export interface ReminderWebhookGateway {
-  getSummary(): WebhookCredentialsSummary;
+  getSummary(): Promise<WebhookCredentialsSummary>;
   validateUrl(url: string): Promise<void>;
-  updateCredentials(patch: WebhookCredentialsPatch): WebhookCredentialsSummary;
+  updateCredentials(
+    patch: WebhookCredentialsPatch,
+  ): Promise<WebhookCredentialsSummary>;
   dispatch(input: {
     channel: ReminderChannel;
     title: string;
@@ -252,38 +232,48 @@ export interface VisionIntakeProvider {
 }
 
 export interface MealLogRepository {
-  create(log: MealLog): MealLog;
-  findById(id: string): MealLog | null;
-  listRecent(params: { sinceIso?: string; limit?: number }): MealLog[];
-  delete(id: string): boolean;
+  create(log: MealLog): Promise<MealLog>;
+  findById(id: string): Promise<MealLog | null>;
+  listRecent(params: { sinceIso?: string; limit?: number }): Promise<MealLog[]>;
+  delete(id: string): Promise<boolean>;
+}
+
+export interface SaveContextSummaryResult {
+  saved: boolean;
+  summary: ContextSummary;
 }
 
 export interface ConversationRepository {
-  createConversation(conversation: Conversation): Conversation;
-  findConversationById(id: string): Conversation | null;
-  listConversations(options?: ListConversationsQuery): Conversation[];
-  updateConversation(conversation: Conversation): Conversation;
-  deleteConversation(id: string): boolean;
-  appendMessage(message: Message): Message;
-  listMessages(conversationId: string): Message[];
+  createConversation(conversation: Conversation): Promise<Conversation>;
+  findConversationById(id: string): Promise<Conversation | null>;
+  listConversations(options?: ListConversationsQuery): Promise<Conversation[]>;
+  updateConversation(conversation: Conversation): Promise<Conversation>;
+  deleteConversation(id: string): Promise<boolean>;
+  appendMessage(message: Message): Promise<Message>;
+  listMessages(conversationId: string): Promise<Message[]>;
   listMessagesAfter(
     conversationId: string,
     afterMessageId: string | null,
-  ): Message[];
-  getWorkingContext(conversationId: string): WorkingContext | null;
-  saveWorkingContext(context: WorkingContext): WorkingContext;
-  getLatestContextSummary(conversationId: string): ContextSummary | null;
-  saveContextSummary(summary: ContextSummary): ContextSummary;
+  ): Promise<Message[]>;
+  getWorkingContext(conversationId: string): Promise<WorkingContext | null>;
+  saveWorkingContext(context: WorkingContext): Promise<WorkingContext>;
+  getLatestContextSummary(
+    conversationId: string,
+  ): Promise<ContextSummary | null>;
+  saveContextSummary(
+    summary: ContextSummary,
+    options?: { expectedPreviousCoveredUntilMessageId?: string | null },
+  ): Promise<SaveContextSummaryResult>;
 }
 
 export interface PendingActionRepository {
-  create(action: PendingAction): PendingAction;
-  findById(id: string): PendingAction | null;
+  create(action: PendingAction): Promise<PendingAction>;
+  findById(id: string): Promise<PendingAction | null>;
   listByConversation(
     conversationId: string,
     status?: PendingActionStatus,
-  ): PendingAction[];
-  update(action: PendingAction): PendingAction;
+  ): Promise<PendingAction[]>;
+  update(action: PendingAction): Promise<PendingAction>;
 }
 
 export interface ContextSummarizer {
@@ -320,7 +310,7 @@ export interface AgentTurnInput {
   tools: AgentToolDefinition[];
   maxToolRounds: number;
   allergens: string[];
-  onEvent?: (event: AgentSseEvent) => void;
+  onEvent?: (event: AgentSseEvent) => Promise<void> | void;
   signal?: AbortSignal;
 }
 
@@ -355,74 +345,268 @@ export interface StoredSessionRecord {
   revokedAt: string | null;
 }
 
-export interface DailyQuotaUsage {
-  userId: string;
-  usageDate: string;
-  chatCount: number;
-  visionCount: number;
-}
-
 export interface ControlRepository {
-  countAdmins(): number;
-  createUser(user: StoredUserRecord): StoredUserRecord;
-  findUserById(id: string): StoredUserRecord | null;
-  findUserByUsername(username: string): StoredUserRecord | null;
-  listUsers(): StoredUserRecord[];
+  countAdmins(): Promise<number>;
+  createUser(user: StoredUserRecord): Promise<StoredUserRecord>;
+  findUserById(id: string): Promise<StoredUserRecord | null>;
+  findUserByUsername(username: string): Promise<StoredUserRecord | null>;
+  listUsers(): Promise<StoredUserRecord[]>;
   updateUser(
     id: string,
     patch: {
       status?: UserStatus;
-      dailyChatQuota?: number;
-      dailyVisionQuota?: number;
       updatedAt: string;
     },
-  ): StoredUserRecord | null;
+  ): Promise<StoredUserRecord | null>;
 
-  createSession(session: StoredSessionRecord): StoredSessionRecord;
-  findSessionByTokenHash(tokenHash: string): StoredSessionRecord | null;
-  revokeSessionByTokenHash(tokenHash: string, revokedAt: string): void;
-  revokeAllSessionsForUser(userId: string, revokedAt: string): void;
-  deleteExpiredSessions(cutoffIso: string): number;
+  createSession(session: StoredSessionRecord): Promise<StoredSessionRecord>;
+  findSessionByTokenHash(tokenHash: string): Promise<StoredSessionRecord | null>;
+  revokeSessionByTokenHash(tokenHash: string, revokedAt: string): Promise<void>;
+  revokeAllSessionsForUser(userId: string, revokedAt: string): Promise<void>;
+  deleteExpiredSessions(cutoffIso: string): Promise<number>;
 
-  createInvite(invite: InviteCode): InviteCode;
-  findInviteByCode(code: string): InviteCode | null;
-  listInvites(): InviteCode[];
-  revokeInvite(id: string, revokedAt: string): InviteCode | null;
-  incrementInviteUsedCount(id: string): InviteCode | null;
+  createInvite(invite: InviteCode): Promise<InviteCode>;
+  findInviteByCode(code: string): Promise<InviteCode | null>;
+  listInvites(): Promise<InviteCode[]>;
+  revokeInvite(id: string, revokedAt: string): Promise<InviteCode | null>;
+  incrementInviteUsedCount(id: string): Promise<InviteCode | null>;
 
-  getDailyQuotaUsage(userId: string, usageDate: string): DailyQuotaUsage;
-  listDailyQuotaUsageByDate(usageDate: string): DailyQuotaUsage[];
-  incrementDailyQuotaUsage(
-    userId: string,
-    usageDate: string,
-    kind: "chat" | "vision",
-  ): DailyQuotaUsage;
-  decrementDailyQuotaUsage(
-    userId: string,
-    usageDate: string,
-    kind: "chat" | "vision",
-  ): DailyQuotaUsage;
+  appendAdminAudit(event: AuditEvent): Promise<AuditEvent>;
+  listRecentAdminAudits(limit?: number): Promise<AuditEvent[]>;
 
-  appendAdminAudit(event: AuditEvent): AuditEvent;
-  listRecentAdminAudits(limit?: number): AuditEvent[];
-
-  listDueReminderUserIds?(nowIso: string): string[];
-  listUsersWithOldReceipts?(olderThanIso: string): string[];
-  listReceiptStorageBytesByUser?(): Map<string, number>;
-  expirePendingActions?(nowIso: string): number;
-  listUsersWithOrphanReceipts?(olderThanIso: string): string[];
-  listActiveReceiptRelativePaths?(): Set<string>;
-  pruneOldRetentionRecords?(params: {
-    cutoffIso: string;
-    cutoffDate: string;
-  }): {
+  listDueReminderUserIds?(nowIso: string): Promise<string[]>;
+  listUsersWithOldReceipts?(olderThanIso: string): Promise<string[]>;
+  listReceiptStorageBytesByUser?(): Promise<Map<string, number>>;
+  expirePendingActions?(nowIso: string): Promise<number>;
+  listUsersWithOrphanReceipts?(olderThanIso: string): Promise<string[]>;
+  listActiveReceiptObjectKeys?(): Promise<Set<string>>;
+  pruneOldRetentionRecords?(params: { cutoffIso: string }): Promise<{
     deletedAudits: number;
     deletedAdminAudits: number;
-    deletedQuotaRows: number;
-  };
+  }>;
 }
 
 export interface PasswordHasher {
   hash(password: string): Promise<string>;
   verify(password: string, storedHash: string): Promise<boolean>;
+}
+
+// ============================================================================
+// Distributed Cloud-Native Infrastructure Ports (v1.0.0)
+// ============================================================================
+
+export interface ObjectStorage {
+  createPresignedUploadUrl(input: {
+    objectKey: string;
+    contentType: "image/jpeg" | "image/png" | "image/webp";
+    maxBytes: number;
+    expiresInSeconds: number;
+  }): Promise<{
+    uploadUrl: string;
+    headers: Record<string, string>;
+    expiresAt: string;
+  }>;
+  headObject(objectKey: string): Promise<{
+    exists: boolean;
+    sizeBytes: number;
+    contentType?: string;
+  }>;
+  getObjectStream(objectKey: string): Promise<ReadableStream<Uint8Array>>;
+  getObjectBytes(objectKey: string, maxBytes?: number): Promise<Uint8Array>;
+  deleteObject(objectKey: string): Promise<void>;
+  listObjects(prefix: string): Promise<
+    Array<{
+      objectKey: string;
+      sizeBytes: number;
+      lastModifiedAt: Date;
+    }>
+  >;
+}
+
+export interface EventBusMessage<T = unknown> {
+  key: string;
+  value: T;
+  headers: Record<string, string>;
+  offset: string;
+  partition: number;
+}
+
+export interface EventBusSubscription {
+  stop(): Promise<void>;
+}
+
+export interface EventBus {
+  publish<T>(
+    topic: string,
+    key: string,
+    payload: T,
+    headers?: Record<string, string>,
+  ): Promise<void>;
+  subscribe<T>(params: {
+    topic: string;
+    groupId: string;
+    handler: (msg: EventBusMessage<T>) => Promise<void>;
+    dlqTopic?: string;
+    maxRetries?: number;
+  }): Promise<EventBusSubscription>;
+}
+
+export type JobQueue = EventBus;
+
+export interface DistributedLockHandle {
+  key: string;
+  ownerToken: string;
+  expiresAtMs: number;
+}
+
+export interface DistributedLock {
+  acquire(key: string, ttlMs: number): Promise<DistributedLockHandle | null>;
+  renew(
+    handle: Pick<DistributedLockHandle, "key" | "ownerToken">,
+    ttlMs: number,
+  ): Promise<boolean>;
+  release(
+    handle: Pick<DistributedLockHandle, "key" | "ownerToken">,
+  ): Promise<boolean>;
+}
+
+export interface RateLimiter {
+  consume(
+    key: string,
+    limit: number,
+    windowMs: number,
+    nowMs?: number,
+  ): Promise<{
+    allowed: boolean;
+    remaining: number;
+    resetAtMs: number;
+  }>;
+}
+
+export type IdempotencyBeginResult =
+  | { status: "acquired" }
+  | { status: "in_flight" }
+  | { status: "conflict" }
+  | { status: "completed"; statusCode: number; bodyJson: string };
+
+export interface IdempotencyStore {
+  begin(
+    scopeKey: string,
+    requestHash: string,
+    ttlSeconds: number,
+  ): Promise<IdempotencyBeginResult>;
+  complete(
+    scopeKey: string,
+    requestHash: string,
+    statusCode: number,
+    bodyJson: string,
+    ttlSeconds: number,
+  ): Promise<void>;
+  abort(scopeKey: string): Promise<void>;
+}
+
+export interface PubSub {
+  publish(channel: string, message: string): Promise<void>;
+  subscribe(
+    channel: string,
+    onMessage: (message: string) => void,
+  ): Promise<() => Promise<void>>;
+}
+
+export interface OutboxRepository {
+  append(
+    event: Omit<
+      OutboxEvent,
+      "publishedAt" | "retryCount" | "nextRetryAt" | "lastError"
+    >,
+  ): Promise<OutboxEvent>;
+  claimPendingBatch(limit: number, nowIso: string): Promise<OutboxEvent[]>;
+  markPublished(id: string, publishedAt: string): Promise<void>;
+  markRetryOrFailed(
+    id: string,
+    error: string,
+    nextRetryAt: string | null,
+  ): Promise<void>;
+}
+
+export interface ReceiptJobRepository {
+  create(job: ReceiptJob): Promise<ReceiptJob>;
+  findById(id: string): Promise<ReceiptJob | null>;
+  claimForProcessing(
+    id: string,
+    updatedAt: string,
+  ): Promise<ReceiptJob | null>;
+  updateProgress(
+    id: string,
+    stage: ReceiptPipelineStage,
+    operator: string,
+    updatedAt: string,
+  ): Promise<void>;
+  markSucceeded(
+    id: string,
+    draftId: string,
+    completedAt: string,
+  ): Promise<ReceiptJob | null>;
+  markFailed(
+    id: string,
+    errorCode: string,
+    errorMessage: string,
+    completedAt: string,
+  ): Promise<ReceiptJob | null>;
+  claimStaleJobs(
+    staleBeforeIso: string,
+    limit: number,
+  ): Promise<ReceiptJob[]>;
+}
+
+export interface CreditRepository {
+  ensureAccount(
+    userId: string,
+    initialCredits: number,
+    nowIso: string,
+  ): Promise<CreditAccount>;
+  getAccount(userId: string): Promise<CreditAccount | null>;
+  listLedger(userId: string, limit?: number): Promise<CreditLedgerEntry[]>;
+  freezeCredits(params: {
+    userId: string;
+    amountCredits: number;
+    referenceType: string;
+    referenceId: string;
+    reason: string;
+    nowIso: string;
+  }): Promise<{ account: CreditAccount; ledgerEntry: CreditLedgerEntry }>;
+  settleCredits(params: {
+    userId: string;
+    frozenAmountCredits: number;
+    actualAmountCredits: number;
+    referenceType: string;
+    referenceId: string;
+    reason: string;
+    nowIso: string;
+  }): Promise<{ account: CreditAccount; ledgerEntry: CreditLedgerEntry }>;
+  refundFrozenCredits(params: {
+    userId: string;
+    frozenAmountCredits: number;
+    referenceType: string;
+    referenceId: string;
+    reason: string;
+    nowIso: string;
+  }): Promise<{ account: CreditAccount; ledgerEntry: CreditLedgerEntry }>;
+  adjustCredits(params: {
+    userId: string;
+    deltaCredits: number;
+    reason: string;
+    adminUserId: string;
+    nowIso: string;
+  }): Promise<{ account: CreditAccount; ledgerEntry: CreditLedgerEntry }>;
+  sumTotalConsumedCredits(): Promise<number>;
+}
+
+export interface LlmUsageLedgerRepository {
+  record(entry: LlmUsageLedger): Promise<LlmUsageLedger>;
+  sumCreditsByCorrelationId(correlationId: string): Promise<number>;
+}
+
+export interface LogSink {
+  write(entry: Record<string, unknown>): Promise<void> | void;
 }

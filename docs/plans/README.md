@@ -35,6 +35,7 @@
 | **v0.5.3–v0.5.5** | 视觉低思考收敛、对话渲染体验与低 TTFT 上下文优化 | 落地 ADR 0027–0030：跨厂商通用视觉低思考与 `16384` 输出上限（对话 `16384` / 摘要 `2048`）、前端 Streamdown 流式渲染与折叠式工具活动条（流式结束后展示新 `PendingAction` 卡片）、L1 去工程化提示词、尾部动态在库清单注入与工具收敛优先并行策略 | 未走计划，直接实现 | 全量单测、E2E 与前端构建回归全绿 | DONE |
 | **v0.5.6** | 对话后台解耦运行、断线续流与非阻塞切换体验 | 落地 ADR 0031：服务端 `ConversationRunManager` 解耦推理与 SSE 连接、按序号断线续流（`/stream`）、显式取消（`/cancel`）与单用户并发上限（3），前端按 `conversationId` 维护全局流状态并解除切 Tab / 切会话 / 刷新中断 | 016 | 新增后端断线续流与浏览器非阻塞切换 E2E 及 `pnpm verify:all` 全绿 | DONE |
 | **v0.6.0** | 三段式小票算子管线引擎、纠错闭环与离线黄金评测集 | 落地 ADR 0032–0033：在 `packages/core` 建立标准 `ReceiptPipeline` + `ReceiptOperator` 三段式引擎（前置去重/质量门禁/缓存复用 + 条目级容错抽取 + 7 个确定性后置清洗富化算子）、算子级可观测报告、`confirmDraft` 用户纠错 Diff 闭环与 `pnpm eval:receipt-pipeline` 离线黄金评测门禁 | 017 | 离线黄金评测集（≥ 25 Case）全部门槛通过、新增管线与纠错闭环 E2E 及 `pnpm verify:all` 全绿 | DONE |
+| **M12（v1.0.0）** | 云原生分布式多服务架构重构 | 落地 ADR 0034–0041：全面异步化核心端口并移除 SQLite 与 `packages/fakes`；接入 PostgreSQL（`FORCE RLS` + 双角色 + 预装 `pgvector`/FTS）、MinIO（同域反代预签名直传）、Kafka（KRaft 事件总线/队列/DLQ）与 Redis（锁/Lua 限流/幂等/PubSub）；拆分无状态 Core API、独立 `worker-agent`/`worker-receipt`/`worker-async`/CronJob 与独立无状态 `llm-gateway`（账号 Token 额度账本）；交付多目标 Docker 与 K8s Kustomize + CPU/Memory HPA 及真实容器多副本 E2E 闭环 | 018, 019, 020, 021, 022 | 多副本 API 强杀不断流、预签名直传零二进制穿透、PG RLS 强隔离、Gateway 熔断降级与账本结算、Outbox/CronJob 防重入、Kustomize 清单与全量真实容器/Playwright E2E 全绿 | IN PROGRESS |
 
 ## 计划总表
 
@@ -57,3 +58,8 @@
 | [015](015-consistent-backup-restore-orphan-cleanup-and-legacy-migration.md) | 落地一致性热备恢复、孤儿原图/配额治理与 v0.4 遗留数据清理脚本 | M11 | M | ADR 0024, plan 013, plan 014 | DONE |
 | [016](016-detached-conversation-runs-and-non-blocking-chat-navigation.md) | 落地对话后台解耦运行、SSE 断线续流与非阻塞切换体验 | v0.5.6 | M | ADR 0031, ADR 0008–0010 | DONE |
 | [017](017-operator-based-receipt-pipeline-and-offline-eval.md) | 落地三段式小票算子管线引擎、可观测纠错闭环与离线黄金评测集 | v0.6.0 | L | ADR 0032, ADR 0033, ADR 0003, ADR 0018, ADR 0019 | DONE |
+| [018](018-async-core-ports-and-distributed-contracts.md) | 完成核心端口异步化、v1 分布式契约扩展与单进程遗留清理 | M12（v1.0.0） | L | 基线 1.0.0, ADR 0034–0041 | DONE |
+| [019](019-postgres-rls-minio-redis-kafka-adapters.md) | 落地 PostgreSQL（RLS）、MinIO、Kafka 与 Redis 基础设施适配器及容器集成测试 | M12（v1.0.0） | L | plan 018, ADR 0034–0036, ADR 0041 | TODO |
+| [020](020-stateless-llm-gateway-and-account-token-credits.md) | 落地独立无状态 LLM Gateway、账号 Token 额度账本与 Mock LLM 测试服 | M12（v1.0.0） | M | plan 018, plan 019, ADR 0038, ADR 0039, ADR 0041 | TODO |
+| [021](021-stateless-api-workers-cronjob-and-web-async-ui.md) | 拆解无状态 Core API、三大独立异步 Worker、CronJob 与前端异步交互 | M12（v1.0.0） | L | plan 018–020, ADR 0035–0037, ADR 0039, ADR 0040 | TODO |
+| [022](022-docker-kustomize-hpa-specs-and-full-e2e-verification.md) | 交付多服务 Docker、Kubernetes（Kustomize + HPA）编排与 v1.0.0 全量文档/E2E 闭环 | M12（v1.0.0） | M | plan 018–021, ADR 0040, ADR 0041 | TODO |

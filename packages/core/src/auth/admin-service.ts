@@ -7,38 +7,38 @@ import {
   type AdminUserSummary,
   type CreateInviteInput,
   type InviteCode,
-  type ProviderSettingsView,
-  type UpdateProviderSettingsInput,
   type UserAccount,
 } from "@agent-meal/protocol";
-import {
-  MS_PER_DAY,
-  resolveSafeTimezone,
-  toDateKeyInTimezone,
-} from "../date-utils.js";
+import { MS_PER_DAY } from "../date-utils.js";
 import { AppError } from "../errors.js";
 import type {
   Clock,
   ControlRepository,
+  CreditRepository,
   IdGenerator,
   TransactionManager,
 } from "../ports/index.js";
 import { redact } from "../security/redact.js";
-import type { ProviderSettingsService } from "../settings/provider-settings-service.js";
+
+export interface AdminServiceOptions {
+  onUserDisabled?: (userId: string) => Promise<void> | void;
+  isLlmGatewayConfigured?: () => Promise<boolean> | boolean;
+}
 
 export class AdminService {
-  private readonly timeZone: string;
+  private readonly onUserDisabled?: (userId: string) => Promise<void> | void;
+  private readonly isLlmGatewayConfigured?: () => Promise<boolean> | boolean;
 
   constructor(
     private readonly control: ControlRepository,
     private readonly tx: TransactionManager,
-    private readonly sharedProviderSettings: ProviderSettingsService,
+    private readonly creditRepo: CreditRepository,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
-    private readonly onUserDisabled?: (userId: string) => void,
-    timeZone?: string,
+    options?: AdminServiceOptions,
   ) {
-    this.timeZone = resolveSafeTimezone(timeZone).timeZone;
+    this.onUserDisabled = options?.onUserDisabled;
+    this.isLlmGatewayConfigured = options?.isLlmGatewayConfigured;
   }
 
   private assertAdmin(actor: UserAccount): void {
@@ -51,18 +51,20 @@ export class AdminService {
     }
   }
 
-  getOverview(actor: UserAccount): AdminOverview {
+  async getOverview(actor: UserAccount): Promise<AdminOverview> {
     this.assertAdmin(actor);
     const now = this.clock.now();
     const nowMs = now.getTime();
-    const today = toDateKeyInTimezone(now, this.timeZone);
 
-    const users = this.control.listUsers();
-    const invites = this.control.listInvites();
-    const usages = this.control.listDailyQuotaUsageByDate(today);
+    const [users, invites, storageByUser, totalCreditsConsumed] =
+      await Promise.all([
+        this.control.listUsers(),
+        this.control.listInvites(),
+        this.control.listReceiptStorageBytesByUser?.() ??
+          Promise.resolve(new Map<string, number>()),
+        this.creditRepo.sumTotalConsumedCredits(),
+      ]);
 
-    const storageByUser =
-      this.control.listReceiptStorageBytesByUser?.() ?? new Map<string, number>();
     let totalStorageBytes = 0;
     for (const user of users) {
       totalStorageBytes += storageByUser.get(user.id) ?? 0;
@@ -75,27 +77,24 @@ export class AdminService {
         (!inv.expiresAt || Date.parse(inv.expiresAt) > nowMs),
     ).length;
 
-    let todaySharedChatUsed = 0;
-    let todaySharedVisionUsed = 0;
-    for (const u of usages) {
-      todaySharedChatUsed += u.chatCount;
-      todaySharedVisionUsed += u.visionCount;
-    }
-
-    const sharedView = this.sharedProviderSettings.getView();
+    const llmGatewayConfigured = this.isLlmGatewayConfigured
+      ? await this.isLlmGatewayConfigured()
+      : false;
 
     return {
       totalUsers: users.length,
       activeUsers: users.filter((u) => u.status === "active").length,
       activeInvites,
       totalStorageBytes,
-      todaySharedChatUsed,
-      todaySharedVisionUsed,
-      sharedProviderConfigured: sharedView.apiKeyConfigured,
+      totalCreditsConsumed,
+      llmGatewayConfigured,
     };
   }
 
-  createInvite(actor: UserAccount, rawInput: CreateInviteInput): InviteCode {
+  async createInvite(
+    actor: UserAccount,
+    rawInput: CreateInviteInput,
+  ): Promise<InviteCode> {
     this.assertAdmin(actor);
     const input = CreateInviteInputSchema.parse(rawInput);
     const now = this.clock.now();
@@ -107,8 +106,8 @@ export class AdminService {
 
     const code = `INV-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
 
-    return this.tx.runInTransaction(() => {
-      const created = this.control.createInvite({
+    return this.tx.runInTransaction(async () => {
+      const created = await this.control.createInvite({
         id: this.ids.nextId("inv"),
         code,
         createdByUserId: actor.id,
@@ -120,7 +119,7 @@ export class AdminService {
         createdAt: nowIso,
       });
 
-      this.control.appendAdminAudit({
+      await this.control.appendAdminAudit({
         id: this.ids.nextId("aaud"),
         eventType: "admin.invite_created",
         actor: "user",
@@ -138,16 +137,19 @@ export class AdminService {
     });
   }
 
-  listInvites(actor: UserAccount): InviteCode[] {
+  async listInvites(actor: UserAccount): Promise<InviteCode[]> {
     this.assertAdmin(actor);
     return this.control.listInvites();
   }
 
-  revokeInvite(actor: UserAccount, inviteId: string): InviteCode {
+  async revokeInvite(
+    actor: UserAccount,
+    inviteId: string,
+  ): Promise<InviteCode> {
     this.assertAdmin(actor);
     const nowIso = this.clock.now().toISOString();
-    return this.tx.runInTransaction(() => {
-      const updated = this.control.revokeInvite(inviteId, nowIso);
+    return this.tx.runInTransaction(async () => {
+      const updated = await this.control.revokeInvite(inviteId, nowIso);
       if (!updated) {
         throw new AppError({
           code: "NOT_FOUND",
@@ -156,7 +158,7 @@ export class AdminService {
         });
       }
 
-      this.control.appendAdminAudit({
+      await this.control.appendAdminAudit({
         id: this.ids.nextId("aaud"),
         eventType: "admin.invite_revoked",
         actor: "user",
@@ -169,41 +171,39 @@ export class AdminService {
     });
   }
 
-  listUsers(actor: UserAccount): AdminUserSummary[] {
+  async listUsers(actor: UserAccount): Promise<AdminUserSummary[]> {
     this.assertAdmin(actor);
-    const today = toDateKeyInTimezone(this.clock.now(), this.timeZone);
-    const usageMap = new Map(
-      this.control
-        .listDailyQuotaUsageByDate(today)
-        .map((u) => [u.userId, u]),
+    const [users, storageByUser] = await Promise.all([
+      this.control.listUsers(),
+      this.control.listReceiptStorageBytesByUser?.() ??
+        Promise.resolve(new Map<string, number>()),
+    ]);
+
+    const accounts = await Promise.all(
+      users.map((user) => this.creditRepo.getAccount(user.id)),
     );
 
-    const storageByUser =
-      this.control.listReceiptStorageBytesByUser?.() ?? new Map<string, number>();
-
-    return this.control.listUsers().map((user) => {
-      const usage = usageMap.get(user.id);
+    return users.map((user, idx) => {
+      const account = accounts[idx];
       return {
         id: user.id,
         username: user.username,
         role: user.role,
         status: user.status,
-        dailyChatQuota: user.dailyChatQuota,
-        dailyVisionQuota: user.dailyVisionQuota,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
         storageBytes: storageByUser.get(user.id) ?? 0,
-        todayChatUsed: usage?.chatCount ?? 0,
-        todayVisionUsed: usage?.visionCount ?? 0,
+        balanceCredits: account?.balanceCredits ?? 0,
+        frozenCredits: account?.frozenCredits ?? 0,
       };
     });
   }
 
-  updateUser(
+  async updateUser(
     actor: UserAccount,
     targetUserId: string,
     rawPatch: AdminUpdateUserInput,
-  ): AdminUserSummary {
+  ): Promise<AdminUserSummary> {
     this.assertAdmin(actor);
     const patch = AdminUpdateUserInputSchema.parse(rawPatch);
 
@@ -216,11 +216,9 @@ export class AdminService {
     }
 
     const nowIso = this.clock.now().toISOString();
-    const updated = this.tx.runInTransaction(() => {
-      const next = this.control.updateUser(targetUserId, {
+    const updated = await this.tx.runInTransaction(async () => {
+      const next = await this.control.updateUser(targetUserId, {
         status: patch.status,
-        dailyChatQuota: patch.dailyChatQuota,
-        dailyVisionQuota: patch.dailyVisionQuota,
         updatedAt: nowIso,
       });
       if (!next) {
@@ -232,10 +230,10 @@ export class AdminService {
       }
 
       if (patch.status === "disabled") {
-        this.control.revokeAllSessionsForUser(targetUserId, nowIso);
+        await this.control.revokeAllSessionsForUser(targetUserId, nowIso);
       }
 
-      this.control.appendAdminAudit({
+      await this.control.appendAdminAudit({
         id: this.ids.nextId("aaud"),
         eventType: "admin.user_updated",
         actor: "user",
@@ -244,8 +242,6 @@ export class AdminService {
         payload: redact({
           adminId: actor.id,
           status: next.status,
-          dailyChatQuota: next.dailyChatQuota,
-          dailyVisionQuota: next.dailyVisionQuota,
         }),
         createdAt: nowIso,
       });
@@ -254,39 +250,25 @@ export class AdminService {
     });
 
     if (patch.status === "disabled") {
-      this.onUserDisabled?.(targetUserId);
+      await this.onUserDisabled?.(targetUserId);
     }
 
-    const today = toDateKeyInTimezone(this.clock.now(), this.timeZone);
-    const usage = this.control.getDailyQuotaUsage(updated.id, today);
-    const storageByUser =
-      this.control.listReceiptStorageBytesByUser?.() ?? new Map<string, number>();
+    const [account, storageByUser] = await Promise.all([
+      this.creditRepo.getAccount(updated.id),
+      this.control.listReceiptStorageBytesByUser?.() ??
+        Promise.resolve(new Map<string, number>()),
+    ]);
 
     return {
       id: updated.id,
       username: updated.username,
       role: updated.role,
       status: updated.status,
-      dailyChatQuota: updated.dailyChatQuota,
-      dailyVisionQuota: updated.dailyVisionQuota,
       createdAt: updated.createdAt,
       updatedAt: updated.updatedAt,
       storageBytes: storageByUser.get(updated.id) ?? 0,
-      todayChatUsed: usage.chatCount,
-      todayVisionUsed: usage.visionCount,
+      balanceCredits: account?.balanceCredits ?? 0,
+      frozenCredits: account?.frozenCredits ?? 0,
     };
-  }
-
-  getSharedProviderSettings(actor: UserAccount): ProviderSettingsView {
-    this.assertAdmin(actor);
-    return this.sharedProviderSettings.getView();
-  }
-
-  updateSharedProviderSettings(
-    actor: UserAccount,
-    rawInput: UpdateProviderSettingsInput,
-  ): ProviderSettingsView {
-    this.assertAdmin(actor);
-    return this.sharedProviderSettings.update(rawInput);
   }
 }

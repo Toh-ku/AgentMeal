@@ -35,13 +35,13 @@ export class ShoppingListService {
     private readonly tx?: TransactionManager,
   ) {}
 
-  list(rawQuery?: ListShoppingListQuery): ShoppingListItem[] {
+  async list(rawQuery?: ListShoppingListQuery): Promise<ShoppingListItem[]> {
     const query = rawQuery ? ListShoppingListQuerySchema.parse(rawQuery) : {};
     return this.repo.list(query);
   }
 
-  getById(id: string): ShoppingListItem {
-    const found = this.repo.findById(id);
+  async getById(id: string): Promise<ShoppingListItem> {
+    const found = await this.repo.findById(id);
     if (!found) {
       throw new AppError({
         code: "NOT_FOUND",
@@ -52,25 +52,25 @@ export class ShoppingListService {
     return found;
   }
 
-  findByLinkedDraftId(draftId: string): ShoppingListItem[] {
+  async findByLinkedDraftId(draftId: string): Promise<ShoppingListItem[]> {
     return this.repo.findByLinkedDraftId(draftId);
   }
 
-  add(
+  async add(
     rawInput: CreateShoppingListItemInput,
     actor: "user" | "agent" = "user",
-  ): { item: ShoppingListItem; merged: boolean } {
+  ): Promise<{ item: ShoppingListItem; merged: boolean }> {
     const input = CreateShoppingListItemInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
     const normalizedName =
       normalizeIngredientName(input.name) || input.name.trim().toLowerCase();
 
-    return runInOptionalTx(this.tx, () => {
+    return runInOptionalTx(this.tx, async () => {
       const existingPending =
-        this.repo.findPendingByNormalizedName(normalizedName);
+        await this.repo.findPendingByNormalizedName(normalizedName);
 
       if (existingPending) {
-        const mergedItem = this.repo.update({
+        const mergedItem = await this.repo.update({
           ...existingPending,
           quantity: input.quantity ?? existingPending.quantity,
           unit: input.unit ?? existingPending.unit,
@@ -82,7 +82,7 @@ export class ShoppingListService {
           updatedAt: nowIso,
         });
 
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "shopping_list.merged",
           actor,
@@ -99,7 +99,7 @@ export class ShoppingListService {
         return { item: mergedItem, merged: true };
       }
 
-      const created = this.repo.create({
+      const created = await this.repo.create({
         id: this.ids.nextId("shop"),
         name: input.name,
         normalizedName,
@@ -115,7 +115,7 @@ export class ShoppingListService {
         purchasedAt: null,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "shopping_list.created",
         actor,
@@ -135,7 +135,7 @@ export class ShoppingListService {
     });
   }
 
-  addMany(
+  async addMany(
     entries: Array<{
       name: string;
       category?: string;
@@ -145,30 +145,37 @@ export class ShoppingListService {
     }>,
     source: ShoppingListSource,
     actor: "user" | "agent" = "user",
-  ): Array<{ item: ShoppingListItem; merged: boolean }> {
-    return runInOptionalTx(this.tx, () =>
-      entries.map((entry) =>
-        this.add(
-          {
-            name: entry.name,
-            category: entry.category ?? "other",
-            quantity: entry.quantity ?? null,
-            unit: entry.unit ?? null,
-            source,
-            notes: entry.notes ?? null,
-          },
-          actor,
-        ),
-      ),
-    );
+  ): Promise<Array<{ item: ShoppingListItem; merged: boolean }>> {
+    return runInOptionalTx(this.tx, async () => {
+      const results: Array<{ item: ShoppingListItem; merged: boolean }> = [];
+      for (const entry of entries) {
+        results.push(
+          await this.add(
+            {
+              name: entry.name,
+              category: entry.category ?? "other",
+              quantity: entry.quantity ?? null,
+              unit: entry.unit ?? null,
+              source,
+              notes: entry.notes ?? null,
+            },
+            actor,
+          ),
+        );
+      }
+      return results;
+    });
   }
 
-  update(id: string, rawInput: UpdateShoppingListItemInput): ShoppingListItem {
+  async update(
+    id: string,
+    rawInput: UpdateShoppingListItemInput,
+  ): Promise<ShoppingListItem> {
     const input = UpdateShoppingListItemInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
 
-    return runInOptionalTx(this.tx, () => {
-      const existing = this.getById(id);
+    return runInOptionalTx(this.tx, async () => {
+      const existing = await this.getById(id);
       const nextName = input.name ?? existing.name;
       const nextNormalized =
         input.name !== undefined
@@ -186,7 +193,7 @@ export class ShoppingListService {
         nextLinkedDraftId = null;
       }
 
-      const updated = this.repo.update({
+      const updated = await this.repo.update({
         ...existing,
         name: nextName,
         normalizedName: nextNormalized,
@@ -201,7 +208,7 @@ export class ShoppingListService {
         updatedAt: nowIso,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "shopping_list.updated",
         actor: "user",
@@ -219,11 +226,11 @@ export class ShoppingListService {
     });
   }
 
-  remove(id: string): void {
-    runInOptionalTx(this.tx, () => {
-      const existing = this.getById(id);
-      this.repo.delete(id);
-      this.audit.append({
+  async remove(id: string): Promise<void> {
+    await runInOptionalTx(this.tx, async () => {
+      const existing = await this.getById(id);
+      await this.repo.delete(id);
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "shopping_list.deleted",
         actor: "user",
@@ -235,11 +242,11 @@ export class ShoppingListService {
     });
   }
 
-  clearPurchased(): ClearPurchasedShoppingListOutput {
-    return runInOptionalTx(this.tx, () => {
-      const deletedCount = this.repo.deletePurchased();
+  async clearPurchased(): Promise<ClearPurchasedShoppingListOutput> {
+    return runInOptionalTx(this.tx, async () => {
+      const deletedCount = await this.repo.deletePurchased();
       if (deletedCount > 0) {
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "shopping_list.cleared_purchased",
           actor: "user",
@@ -255,18 +262,18 @@ export class ShoppingListService {
 
   /**
    * Reconciles pending shopping list items against confirmed receipt item names.
-   * Caller must invoke inside the same SQLite transaction as draft confirmation.
+   * Caller must invoke inside the same transaction as draft confirmation.
    */
-  reconcileWithReceiptItems(
+  async reconcileWithReceiptItems(
     draftId: string,
     confirmedItemNames: string[],
     nowIso: string,
-  ): ShoppingListItem[] {
+  ): Promise<ShoppingListItem[]> {
     if (confirmedItemNames.length === 0) {
       return [];
     }
 
-    const pendingItems = this.repo.list({ status: "pending" });
+    const pendingItems = await this.repo.list({ status: "pending" });
     if (pendingItems.length === 0) {
       return [];
     }
@@ -278,7 +285,7 @@ export class ShoppingListService {
       );
       if (!matched) continue;
 
-      const updated = this.repo.update({
+      const updated = await this.repo.update({
         ...shopItem,
         status: "purchased",
         linkedDraftId: draftId,
@@ -289,7 +296,7 @@ export class ShoppingListService {
     }
 
     if (reconciled.length > 0) {
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "shopping_list.reconciled",
         actor: "system",

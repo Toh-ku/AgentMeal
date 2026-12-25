@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import {
   ConfirmIntakeDraftInputSchema,
+  MAX_RECEIPT_IMAGE_BYTES,
   MAX_RECEIPT_IMAGES_PER_DRAFT,
   PurgeReceiptsInputSchema,
   type ConfirmIntakeDraftInput,
@@ -11,6 +12,7 @@ import {
   type PurgeReceiptsInput,
   type PurgeReceiptsOutput,
   type ReceiptImage,
+  type ReceiptJobProgressEvent,
   type ReceiptSourceType,
   type ReceiptStorageStats,
 } from "@agent-meal/protocol";
@@ -25,9 +27,9 @@ import type {
   AuditRepository,
   Clock,
   IdGenerator,
-  ImageStore,
   IntakeDraftRepository,
   InventoryRepository,
+  ObjectStorage,
   ProfileRepository,
   TransactionManager,
   VisionIntakeProvider,
@@ -36,6 +38,7 @@ import { redact, redactString } from "../security/redact.js";
 import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 import { computeDraftCorrectionDiff } from "./correction-diff.js";
 import { createDefaultReceiptPipeline } from "./pipeline/default-pipeline.js";
+import { detectImageMimeFromMagicBytes } from "./pipeline/image-header.js";
 import type { ReceiptPipelineRunner } from "./pipeline/runner.js";
 
 const MS_PER_HOUR = 60 * 60 * 1000;
@@ -48,13 +51,18 @@ export interface IntakeServiceOptions {
 }
 
 interface ImageToPersist {
+  objectKey: string;
   bytes: Uint8Array;
-  declaredMimeType?: string;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
   sha256: string;
 }
 
 function deduplicateIncomingImages(
-  images: ReadonlyArray<{ bytes: Uint8Array; declaredMimeType?: string }>,
+  images: ReadonlyArray<{
+    objectKey: string;
+    bytes: Uint8Array;
+    mimeType: "image/jpeg" | "image/png" | "image/webp";
+  }>,
 ): ImageToPersist[] {
   const seen = new Set<string>();
   const unique: ImageToPersist[] = [];
@@ -65,8 +73,9 @@ function deduplicateIncomingImages(
     }
     seen.add(sha256);
     unique.push({
+      objectKey: img.objectKey,
       bytes: img.bytes,
-      declaredMimeType: img.declaredMimeType,
+      mimeType: img.mimeType,
       sha256,
     });
   }
@@ -83,7 +92,7 @@ export class IntakeService {
     private readonly inventory: InventoryRepository,
     private readonly audit: AuditRepository,
     private readonly tx: TransactionManager,
-    private readonly imageStore: ImageStore,
+    private readonly objectStorage: ObjectStorage,
     private readonly visionProvider: VisionIntakeProvider,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
@@ -100,66 +109,38 @@ export class IntakeService {
       options?.pipelineRunner ?? createDefaultReceiptPipeline();
   }
 
-  private async saveReceiptImagesWithRollback(
+  private async persistReceiptImages(
     images: ReadonlyArray<ImageToPersist>,
     sourceType: ReceiptSourceType,
-    now: Date,
     nowIso: string,
   ): Promise<ReceiptImage[]> {
-    const savedReceiptImages: ReceiptImage[] = [];
-    const savedRelativePaths: string[] = [];
-
-    try {
-      for (const item of images) {
-        const imageId = this.ids.nextId("img");
-        const saved = await this.imageStore.saveImage({
-          id: imageId,
-          bytes: item.bytes,
-          declaredMimeType: item.declaredMimeType,
-          createdAt: now,
-        });
-        savedRelativePaths.push(saved.relativePath);
-
-        const receiptImage: ReceiptImage = this.drafts.createReceiptImage({
-          id: imageId,
-          sha256: item.sha256,
-          sourceType,
-          mimeType: saved.mimeType,
-          sizeBytes: saved.sizeBytes,
-          relativePath: saved.relativePath,
-          createdAt: nowIso,
-          purgedAt: null,
-        });
-        savedReceiptImages.push(receiptImage);
-      }
-    } catch (err) {
-      for (const img of savedReceiptImages) {
-        try {
-          this.drafts.deleteReceiptImage(img.id);
-        } catch {
-          // Best-effort rollback of partial receipt_images rows
-        }
-      }
-      for (const relPath of savedRelativePaths) {
-        try {
-          await this.imageStore.purgeImage(relPath);
-        } catch {
-          // Best-effort rollback of partial disk files
-        }
-      }
-      throw err;
+    const saved: ReceiptImage[] = [];
+    for (const item of images) {
+      const imageId = this.ids.nextId("img");
+      const record = await this.drafts.createReceiptImage({
+        id: imageId,
+        sha256: item.sha256,
+        sourceType,
+        mimeType: item.mimeType,
+        sizeBytes: item.bytes.byteLength,
+        objectKey: item.objectKey,
+        createdAt: nowIso,
+        purgedAt: null,
+      });
+      saved.push(record);
     }
-
-    return savedReceiptImages;
+    return saved;
   }
 
-  private findDuplicateDraftHint(
+  private async findDuplicateDraftHint(
     images: ReadonlyArray<ImageToPersist>,
-  ): string | null {
+  ): Promise<string | null> {
     for (const img of images) {
-      const existingImage = this.drafts.findReceiptImageBySha256(img.sha256);
+      const existingImage = await this.drafts.findReceiptImageBySha256(
+        img.sha256,
+      );
       if (!existingImage) continue;
-      const duplicateDraft = this.drafts.findLatestDraftByReceiptImageId(
+      const duplicateDraft = await this.drafts.findLatestDraftByReceiptImageId(
         existingImage.id,
       );
       if (duplicateDraft) {
@@ -169,22 +150,21 @@ export class IntakeService {
     return null;
   }
 
-  async createDraftFromImages(params: {
-    images: Array<{
-      bytes: Uint8Array;
-      declaredMimeType?: string;
-    }>;
+  async createDraftFromObjectKeys(params: {
+    objectKeys: string[];
     sourceType: ReceiptSourceType;
+    jobId?: string;
     signal?: AbortSignal;
+    onProgress?: (event: ReceiptJobProgressEvent) => Promise<void> | void;
   }): Promise<IntakeDraft> {
-    if (params.images.length === 0) {
+    if (params.objectKeys.length === 0) {
       throw new AppError({
         code: "VALIDATION_ERROR",
         message: "至少需要上传 1 张小票或订单截图。",
         statusCode: 400,
       });
     }
-    if (params.images.length > MAX_RECEIPT_IMAGES_PER_DRAFT) {
+    if (params.objectKeys.length > MAX_RECEIPT_IMAGES_PER_DRAFT) {
       throw new AppError({
         code: "VALIDATION_ERROR",
         message: `单次最多合并 ${MAX_RECEIPT_IMAGES_PER_DRAFT} 张图片，请分批上传。`,
@@ -192,12 +172,34 @@ export class IntakeService {
       });
     }
 
-    const uniqueIncoming = deduplicateIncomingImages(params.images);
+    const loadedImages: Array<{
+      objectKey: string;
+      bytes: Uint8Array;
+      mimeType: "image/jpeg" | "image/png" | "image/webp";
+    }> = [];
+
+    for (const objectKey of params.objectKeys) {
+      const bytes = await this.objectStorage.getObjectBytes(
+        objectKey,
+        MAX_RECEIPT_IMAGE_BYTES,
+      );
+      const mimeType = detectImageMimeFromMagicBytes(bytes);
+      if (!mimeType) {
+        throw new AppError({
+          code: "UNSUPPORTED_MEDIA_TYPE",
+          message: "不支持的图片格式或文件已损坏，仅支持 JPEG、PNG、WebP。",
+          statusCode: 415,
+        });
+      }
+      loadedImages.push({ objectKey, bytes, mimeType });
+    }
+
+    const uniqueIncoming = deduplicateIncomingImages(loadedImages);
     const incomingUniqueBytes = uniqueIncoming.reduce(
       (sum, img) => sum + img.bytes.byteLength,
       0,
     );
-    const currentStorage = this.drafts.getReceiptStorageStats();
+    const currentStorage = await this.drafts.getReceiptStorageStats();
     if (
       currentStorage.unpurgedBytes + incomingUniqueBytes >
       this.maxUserReceiptBytes
@@ -222,21 +224,27 @@ export class IntakeService {
     let pipelineResult;
     try {
       pipelineResult = await this.pipelineRunner.run({
-        images: params.images,
+        images: loadedImages.map((img) => ({
+          bytes: img.bytes,
+          declaredMimeType: img.mimeType,
+        })),
         sourceType: params.sourceType,
+        jobId: params.jobId,
         nowIso,
         signal: params.signal,
+        onProgress: params.onProgress,
         drafts: this.drafts,
         profileRepo: this.profileRepo,
         visionProvider: this.visionProvider,
         clock: this.clock,
       });
     } catch (err) {
-      // Pre-process validation/quota errors fail fast without touching disk or creating a failed draft
+      // Pre-process validation/quota errors fail fast without creating a failed draft
       if (
         err instanceof AppError &&
         (err.code === "VALIDATION_ERROR" ||
           err.code === "PAYLOAD_TOO_LARGE" ||
+          err.code === "UNSUPPORTED_MEDIA_TYPE" ||
           err.code === "PATH_TRAVERSAL_BLOCKED")
       ) {
         throw err;
@@ -249,20 +257,19 @@ export class IntakeService {
       const isSchemaFailure = /结构校验失败|items/i.test(rawMessage);
       const summary = redactString(rawMessage).slice(0, 450);
 
-      // Look up duplicate hint before inserting new receipt_images rows
-      const duplicateDraftId = this.findDuplicateDraftHint(uniqueIncoming);
-      const savedReceiptImages = await this.saveReceiptImagesWithRollback(
-        uniqueIncoming,
-        params.sourceType,
-        now,
-        nowIso,
-      );
-      const primaryImage = savedReceiptImages[0]!;
-      const receiptImageIds = savedReceiptImages.map((img) => img.id);
+      const duplicateDraftId = await this.findDuplicateDraftHint(uniqueIncoming);
       const draftId = this.ids.nextId("draft");
 
-      this.tx.runInTransaction(() => {
-        this.drafts.createDraft({
+      await this.tx.runInTransaction(async () => {
+        const savedReceiptImages = await this.persistReceiptImages(
+          uniqueIncoming,
+          params.sourceType,
+          nowIso,
+        );
+        const primaryImage = savedReceiptImages[0]!;
+        const receiptImageIds = savedReceiptImages.map((img) => img.id);
+
+        await this.drafts.createDraft({
           id: draftId,
           receiptImageId: primaryImage.id,
           receiptImageIds,
@@ -277,7 +284,7 @@ export class IntakeService {
           updatedAt: nowIso,
           confirmedAt: null,
         });
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "intake_draft.failed",
           actor: "system",
@@ -309,25 +316,24 @@ export class IntakeService {
       });
     }
 
-    const imagesToSave: ImageToPersist[] = pipelineResult.images.map((img) => ({
-      bytes: img.bytes,
-      declaredMimeType: img.declaredMimeType,
-      sha256:
-        img.sha256 ||
-        crypto.createHash("sha256").update(img.bytes).digest("hex"),
-    }));
+    const imagesToSave: ImageToPersist[] = pipelineResult.images.map((img) => {
+      const source = loadedImages[img.index];
+      const mimeType =
+        img.mimeType ??
+        source?.mimeType ??
+        detectImageMimeFromMagicBytes(img.bytes) ??
+        "image/jpeg";
+      return {
+        objectKey: source?.objectKey ?? params.objectKeys[0]!,
+        bytes: img.bytes,
+        mimeType,
+        sha256:
+          img.sha256 ||
+          crypto.createHash("sha256").update(img.bytes).digest("hex"),
+      };
+    });
 
-    const savedReceiptImages = await this.saveReceiptImagesWithRollback(
-      imagesToSave,
-      params.sourceType,
-      now,
-      nowIso,
-    );
-
-    const primaryImage = savedReceiptImages[0]!;
-    const receiptImageIds = savedReceiptImages.map((img) => img.id);
     const draftId = this.ids.nextId("draft");
-
     const draftItems: IntakeDraftItem[] = pipelineResult.items.map((item) => ({
       id: this.ids.nextId("ditem"),
       rawText: redactString(item.rawText),
@@ -345,8 +351,16 @@ export class IntakeService {
       operatorNotes: [...item.operatorNotes],
     }));
 
-    return this.tx.runInTransaction(() => {
-      const created = this.drafts.createDraft({
+    return this.tx.runInTransaction(async () => {
+      const savedReceiptImages = await this.persistReceiptImages(
+        imagesToSave,
+        params.sourceType,
+        nowIso,
+      );
+      const primaryImage = savedReceiptImages[0]!;
+      const receiptImageIds = savedReceiptImages.map((img) => img.id);
+
+      const created = await this.drafts.createDraft({
         id: draftId,
         receiptImageId: primaryImage.id,
         receiptImageIds,
@@ -362,7 +376,7 @@ export class IntakeService {
         confirmedAt: null,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "intake_draft.created",
         actor: "user",
@@ -380,7 +394,7 @@ export class IntakeService {
         createdAt: nowIso,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "intake_draft.pipeline_executed",
         actor: "system",
@@ -397,8 +411,8 @@ export class IntakeService {
     });
   }
 
-  getDraft(id: string): IntakeDraft {
-    const draft = this.drafts.findDraftById(id);
+  async getDraft(id: string): Promise<IntakeDraft> {
+    const draft = await this.drafts.findDraftById(id);
     if (!draft) {
       throw new AppError({
         code: "NOT_FOUND",
@@ -409,19 +423,21 @@ export class IntakeService {
     return draft;
   }
 
-  confirmDraft(
+  async confirmDraft(
     id: string,
     rawInput: ConfirmIntakeDraftInput,
-  ): ConfirmIntakeDraftOutput {
+  ): Promise<ConfirmIntakeDraftOutput> {
     const input = ConfirmIntakeDraftInputSchema.parse(rawInput);
 
-    return this.tx.runInTransaction(() => {
-      const existing = this.getDraft(id);
+    return this.tx.runInTransaction(async () => {
+      const existing = await this.getDraft(id);
 
       if (existing.status === "confirmed") {
-        const existingItems = this.inventory.findBySourceDraftId(existing.id);
+        const existingItems = await this.inventory.findBySourceDraftId(
+          existing.id,
+        );
         const reconciledShoppingItems = this.shoppingListService
-          ? this.shoppingListService.findByLinkedDraftId(existing.id)
+          ? await this.shoppingListService.findByLinkedDraftId(existing.id)
           : [];
         return {
           draft: existing,
@@ -498,17 +514,17 @@ export class IntakeService {
       }));
 
       const createdItems =
-        batchItems.length > 0 ? this.inventory.createMany(batchItems) : [];
+        batchItems.length > 0 ? await this.inventory.createMany(batchItems) : [];
 
       const reconciledShoppingItems = this.shoppingListService
-        ? this.shoppingListService.reconcileWithReceiptItems(
+        ? await this.shoppingListService.reconcileWithReceiptItems(
             existing.id,
             selectedItems.map((i) => i.name),
             nowIso,
           )
         : [];
 
-      const confirmedDraft = this.drafts.updateDraft({
+      const confirmedDraft = await this.drafts.updateDraft({
         ...existing,
         status: "confirmed",
         purchasedAt,
@@ -517,7 +533,7 @@ export class IntakeService {
         confirmedAt: nowIso,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "intake_draft.confirmed",
         actor: "user",
@@ -532,7 +548,7 @@ export class IntakeService {
         createdAt: nowIso,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "intake_draft.user_corrections",
         actor: "user",
@@ -554,7 +570,7 @@ export class IntakeService {
     });
   }
 
-  getReceiptStorageStats(): ReceiptStorageStats {
+  async getReceiptStorageStats(): Promise<ReceiptStorageStats> {
     return this.drafts.getReceiptStorageStats();
   }
 
@@ -574,7 +590,7 @@ export class IntakeService {
         ? new Date(nowMs - input.olderThanDays * MS_PER_DAY).toISOString()
         : undefined;
 
-    const candidates = this.drafts.listPurgeableReceiptImages({
+    const candidates = await this.drafts.listPurgeableReceiptImages({
       olderThanIso,
       includeFailed: input.includeFailed,
       includeCancelled,
@@ -582,7 +598,7 @@ export class IntakeService {
 
     const purgedImages: ReceiptImage[] = [];
     for (const img of candidates) {
-      await this.imageStore.purgeImage(img.relativePath);
+      await this.objectStorage.deleteObject(img.objectKey);
       purgedImages.push(img);
     }
 
@@ -590,13 +606,13 @@ export class IntakeService {
     let freedBytes = 0;
 
     if (purgedImages.length > 0) {
-      this.tx.runInTransaction(() => {
+      await this.tx.runInTransaction(async () => {
         for (const img of purgedImages) {
-          this.drafts.markReceiptImagePurged(img.id, nowIso);
+          await this.drafts.markReceiptImagePurged(img.id, nowIso);
           purgedCount += 1;
           freedBytes += img.sizeBytes;
         }
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "receipt_images.purged",
           actor,
@@ -614,11 +630,8 @@ export class IntakeService {
       });
     }
 
-    const remainingCount = this.drafts.getReceiptStorageStats().unpurgedCount;
-
-    if (purgedImages.length > 0) {
-      await this.imageStore.removeEmptyMonthDirs?.();
-    }
+    const remainingCount = (await this.drafts.getReceiptStorageStats())
+      .unpurgedCount;
 
     return {
       purgedCount,
@@ -637,26 +650,26 @@ export class IntakeService {
       now.getTime() - safeGraceHours * MS_PER_HOUR,
     ).toISOString();
 
-    const orphans = this.drafts.listOrphanReceiptImages(olderThanIso);
+    const orphans = await this.drafts.listOrphanReceiptImages(olderThanIso);
     if (orphans.length === 0) {
       return { purgedCount: 0, freedBytes: 0 };
     }
 
     for (const img of orphans) {
-      await this.imageStore.purgeImage(img.relativePath);
+      await this.objectStorage.deleteObject(img.objectKey);
     }
 
     let purgedCount = 0;
     let freedBytes = 0;
-    this.tx.runInTransaction(() => {
+    await this.tx.runInTransaction(async () => {
       for (const img of orphans) {
-        if (this.drafts.deleteReceiptImage(img.id)) {
+        if (await this.drafts.deleteReceiptImage(img.id)) {
           purgedCount += 1;
           freedBytes += img.sizeBytes;
         }
       }
       if (purgedCount > 0) {
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "receipt_images.orphans_purged",
           actor: "system",
@@ -671,8 +684,6 @@ export class IntakeService {
         });
       }
     });
-
-    await this.imageStore.removeEmptyMonthDirs?.();
 
     return { purgedCount, freedBytes };
   }

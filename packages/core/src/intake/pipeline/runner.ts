@@ -1,5 +1,6 @@
 import type {
   OperatorTrace,
+  ReceiptJobProgressEvent,
   ReceiptPipelineSummary,
   ReceiptSourceType,
 } from "@agent-meal/protocol";
@@ -31,6 +32,7 @@ export interface ReceiptPipelineRunnerOptions {
 export interface RunReceiptPipelineParams {
   images: RawReceiptImageInput[];
   sourceType: ReceiptSourceType;
+  jobId?: string;
   nowIso?: string;
   signal?: AbortSignal;
   drafts?: IntakeDraftRepository;
@@ -38,6 +40,7 @@ export interface RunReceiptPipelineParams {
   visionProvider?: VisionIntakeProvider;
   clock?: Clock;
   allergensOverride?: string[];
+  onProgress?: (event: ReceiptJobProgressEvent) => Promise<void> | void;
 }
 
 export interface RunPostProcessOnlyParams {
@@ -114,6 +117,12 @@ export class ReceiptPipelineRunner {
 
   async run(params: RunReceiptPipelineParams): Promise<ReceiptPipelineResult> {
     const startMs = performance.now();
+    const jobId = params.jobId ?? "pipeline";
+    const emitProgress = async (event: ReceiptJobProgressEvent): Promise<void> => {
+      if (params.onProgress) {
+        await params.onProgress(event);
+      }
+    };
     const nowIso =
       params.nowIso ?? params.clock?.now().toISOString() ?? new Date().toISOString();
 
@@ -152,22 +161,37 @@ export class ReceiptPipelineRunner {
     // Stage 1: pre_process
     for (const op of this.preProcessOperators) {
       if (this.disabledOperators.has(op.name)) {
-        traces.push(
-          buildSkippedTrace(
-            op,
-            currentImages.length,
-            currentImages.length,
-            "disabled",
-          ),
+        const skipped = buildSkippedTrace(
+          op,
+          currentImages.length,
+          currentImages.length,
+          "disabled",
         );
+        traces.push(skipped);
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: op.stage,
+          operator: op.name,
+          status: "skipped",
+          note: "disabled",
+        });
         continue;
       }
+
+      await emitProgress({
+        type: "operator_progress",
+        jobId,
+        stage: op.stage,
+        operator: op.name,
+        status: "running",
+      });
 
       const opStart = performance.now();
       try {
         const res = await op.execute(currentImages, ctx);
         currentImages = res.value;
-        traces.push({
+        const trace: OperatorTrace = {
           name: op.name,
           stage: op.stage,
           version: op.version,
@@ -179,8 +203,21 @@ export class ReceiptPipelineRunner {
           modifiedCount: res.metrics.modifiedCount ?? 0,
           status: res.metrics.status ?? "ok",
           ...(res.metrics.note !== undefined ? { note: res.metrics.note } : {}),
+        };
+        traces.push(trace);
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: op.stage,
+          operator: op.name,
+          status: trace.status,
+          ...(trace.note !== undefined ? { note: trace.note } : {}),
         });
       } catch (err) {
+        const note = (err instanceof Error ? err.message : String(err)).slice(
+          0,
+          300,
+        );
         traces.push({
           name: op.name,
           stage: op.stage,
@@ -192,7 +229,15 @@ export class ReceiptPipelineRunner {
           mergedCount: 0,
           modifiedCount: 0,
           status: "failed",
-          note: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+          note,
+        });
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: op.stage,
+          operator: op.name,
+          status: "failed",
+          note,
         });
         throw err;
       }
@@ -240,6 +285,14 @@ export class ReceiptPipelineRunner {
           "cache_hit",
         ),
       );
+      await emitProgress({
+        type: "operator_progress",
+        jobId,
+        stage: this.extractOperator.stage,
+        operator: this.extractOperator.name,
+        status: "skipped",
+        note: "cache_hit",
+      });
     } else if (this.disabledOperators.has(this.extractOperator.name)) {
       traces.push(
         buildSkippedTrace(
@@ -249,7 +302,22 @@ export class ReceiptPipelineRunner {
           "disabled",
         ),
       );
+      await emitProgress({
+        type: "operator_progress",
+        jobId,
+        stage: this.extractOperator.stage,
+        operator: this.extractOperator.name,
+        status: "skipped",
+        note: "disabled",
+      });
     } else {
+      await emitProgress({
+        type: "operator_progress",
+        jobId,
+        stage: this.extractOperator.stage,
+        operator: this.extractOperator.name,
+        status: "running",
+      });
       const opStart = performance.now();
       try {
         const res = await this.extractOperator.execute(currentImages, ctx);
@@ -258,7 +326,7 @@ export class ReceiptPipelineRunner {
         if (res.value.purchasedAt) {
           ctx.purchasedAt = res.value.purchasedAt;
         }
-        traces.push({
+        const trace: OperatorTrace = {
           name: this.extractOperator.name,
           stage: this.extractOperator.stage,
           version: this.extractOperator.version,
@@ -270,8 +338,21 @@ export class ReceiptPipelineRunner {
           modifiedCount: res.metrics.modifiedCount ?? 0,
           status: res.metrics.status ?? "ok",
           ...(res.metrics.note !== undefined ? { note: res.metrics.note } : {}),
+        };
+        traces.push(trace);
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: this.extractOperator.stage,
+          operator: this.extractOperator.name,
+          status: trace.status,
+          ...(trace.note !== undefined ? { note: trace.note } : {}),
         });
       } catch (err) {
+        const note = (err instanceof Error ? err.message : String(err)).slice(
+          0,
+          300,
+        );
         traces.push({
           name: this.extractOperator.name,
           stage: this.extractOperator.stage,
@@ -283,14 +364,28 @@ export class ReceiptPipelineRunner {
           mergedCount: 0,
           modifiedCount: 0,
           status: "failed",
-          note: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+          note,
+        });
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: this.extractOperator.stage,
+          operator: this.extractOperator.name,
+          status: "failed",
+          note,
         });
         throw err;
       }
     }
 
     // Stage 3: post_process
-    items = await this.executePostProcessStage(items, ctx, traces);
+    items = await this.executePostProcessStage(
+      items,
+      ctx,
+      traces,
+      jobId,
+      params.onProgress,
+    );
 
     const summary: ReceiptPipelineSummary = {
       pipelineVersion: this.pipelineVersion,
@@ -374,14 +469,29 @@ export class ReceiptPipelineRunner {
     initialItems: WorkingDraftItem[],
     ctx: ReceiptPipelineContext,
     traces: OperatorTrace[],
+    jobId = "pipeline",
+    onProgress?: (event: ReceiptJobProgressEvent) => Promise<void> | void,
   ): Promise<WorkingDraftItem[]> {
     let items = initialItems;
+    const emitProgress = async (event: ReceiptJobProgressEvent): Promise<void> => {
+      if (onProgress) {
+        await onProgress(event);
+      }
+    };
 
     for (const op of this.postProcessOperators) {
       if (this.disabledOperators.has(op.name)) {
         traces.push(
           buildSkippedTrace(op, items.length, items.length, "disabled"),
         );
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: op.stage,
+          operator: op.name,
+          status: "skipped",
+          note: "disabled",
+        });
         continue;
       }
 
@@ -389,14 +499,30 @@ export class ReceiptPipelineRunner {
         traces.push(
           buildSkippedTrace(op, items.length, items.length, "cache_hit"),
         );
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: op.stage,
+          operator: op.name,
+          status: "skipped",
+          note: "cache_hit",
+        });
         continue;
       }
+
+      await emitProgress({
+        type: "operator_progress",
+        jobId,
+        stage: op.stage,
+        operator: op.name,
+        status: "running",
+      });
 
       const opStart = performance.now();
       try {
         const res = await op.execute(items, ctx);
         items = res.value;
-        traces.push({
+        const trace: OperatorTrace = {
           name: op.name,
           stage: op.stage,
           version: op.version,
@@ -408,8 +534,21 @@ export class ReceiptPipelineRunner {
           modifiedCount: res.metrics.modifiedCount ?? 0,
           status: res.metrics.status ?? "ok",
           ...(res.metrics.note !== undefined ? { note: res.metrics.note } : {}),
+        };
+        traces.push(trace);
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: op.stage,
+          operator: op.name,
+          status: trace.status,
+          ...(trace.note !== undefined ? { note: trace.note } : {}),
         });
       } catch (err) {
+        const note = (err instanceof Error ? err.message : String(err)).slice(
+          0,
+          300,
+        );
         traces.push({
           name: op.name,
           stage: op.stage,
@@ -421,7 +560,15 @@ export class ReceiptPipelineRunner {
           mergedCount: 0,
           modifiedCount: 0,
           status: "failed",
-          note: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+          note,
+        });
+        await emitProgress({
+          type: "operator_progress",
+          jobId,
+          stage: op.stage,
+          operator: op.name,
+          status: "failed",
+          note,
         });
         throw err;
       }

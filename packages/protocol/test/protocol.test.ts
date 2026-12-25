@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import * as protocol from "../src/index.js";
 import {
   AGENT_TOOL_NAMES,
   ActiveConversationRunViewSchema,
+  AdminAdjustCreditsInputSchema,
   AdminOverviewSchema,
   AdminUpdateUserInputSchema,
   AdminUserSummarySchema,
@@ -15,25 +17,39 @@ import {
   ConfirmIntakeDraftInputSchema,
   ConfirmIntakeDraftOutputSchema,
   ContextCompactionResultSchema,
+  ConversationCancelSignalSchema,
+  ConversationCommandEventSchema,
   CreateInviteInputSchema,
+  CreateReceiptJobInputSchema,
+  CreateReceiptJobResponseSchema,
   CreateShoppingListItemInputSchema,
+  CreditAccountSchema,
+  CreditAccountViewSchema,
+  CreditLedgerEntrySchema,
   DecidePendingActionInputSchema,
   DraftCorrectionDiffSchema,
   DraftCorrectionFieldCountsSchema,
   IntakeDraftItemSchema,
   IntakeDraftSchema,
   InventoryItemSchema,
+  LlmUsageLedgerSchema,
   OperatorTraceSchema,
   OperatorTraceStatusSchema,
-  ProviderSettingsViewSchema,
-  QuotaStatusViewSchema,
+  OutboxEventSchema,
+  ReceiptImageSchema,
+  ReceiptJobPayloadSchema,
+  ReceiptJobProgressEventSchema,
+  ReceiptJobSchema,
+  ReceiptJobStatusSchema,
   ReceiptPipelineStageSchema,
   ReceiptPipelineSummarySchema,
+  ReceiptUploadPresignRequestSchema,
+  ReceiptUploadPresignResponseSchema,
   ReminderSettingsViewSchema,
+  SequencedConversationEventSchema,
   ShoppingListItemSchema,
   ShoppingListProposeAddInputSchema,
   TestReminderOutputSchema,
-  UpdateProviderSettingsInputSchema,
   UpdateReminderSettingsInputSchema,
   VlmExtractedItemSchema,
   VlmReceiptExtractionSchema,
@@ -79,31 +95,19 @@ describe("@agent-meal/protocol schemas", () => {
     expect(result.success).toBe(false);
   });
 
-  it("validates DeepSeek independent chatModel and visionModel settings", () => {
-    const input = UpdateProviderSettingsInputSchema.parse({
-      provider: "deepseek",
-      chatModel: "deepseek-chat",
-      visionModel: "deepseek-flash",
-      apiKey: "sk-test-1234567890",
-    });
-    expect(input.provider).toBe("deepseek");
-    expect(input.chatModel).toBe("deepseek-chat");
-    expect(input.visionModel).toBe("deepseek-flash");
-
-    const view = ProviderSettingsViewSchema.parse({
-      provider: "deepseek",
-      baseUrl: "https://api.deepseek.com",
-      chatModel: "deepseek-chat",
-      visionModel: "deepseek-flash",
-      apiKeyConfigured: true,
-      apiKeyMasked: "sk-***7890",
-      visionProvider: null,
-      visionBaseUrl: null,
-      visionApiKeyConfigured: false,
-      visionApiKeyMasked: null,
-      updatedAt: "2026-12-06T00:00:00.000Z",
-    });
-    expect("apiKey" in view).toBe(false);
+  it("removes legacy BYOK provider and daily count quota schemas from public exports", () => {
+    const exportedKeys = Object.keys(protocol);
+    for (const legacyKey of [
+      "ProviderKindSchema",
+      "UpdateProviderSettingsInputSchema",
+      "QuotaSourceSchema",
+      "QuotaStatusViewSchema",
+      "UserModelStatusViewSchema",
+      "ProviderSettingsViewSchema",
+      "CreateIntakeDraftFromImageMetaSchema",
+    ]) {
+      expect(exportedKeys).not.toContain(legacyKey);
+    }
   });
 
   it("validates VLM extraction payload and draft confirmation payload", () => {
@@ -224,7 +228,7 @@ describe("@agent-meal/protocol schemas", () => {
     expect(compaction.confirmedDecisions).toHaveLength(1);
   });
 
-  it("validates multi-user auth, invite, quota, and admin schemas", () => {
+  it("validates multi-user auth, invite, credit ledger, and admin schemas", () => {
     const status = AuthStatusViewSchema.parse({
       authenticated: true,
       bootstrapRequired: false,
@@ -233,8 +237,6 @@ describe("@agent-meal/protocol schemas", () => {
         username: "kitchen_admin",
         role: "admin",
         status: "active",
-        dailyChatQuota: 30,
-        dailyVisionQuota: 10,
         createdAt: "2026-12-06T00:00:00.000Z",
         updatedAt: "2026-12-06T00:00:00.000Z",
       },
@@ -274,21 +276,51 @@ describe("@agent-meal/protocol schemas", () => {
     });
     expect(invite.maxUses).toBe(5);
 
-    const quota = QuotaStatusViewSchema.parse({
-      source: "shared_quota",
-      dailyChatLimit: 30,
-      dailyChatUsed: 2,
-      dailyVisionLimit: 10,
-      dailyVisionUsed: 1,
-      resetDate: "2026-12-06",
-      timezone: "Asia/Shanghai",
+    const account = CreditAccountSchema.parse({
+      userId: "usr_0123456789abcdef",
+      balanceCredits: 10_000,
+      frozenCredits: 50,
+      totalGrantedCredits: 10_000,
+      totalConsumedCredits: 0,
+      updatedAt: "2026-12-25T00:00:00.000Z",
     });
-    expect(quota.source).toBe("shared_quota");
-    expect(quota.timezone).toBe("Asia/Shanghai");
+    expect(account.balanceCredits - account.frozenCredits).toBe(9_950);
+
+    const ledgerEntry = CreditLedgerEntrySchema.parse({
+      id: "cled_1",
+      userId: "usr_0123456789abcdef",
+      type: "freeze",
+      amountCredits: -50,
+      balanceAfter: 10_000,
+      frozenAfter: 50,
+      referenceType: "conversation_run",
+      referenceId: "run_1",
+      reason: "对话预冻结额度",
+      createdByUserId: null,
+      createdAt: "2026-12-25T00:00:00.000Z",
+    });
+    expect(ledgerEntry.type).toBe("freeze");
+
+    const creditView = CreditAccountViewSchema.parse({
+      account,
+      recentLedger: [ledgerEntry],
+    });
+    expect(creditView.recentLedger).toHaveLength(1);
+
+    const creditAdjust = AdminAdjustCreditsInputSchema.parse({
+      deltaCredits: 5_000,
+      reason: "管理员充值额度",
+    });
+    expect(creditAdjust.deltaCredits).toBe(5_000);
+    expect(
+      AdminAdjustCreditsInputSchema.safeParse({
+        deltaCredits: 0,
+        reason: "无效调整",
+      }).success,
+    ).toBe(false);
 
     const adminPatch = AdminUpdateUserInputSchema.parse({
       status: "disabled",
-      dailyChatQuota: 50,
     });
     expect(adminPatch.status).toBe("disabled");
 
@@ -297,37 +329,51 @@ describe("@agent-meal/protocol schemas", () => {
       username: "alice_01",
       role: "user",
       status: "active",
-      dailyChatQuota: 30,
-      dailyVisionQuota: 10,
       createdAt: "2026-12-06T00:00:00.000Z",
       updatedAt: "2026-12-06T00:00:00.000Z",
       storageBytes: 4096,
-      todayChatUsed: 2,
-      todayVisionUsed: 1,
+      balanceCredits: 9_850,
+      frozenCredits: 100,
     });
     expect(userSummary.storageBytes).toBe(4096);
+    expect(userSummary.balanceCredits).toBe(9_850);
 
     const overview = AdminOverviewSchema.parse({
       totalUsers: 2,
       activeUsers: 2,
       activeInvites: 1,
       totalStorageBytes: 8192,
-      todaySharedChatUsed: 4,
-      todaySharedVisionUsed: 1,
-      sharedProviderConfigured: true,
+      totalCreditsConsumed: 150,
+      llmGatewayConfigured: true,
     });
-    expect(overview.sharedProviderConfigured).toBe(true);
+    expect(overview.llmGatewayConfigured).toBe(true);
 
-    const rateErr = ApiErrorSchema.parse({
-      error: {
-        code: "QUOTA_EXCEEDED",
-        message: "今日共享配额已用完",
-        retryable: false,
-      },
+    const usageLedger = LlmUsageLedgerSchema.parse({
+      id: "usage_1",
+      requestId: "req_1",
+      correlationId: "run_1",
+      traceId: "trace_1",
+      userId: "usr_0123456789abcdef",
+      operation: "chat",
+      provider: "deepseek",
+      model: "deepseek-chat",
+      fallbackUsed: false,
+      inputTokens: 1200,
+      outputTokens: 350,
+      cacheReadTokens: 600,
+      ttftMs: 420,
+      durationMs: 1850,
+      costUsd: 0.0012,
+      creditsCharged: 120,
+      status: "ok",
+      errorCode: null,
+      createdAt: "2026-12-25T00:00:00.000Z",
     });
-    expect(rateErr.error.code).toBe("QUOTA_EXCEEDED");
+    expect(usageLedger.correlationId).toBe("run_1");
 
     for (const code of [
+      "INSUFFICIENT_CREDITS",
+      "IDEMPOTENCY_CONFLICT",
       "CONVERSATION_BUSY",
       "MODEL_TIMEOUT",
       "SSRF_BLOCKED",
@@ -339,6 +385,144 @@ describe("@agent-meal/protocol schemas", () => {
       });
       expect(err.error.code).toBe(code);
     }
+  });
+
+  it("validates presigned receipt upload, async receipt jobs, and distributed event envelopes", () => {
+    const receiptImg = ReceiptImageSchema.parse({
+      id: "img_1",
+      sha256: "a".repeat(64),
+      sourceType: "receipt_photo",
+      mimeType: "image/jpeg",
+      sizeBytes: 2048,
+      objectKey: "receipts/usr_0123456789abcdef/2026-12/img_1.jpg",
+      createdAt: "2026-12-25T00:00:00.000Z",
+      purgedAt: null,
+    });
+    expect(receiptImg.objectKey).toContain("receipts/");
+    expect("relativePath" in receiptImg).toBe(false);
+
+    const presignReq = ReceiptUploadPresignRequestSchema.parse({
+      files: [
+        {
+          filename: "receipt.jpg",
+          contentType: "image/jpeg",
+          sizeBytes: 1024,
+        },
+      ],
+    });
+    expect(presignReq.sourceType).toBe("receipt_photo");
+
+    const presignResp = ReceiptUploadPresignResponseSchema.parse({
+      targets: [
+        {
+          objectKey: receiptImg.objectKey,
+          uploadUrl: "http://localhost:8080/s3/agentmeal-receipts/receipts/...",
+          method: "PUT",
+          headers: { "Content-Type": "image/jpeg" },
+          expiresAt: "2026-12-25T00:15:00.000Z",
+        },
+      ],
+    });
+    expect(presignResp.targets[0]?.method).toBe("PUT");
+
+    const jobInput = CreateReceiptJobInputSchema.parse({
+      objectKeys: [receiptImg.objectKey],
+      sourceType: "app_order_screenshot",
+    });
+    expect(jobInput.objectKeys).toHaveLength(1);
+
+    expect(ReceiptJobStatusSchema.parse("processing")).toBe("processing");
+
+    const job = ReceiptJobSchema.parse({
+      id: "rjob_1",
+      userId: "usr_0123456789abcdef",
+      sourceType: "receipt_photo",
+      objectKeys: [receiptImg.objectKey],
+      status: "processing",
+      draftId: null,
+      currentStage: "extract",
+      currentOperator: "VlmExtractAndRepairOp",
+      errorCode: null,
+      errorMessage: null,
+      creditReservationId: "res_1",
+      createdAt: "2026-12-25T00:00:00.000Z",
+      updatedAt: "2026-12-25T00:00:05.000Z",
+      completedAt: null,
+    });
+    const jobResp = CreateReceiptJobResponseSchema.parse({
+      jobId: job.id,
+      status: job.status,
+      job,
+    });
+    expect(jobResp.jobId).toBe("rjob_1");
+
+    const progressEvent = ReceiptJobProgressEventSchema.parse({
+      type: "operator_progress",
+      jobId: job.id,
+      stage: "post_process",
+      operator: "NonFoodFilterOp",
+      status: "ok",
+    });
+    expect(progressEvent.type).toBe("operator_progress");
+
+    const outbox = OutboxEventSchema.parse({
+      id: "out_1",
+      aggregateType: "Conversation",
+      aggregateId: "conv_1",
+      eventType: "context.compaction_requested",
+      userId: "usr_0123456789abcdef",
+      payload: { conversationId: "conv_1" },
+      createdAt: "2026-12-25T00:00:00.000Z",
+      publishedAt: null,
+      retryCount: 0,
+      nextRetryAt: null,
+      lastError: null,
+    });
+    expect(outbox.retryCount).toBe(0);
+
+    const cmd = ConversationCommandEventSchema.parse({
+      commandId: "cmd_1",
+      runId: "run_1",
+      traceId: "trace_1",
+      requestId: "req_1",
+      userId: "usr_0123456789abcdef",
+      conversationId: "conv_1",
+      content: "今晚吃什么",
+      creditReservationId: "res_chat_1",
+      createdAt: "2026-12-25T00:00:00.000Z",
+    });
+    expect(cmd.runId).toBe("run_1");
+
+    const seqEvent = SequencedConversationEventSchema.parse({
+      runId: "run_1",
+      traceId: "trace_1",
+      userId: "usr_0123456789abcdef",
+      conversationId: "conv_1",
+      seq: 1,
+      event: { type: "text_delta", delta: "推荐番茄炒蛋" },
+      timestamp: "2026-12-25T00:00:01.000Z",
+    });
+    expect(seqEvent.seq).toBe(1);
+
+    const jobPayload = ReceiptJobPayloadSchema.parse({
+      jobId: job.id,
+      traceId: "trace_1",
+      requestId: "req_2",
+      userId: "usr_0123456789abcdef",
+      sourceType: "receipt_photo",
+      objectKeys: [receiptImg.objectKey],
+      creditReservationId: "res_vision_1",
+      createdAt: "2026-12-25T00:00:00.000Z",
+    });
+    expect(jobPayload.jobId).toBe("rjob_1");
+
+    const cancelSignal = ConversationCancelSignalSchema.parse({
+      runId: "run_1",
+      userId: "usr_0123456789abcdef",
+      conversationId: "conv_1",
+      requestedAt: "2026-12-25T00:00:02.000Z",
+    });
+    expect(cancelSignal.conversationId).toBe("conv_1");
   });
 
   it("validates shopping list and expiring webhook reminder schemas", () => {

@@ -106,15 +106,6 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
-  packages/fakes:
-    dependencies:
-      '@agent-meal/core':
-        specifier: workspace:*
-        version: link:../core
-      '@agent-meal/protocol':
-        specifier: workspace:*
-        version: link:../protocol
-
   packages/protocol:
     dependencies:
       zod:

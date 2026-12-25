@@ -800,17 +800,17 @@ describe("Stage 3 Operator 6: ShelfLifeAndLocationEnrichOp", () => {
 describe("Stage 3 Operator 7: DraftAllergenFlagOp", () => {
   const op = new DraftAllergenFlagOp();
 
-  it("skips when no allergens are configured", () => {
+  it("skips when no allergens are configured", async () => {
     const items = [makeItem({ name: "花生油", rawText: "压榨花生油 900ml" })];
-    const res = op.execute(items, makeCtx({ allergensOverride: [] }));
+    const res = await op.execute(items, makeCtx({ allergensOverride: [] }));
     expect(res.metrics.status).toBe("skipped");
     expect(res.metrics.modifiedCount).toBe(0);
     expect(res.value[0]!.allergenWarnings).toEqual([]);
   });
 
-  it("flags allergens via override and profileRepo without silently unchecking selected", () => {
+  it("flags allergens via override and profileRepo without silently unchecking selected", async () => {
     const fakeProfileRepo: ProfileRepository = {
-      get: () => ({
+      get: async () => ({
         id: "default",
         allergens: ["虾", "花生"],
         dislikes: [],
@@ -822,7 +822,7 @@ describe("Stage 3 Operator 7: DraftAllergenFlagOp", () => {
         onboardingCompletedAt: null,
         updatedAt: "2026-12-25T00:00:00.000Z",
       }),
-      save: () => {
+      save: async () => {
         throw new Error("not used");
       },
     };
@@ -857,7 +857,7 @@ describe("Stage 3 Operator 7: DraftAllergenFlagOp", () => {
       }),
     ];
 
-    const res = op.execute(items, makeCtx({ profileRepo: fakeProfileRepo }));
+    const res = await op.execute(items, makeCtx({ profileRepo: fakeProfileRepo }));
     expect(res.metrics.status).toBe("ok");
     expect(res.metrics.modifiedCount).toBe(2);
 
@@ -877,7 +877,7 @@ describe("Stage 3 Operator 7: DraftAllergenFlagOp", () => {
     expect(res.value[3]!.allergenWarnings).toEqual([]);
 
     // allergensOverride takes precedence over profileRepo
-    const overrideRes = op.execute(
+    const overrideRes = await op.execute(
       [makeItem({ name: "鲜牛奶", rawText: "低温鲜牛奶 950ml" })],
       makeCtx({ profileRepo: fakeProfileRepo, allergensOverride: ["牛奶"] }),
     );
@@ -887,7 +887,7 @@ describe("Stage 3 Operator 7: DraftAllergenFlagOp", () => {
 });
 
 describe("Stage 3 full 7-operator chain composition", () => {
-  it("cleans, filters, canonicalizes, cross-checks, deduplicates, enriches, and flags end-to-end", () => {
+  it("cleans, filters, canonicalizes, cross-checks, deduplicates, enriches, and flags end-to-end", async () => {
     const operators = [
       new ReceiptPiiScrubOp(),
       new NonFoodFilterOp(),
@@ -946,7 +946,7 @@ describe("Stage 3 full 7-operator chain composition", () => {
     ];
 
     for (const op of operators) {
-      const result = op.execute(items, ctx);
+      const result = await op.execute(items, ctx);
       items = result.value;
     }
 

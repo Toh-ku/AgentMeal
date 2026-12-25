@@ -11,7 +11,6 @@ export default defineConfig({
       "@agent-meal/protocol": path.resolve(rootDir, "packages/protocol/src/index.ts"),
       "@agent-meal/core": path.resolve(rootDir, "packages/core/src/index.ts"),
       "@agent-meal/adapters": path.resolve(rootDir, "packages/adapters/src/index.ts"),
-      "@agent-meal/fakes": path.resolve(rootDir, "packages/fakes/src/index.ts"),
       "@agent-meal/server": path.resolve(rootDir, "apps/server/src/index.ts"),
     },
   },
