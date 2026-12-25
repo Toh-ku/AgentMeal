@@ -1,0 +1,52 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - infra.yaml
+
+images:
+  - name: agentmeal-api
+    newName: agentmeal-api
+    newTag: local
+  - name: agentmeal-llm-gateway
+    newName: agentmeal-llm-gateway
+    newTag: local
+  - name: agentmeal-worker-agent
+    newName: agentmeal-worker-agent
+    newTag: local
+  - name: agentmeal-worker-receipt
+    newName: agentmeal-worker-receipt
+    newTag: local
+  - name: agentmeal-worker-async
+    newName: agentmeal-worker-async
+    newTag: local
+  - name: agentmeal-cron
+    newName: agentmeal-cron
+    newTag: local
+  - name: agentmeal-web
+    newName: agentmeal-web
+    newTag: local
+
+patches:
+  - path: patches/configmap-local.yaml
+  - path: patches/secret-local.yaml
+  - path: patches/deployments-local.yaml
+  - path: patches/hpa-local.yaml
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: (api|llm-gateway|worker-agent|worker-receipt|worker-async|web)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target:
+      group: batch
+      version: v1
+      kind: CronJob
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent

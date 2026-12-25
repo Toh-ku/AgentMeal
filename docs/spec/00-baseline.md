@@ -19,7 +19,7 @@
 | [05-agent-context.md](05-agent-context.md) | Agent 编排循环、四层上下文管理、Tool 契约与写操作确认门禁 |
 | [06-webhook-reminders.md](06-webhook-reminders.md) | 临期食材 Webhook 轻推送架构、通道格式、调度退避与出站 SSRF 防护 |
 | [07-vlm-receipt-intake.md](07-vlm-receipt-intake.md) | VLM 小票与订单截图识别、多图合并草稿、确认核销与原图隐私治理 |
-| [08-database-schema.md](08-database-schema.md) | 单一 SQLite 数据库 23 张表结构字典、ER 图、复合外键/触发器与维护契约 |
+| [08-database-schema.md](08-database-schema.md) | PostgreSQL 16 数据库（FORCE RLS + 双角色 + pgvector/FTS）27 张表结构字典、ER 图、复合外键/触发器与维护契约 |
 | [glossary.md](glossary.md) | 代码、UI 与文档统一使用的核心术语表 |
 | [open-questions.md](open-questions.md) | 阻塞或影响后续设计的未决问题及核实证据 |
 

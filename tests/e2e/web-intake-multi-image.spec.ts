@@ -85,7 +85,9 @@ test.describe("Web UI Client Pre-Compression & Multi-Image Receipt Merge E2E (AD
       await queue.getByRole("button", { name: "合并识别（2 张）" }).click();
 
       // Verify merged draft badge, compression badge, and combined items (鸡蛋, 西红柿, 猪排骨)
-      await expect(page.getByText("已合并识别 2 张分段图片")).toBeVisible();
+      await expect(page.getByText("已合并识别 2 张分段图片")).toBeVisible({
+        timeout: 15_000,
+      });
       await expect(page.getByText(/上传前已压缩/)).toBeVisible();
       await expect(page.getByText("确认入库（3 项）")).toBeVisible();
 

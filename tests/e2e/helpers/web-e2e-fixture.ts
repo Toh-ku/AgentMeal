@@ -1,11 +1,15 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { SAMPLE_JPEG_BYTES } from "../../../packages/fakes/src/index.js";
+import {
+  SAMPLE_JPEG_BYTES,
+  SAMPLE_PNG_BYTES,
+} from "../../fixtures/receipt-fixtures.js";
 
 export const E2E_ADMIN_USERNAME = "e2e_admin";
 export const E2E_ADMIN_PASSWORD = "E2eAdminPassword123!";
 export const SAMPLE_JPEG_BUFFER = Buffer.from(SAMPLE_JPEG_BYTES);
+export const SAMPLE_PNG_BUFFER = Buffer.from(SAMPLE_PNG_BYTES);
 
 export interface StartedFixtureServer {
   baseUrl: string;
@@ -15,23 +19,34 @@ export interface StartedFixtureServer {
 export async function startWebE2eServer(options?: {
   skipBootstrap?: boolean;
 }): Promise<StartedFixtureServer> {
+  const externalBaseUrl = process.env.AGENTMEAL_E2E_BASE_URL?.trim();
+  if (externalBaseUrl) {
+    return {
+      baseUrl: externalBaseUrl.replace(/\/+$/, ""),
+      stop: async () => {},
+    };
+  }
+
   const tsxCli = path.resolve("node_modules/tsx/dist/cli.mjs");
   const serverScript = path.resolve("tests/e2e/helpers/web-e2e-server.ts");
 
-  const child: ChildProcess = spawn(process.execPath, [tsxCli, serverScript], {
+  const child: ChildProcess = spawn(
+    process.execPath,
+    [tsxCli, "--tsconfig", path.resolve("tsconfig.tests.json"), serverScript],
+    {
     env: {
       ...process.env,
       E2E_PORT: "0",
       ...(options?.skipBootstrap ? { E2E_SKIP_BOOTSTRAP: "1" } : {}),
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
 
   const port = await new Promise<number>((resolve, reject) => {
     let stderr = "";
     const timer = setTimeout(() => {
       reject(new Error(`Fixture server startup timed out. stderr=${stderr}`));
-    }, 15_000);
+    }, 30_000);
 
     child.stdout?.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
@@ -53,10 +68,30 @@ export async function startWebE2eServer(options?: {
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     stop: async () => {
-      if (!child.killed) {
-        child.kill();
+      if (child.exitCode !== null || child.killed) return;
+
+      const exitPromise = new Promise<void>((resolve) => {
+        child.once("exit", () => resolve());
+      });
+
+      try {
+        child.stdin?.write("STOP\n");
+        child.stdin?.end();
+      } catch {
+        // ignore broken pipe
       }
-      await new Promise((r) => setTimeout(r, 200));
+
+      await Promise.race([
+        exitPromise,
+        new Promise<void>((resolve) => {
+          setTimeout(() => {
+            if (child.exitCode === null && !child.killed) {
+              child.kill();
+            }
+            resolve();
+          }, 8_000);
+        }),
+      ]);
     },
   };
 }

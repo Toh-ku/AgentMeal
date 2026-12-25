@@ -1,30 +1,41 @@
 import { expect, test } from "@playwright/test";
-import { SAMPLE_PNG_BYTES } from "../../packages/fakes/src/index.js";
-import { loginAsE2eAdmin, startWebE2eServer } from "./helpers/web-e2e-fixture.js";
+import {
+  loginAsE2eAdmin,
+  SAMPLE_PNG_BUFFER,
+  startWebE2eServer,
+} from "./helpers/web-e2e-fixture.js";
 
 test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)", () => {
-  test("E2E-WEB-SHOPPING-AND-REMINDERS: confirms chat shopping proposal, reconciles on receipt confirm, and configures masked webhook reminder", async ({
+  test("E2E-WEB-SHOPPING-AND-REMINDERS: confirms chat shopping proposal, reconciles on presigned receipt confirm, and configures masked webhook reminder", async ({
     page,
   }) => {
     const server = await startWebE2eServer();
     try {
       await loginAsE2eAdmin(page, server.baseUrl);
-      await expect(page.getByText("今天吃什么").first()).toBeVisible();
+      await expect(page.getByText("本地服务已连接")).toBeVisible();
 
-      // Skip onboarding if visible
-      const guide = page.getByTestId("onboarding-guide");
-      if (await guide.isVisible().catch(() => false)) {
-        await guide.getByRole("button", { name: "跳过引导" }).click();
-        await expect(guide).toBeHidden();
+      // Wait deterministically for initial profile + conversations hydration & skip onboarding
+      if (!process.env.AGENTMEAL_E2E_BASE_URL) {
+        await page.getByRole("button", { name: "跳过引导" }).click();
+        await expect(page.getByText("今天想吃点什么？")).toBeVisible();
+      } else {
+        await page.waitForLoadState("networkidle");
+        const guide = page.getByTestId("onboarding-guide");
+        if (await guide.isVisible().catch(() => false)) {
+          await guide.getByRole("button", { name: "跳过引导" }).click();
+          await expect(guide).toBeHidden();
+        }
       }
 
       // 1. Ask assistant to propose adding items to shopping list -> approve PendingAction card
       const composer = page.locator("textarea");
       await composer.fill("帮我把西红柿和鲜牛奶加入待买清单");
-      await page.getByRole("button", { name: "发送" }).click();
+      const sendBtn = page.getByRole("button", { name: "发送" });
+      await expect(sendBtn).toBeEnabled();
+      await sendBtn.click();
 
       await expect(page.getByText("加入待买清单建议")).toBeVisible({
-        timeout: 10_000,
+        timeout: 15_000,
       });
       await page.getByRole("button", { name: "确认生效" }).click();
       await expect(page.getByText("已确认并同步至本地数据")).toBeVisible();
@@ -41,9 +52,9 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
       await fileInput.setInputFiles({
         name: "receipt.png",
         mimeType: "image/png",
-        buffer: Buffer.from(SAMPLE_PNG_BYTES),
+        buffer: SAMPLE_PNG_BUFFER,
       });
-      await expect(page.getByText("确认入库")).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByText("确认入库")).toBeVisible({ timeout: 15_000 });
       await page.getByRole("button", { name: /确认入库/ }).click();
 
       await expect(
@@ -86,7 +97,9 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
       );
 
       await page.getByRole("button", { name: "发送测试提醒" }).click();
-      await expect(page.getByText(/测试提醒已发送/)).toBeVisible();
+      await expect(page.getByText(/测试提醒已发送/)).toBeVisible({
+        timeout: 10_000,
+      });
       await expect(page.getByText("已送达")).toBeVisible();
 
       // Clear saved Feishu signing secret via inline toggle

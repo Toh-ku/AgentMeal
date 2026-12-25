@@ -20,11 +20,5 @@
     "apps/*/test/**/*.ts",
     "tests/**/*.ts",
     "test/**/*.ts"
-  ],
-  "exclude": [
-    "tests/e2e/web-*.spec.ts",
-    "tests/e2e/helpers/auth-client.ts",
-    "tests/e2e/helpers/web-e2e-fixture.ts",
-    "tests/e2e/helpers/web-e2e-server.ts"
   ]
 }

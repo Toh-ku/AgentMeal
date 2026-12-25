@@ -2,38 +2,48 @@
 
 适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0027](../adr/0027-provider-agnostic-vision-low-reasoning-and-output-budget.md)、[0032](../adr/0032-operator-based-receipt-intake-pipeline.md)、[0033](../adr/0033-receipt-pipeline-observability-feedback-diff-and-offline-eval.md)、[0035](../adr/0035-adopt-minio-object-storage-and-presigned-direct-upload.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)。
 
-AgentMeal 将视觉大模型（VLM）作为**可插拔的多模态小票/生鲜订单解析器**，严禁把模型识别结果直接写入正式库存。本规范定义从客户端预压缩、服务端入口校验与共享配额、VLM 适配与容错解析、草稿人工确认、采购清单联动到原图隐私治理的完整行为契约。
+AgentMeal 将视觉大模型（VLM）作为**可插拔的多模态小票/生鲜订单解析器**，严禁把模型识别结果直接写入正式库存。在 v1.0.0 中，图片上传采用「预签名直传 MinIO → 异步任务队列 → SSE 算子实时进度 → 草稿确认入库 → Token 额度结算/退还」的三步异步闭环，彻底将大二进制流与长耗时 VLM 推理从 Core API 剥离。
 
 ## 1. 设计原则与硬红线
 
 - **外部 VLM 输出一律视为不可信数据：** 必须经三段式 `ReceiptPipeline` 的条目级容错校验与确定性后置算子清洗标准化；识别结果**只能先落为 `pending_review` 状态的 `IntakeDraft`**，经用户逐项核对确认后方可进入正式库存。
-- **失败绝不静默丢弃或误入库：** 单条畸形输出支持局部抢救与安全隔离计入 `droppedItemCount`；上游超时、网络错误、顶层结构非法或全量条目不可恢复均 Fail-safe 落为 `failed` 草稿并保留脱敏 `errorSummary`，同时自动回滚本次共享视觉配额，引导用户重试或转手动录入。
-- **隐私最小化：** 提取 Prompt 明确丢弃小票中的收货人姓名、手机号、详细地址、支付账号、银行卡尾号与商户订单流水号；所有提取文本经 `ReceiptPiiScrubOp`（在 `redactString()` 基础上强化小票敏感模式脱敏）清洗，确保草稿、管线摘要与审计零隐私泄露；原图支持一键清理、按天数留存清理及孤儿自动清理。
-- **客户端预压缩 + 服务端零信任：** 前端预压缩仅用于提速与省流量，服务端仍强制校验包体上限、图片总数、魔数格式与单用户原图存储配额。
+- **失败绝不静默丢弃或误入库：** 单条畸形输出支持局部抢救与安全隔离计入 `droppedItemCount`；伪造魔数、上游超时、网络错误、顶层结构非法或全量条目不可恢复均 Fail-safe 落为 `failed` 任务与草稿，不写入库存并全额退还本次预冻结视觉额度，引导用户重试或转手动录入。
+- **隐私最小化：** 提取 Prompt 明确丢弃收货人姓名、手机号、详细地址、支付账号、银行卡尾号与商户订单流水号；所有提取文本经 `ReceiptPiiScrubOp` 强化清洗；原图存放在 MinIO，支持确认后一键清理、按天数留存清理及 Cron 24h 宽限期孤儿清理。
+- **客户端预压缩 + 服务端/Worker 零信任：** 前端预压缩仅用于提速与省流量；Core API 校验元数据与用户原图存储配额，`apps/worker-receipt` 下载 MinIO 对象时仍强制流式校验字节上限与文件头魔数。
 - **按购买批次独立入库（FEFO）：** 确认入库时按购买批次新增 `InventoryItem`（各自保留 `purchasedAt`、`expiresAt` 与 `sourceDraftId`），不做跨批次静默合并，确保精准追踪临期。
 
-## 2. 端到端数据流与分层边界
+## 2. 端到端异步数据流与分层边界
 
 ```mermaid
 flowchart LR
-  UI["apps/web\nReceiptIntakeModal\n+ image-compress.ts\n（<=2048px, JPEG 0.85）"]
-  HTTP["apps/server\nPOST /api/v1/intake-drafts/from-image\n11MB 入口 / 10MB 总图 / 魔数 / 配额预留"]
-  CORE["packages/core/intake\nIntakeService + ReceiptPipelineRunner\nStage1 前置去重/质量门禁/缓存复用\nStage2 VLM 抽取与条目级容错\nStage3 七算子确定性清洗富化"]
-  FS[("LocalImageStore\nreceipts/yyyy-mm/<id>.<ext>")]
-  VLM["packages/adapters/pi\nPiVisionIntakeProvider\n多图 image block + 60s 硬超时\n+ extractJsonObject 三级容错"]
-  DB[("SQLite agentmeal.db\nreceipt_images / intake_drafts\nintake_draft_items / intake_draft_images\ninventory_items / shopping_list_items / audit_events")]
+  UI["apps/web\nReceiptIntakeModal\n+ image-compress.ts"]
+  PROXY["Nginx / Ingress\n/s3/ -> minio:9000 (保留 Host)"]
+  S3[("MinIO\nreceipts/<userId>/yyyy-mm/<id>.<ext>")]
+  API["apps/server\n/receipt-uploads/presign\n/receipt-jobs (202)\n/receipt-jobs/:id/stream (SSE)"]
+  KAFKA["Kafka\nreceipt.jobs (.dlq)"]
+  WR["apps/worker-receipt\n零信任魔数校验 + ReceiptPipelineRunner\n+ CreditService 结算/退还"]
+  GW["apps/llm-gateway\n/internal/v1/vision/extract\n+ llm_usage_ledger"]
+  REDIS["Redis\nPubSub receipt:job:<id>"]
+  PG[("PostgreSQL (FORCE RLS)\nreceipt_jobs / receipt_images\nintake_drafts / inventory_items\ncredit_accounts / credit_ledger")]
 
-  UI -->|"multipart/form-data\n1–4 张图"| HTTP
-  HTTP --> CORE
-  CORE -->|"saveImage / 回滚 purge"| FS
-  CORE -->|"未命中缓存时调用 VisionIntakeProvider"| VLM
-  VLM -->|"原始 JSON 对象"| CORE
-  CORE -->|"条目级容错 + 确定性清洗 + 摘要落库"| DB
-  UI -->|"人工核对 POST /confirm"| HTTP
-  CORE -->|"单事务写库存 + 核销待买清单 + 纠错 Diff 审计"| DB
+  UI -->|"1. POST /presign"| API
+  UI -->|"2. 并行直传 PUT"| PROXY
+  PROXY --> S3
+  UI -->|"3. POST /receipt-jobs (202)"| API
+  API -->|"冻结视觉额度 & 写 queued 任务"| PG
+  API -->|"投递 ReceiptJobPayload"| KAFKA
+  UI <-->|"4. SSE 订阅算子实时进度"| API
+  KAFKA --> WR
+  WR <-->|"流式拉取 & 魔数校验"| S3
+  WR -->|"未命中缓存调用"| GW
+  WR -->|"实时发布 operator_progress"| REDIS
+  REDIS --> API
+  WR -->|"落库 pending_review 草稿 & 结算/退还"| PG
+  UI -->|"5. 人工核对 POST /confirm"| API
+  API -->|"单事务写库存 + 核销清单 + Diff 审计"| PG
 ```
 
-- `packages/core/intake` 仅依赖抽象端口 `VisionIntakeProvider`、`ImageStore`、`IntakeDraftRepository`、`InventoryRepository`、`ProfileRepository`（可选，供过敏原前置预警）与 `ShoppingListService`，不依赖具体模型 SDK、文件系统或原生图像库；离线单测、黄金评测集与 E2E 注入 `FakeVisionProvider` + 离线夹具。
+- `packages/core/intake` 仅依赖异步抽象端口 `ObjectStorage`、`VisionIntakeProvider`、`IntakeDraftRepository`、`InventoryRepository`、`ProfileRepository` 与 `ShoppingListService`，不依赖 `@aws-sdk/client-s3`、具体模型 SDK 或原生图像库。
 
 ## 3. 客户端预压缩与多图合并交互
 
@@ -45,32 +55,35 @@ flowchart LR
 | 跳过阈值 `RECEIPT_SKIP_COMPRESS_MAX_BYTES` | `600 KB` | 长边 `<= 2048px` 且体积 `<= 600 KB` 时直接跳过重编码 |
 | 输出质量 `RECEIPT_JPEG_QUALITY` | `0.85` | `<canvas>` 铺白底后输出 JPEG；若压缩后体积反增则保留原图 |
 | 异常回退 | 透明回退原图 | 浏览器不支持 `createImageBitmap` 或解码失败时直接上传原图，不阻断流程 |
-| 多图上限 `MAX_RECEIPT_IMAGES_PER_DRAFT` | `4 张` | 选 1 张时自动预压缩并直发；多选或续拍 2–4 张时进入排序队列，点击「合并识别」一次性提交 |
+| 多图上限 `MAX_RECEIPT_IMAGES_PER_DRAFT` | `4 张` | 选 1 张时自动预压缩并直传识别；多选或续拍 2–4 张时进入排序队列，点击「合并识别」一次性预签名直传与创建任务 |
 
-## 4. HTTP 接口、入口校验与共享配额
+## 4. 三步预签名直传、异步任务与额度结算
 
-所有端点均须携带有效会话 Cookie，写操作须通过同源校验。
+所有 API 端点均须携带有效会话 Cookie，写操作须通过同源校验。
 
 | 端点 | 方法与入参 | 行为与约束 |
 | --- | --- | --- |
-| `/api/v1/intake-drafts/from-image` | `POST multipart/form-data`（兼容 `file` 与多张 `files`，可选 `sourceType`: `receipt_photo \| app_order_screenshot`） | 入口总请求体上限 `11 MB`（超限 `413`）；图片张数 `1–4` 张；单张及合并总大小上限 `10 MB`（`413`）；逐张魔数校验（`FF D8 FF` JPEG、`89 50 4E 47 0D 0A 1A 0A` PNG、`RIFF....WEBP` WebP，非法返回 `415 UNSUPPORTED_MEDIA_TYPE`）；校验管理员共享模型已配置后预留 **1 次**共享 `vision` 配额（无论 1–4 张均仅扣 1 次）；若经 `ReceiptCacheLookupOp` 命中同租户历史可复用草稿（`draft.cacheHit === true`），自动退回本次共享视觉配额并记 `QUOTA_REFUNDED`（原因 `receipt_cache_hit`）；识别抛错、超时或返回 `failed` 草稿时自动回滚配额并记 `QUOTA_REFUNDED` 日志；成功返回 `201 { draft }` |
-| `/api/v1/intake-drafts/:id` | `GET` | 按当前租户返回指定草稿及全部条目与关联图片 ID 列表（`404 NOT_FOUND` 隔离跨租户访问） |
+| `/api/v1/receipt-uploads/presign` | `POST JSON`（`ReceiptUploadPresignRequestSchema`：`files[1..4]`、`sourceType`） | 校验文件名、允许 MIME（`image/jpeg` / `image/png` / `image/webp`）、单文件 `<= 10 MB` 及 `unpurgedBytes + sum(sizeBytes) <= maxUserReceiptBytes`（默认 `200 MB`，超限 `413 PAYLOAD_TOO_LARGE`）；生成 `objectKey = receipts/<userId>/<yyyy-mm>/<uuid>.<ext>`，使用仅含 Origin 的 `signerClient` 绑定 `ContentType` 与精确 `ContentLength` 签发预签名 URL，并将路径拼接 `/s3/` 前缀返回（`headers` 仅含 `{ "Content-Type" }`） |
+| 浏览器直传 `PUT /s3/<bucket>/<objectKey>` | 浏览器直接 `fetch` `PUT` 二进制文件 | Nginx / K8s Ingress 将 `/s3/(.*)` 重写为 `/$1` 转发至 MinIO 并保留 `Host` 头，满足浏览器 `CSP connect-src 'self'`；大图片字节流完全绕过 Core API |
+| `/api/v1/receipt-jobs` | `POST JSON`（`CreateReceiptJobInputSchema`：`objectKeys[1..4]`、`sourceType`，支持 `Idempotency-Key`） | 严格正则校验每个 `objectKey` 归属当前 `userId` 且无 `..` 穿越（越权返回 `403 FORBIDDEN`）；调用 `ObjectStorage.headObject()` 核实对象存在、非空且总大小与单用户配额未超限（`413`）；调用 `CreditService.freezeForVision(userId, jobId)` 预冻结 `100` Credits（余额不足返回 `402 INSUFFICIENT_CREDITS`）；落库 `receipt_jobs`（`queued`）并向 Kafka `receipt.jobs` 投递后返回 `202 Accepted { jobId, status, job }`（投递失败即标记失败并全额退还冻结额度） |
+| `/api/v1/receipt-jobs/:id`、`.../stream` | `GET` / `GET SSE` | 查询任务状态或订阅算子实时进度（API 先订阅 Redis `receipt:job:<jobId>` 再读 PG 初始态防竞态），流式推送 `job_status`、`operator_progress`、`job_completed`、`job_failed` |
+| `/api/v1/intake-drafts/:id` | `GET` | 按当前租户（PG `FORCE RLS`）返回指定草稿及全部条目与关联图片 ID 列表（跨租户返回 `404`） |
 | `/api/v1/intake-drafts/:id/confirm` | `POST JSON`（`ConfirmIntakeDraftInputSchema`） | 单事务确认入库并自动核销采购清单，返回 `{ draft, createdItems, reconciledShoppingItems, alreadyConfirmed }` |
-| `/api/v1/privacy/receipts` | `GET` | 返回当前租户原图统计 `ReceiptStorageStats`（`unpurgedCount`、`unpurgedBytes`、`purgedCount`、`purgeableCount`、`purgeableBytes`） |
-| `/api/v1/privacy/receipts/purge` | `POST JSON`（`PurgeReceiptsInputSchema`：`olderThanDays?`, `includeFailed=true`） | 物理删除已确认（及可选失败/取消）草稿关联原图并标记 `purged_at`，保护 `pending_review` 草稿原图不被误删 |
+| `/api/v1/privacy/receipts`、`.../purge` | `GET` / `POST` | 查询未清理原图统计，或物理删除 MinIO 非 `pending_review` 原图并标记 `purged_at` |
 
-## 5. VLM 适配、Prompt 约束与结构化解析
+## 5. 异步 Worker 识别、Prompt 约束与三段式算子管线
 
-### 5.1 `PiVisionIntakeProvider` 运行参数
+### 5.1 `apps/worker-receipt` 与 `GatewayVisionIntakeProvider`
 
-- **凭据来源：** 按 [ADR 0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md) 统一读取管理员 `system_secrets`（支持独立 `visionProvider` / `visionBaseUrl` / `visionApiKey` / `visionModel`，未单设时回退共享对话 Provider，或只读环境变量 `AGENTMEAL_MODEL_API_KEY`）。
-- **多图编码：** 将 1–4 张图片按用户顺序编码为 Base64 并作为多个独立 `image` block 放入同一轮 `user` 消息，避免垂直拼图导致的分辨率糊化。
-- **采样与超时控制：** `temperature: 0.1`、`maxTokens: 16384`；硬超时默认 `60,000ms`（可由 `AGENTMEAL_VISION_TIMEOUT_MS` 覆盖）并组合外部请求 `AbortSignal`。
-- **跨厂商通用低思考策略（[ADR 0027](../adr/0027-provider-agnostic-vision-low-reasoning-and-output-budget.md)）：** 不按厂商硬编码私有字段；统一通过 Pi SDK 协议能力传递低思考强度（原生协议经 `reasoning: "low"`，`model.api === "openai-completions"` 统一附带 `response_format: { type: "json_object" }` 与 `reasoning_effort: "low"`），防止思考过程耗尽输出预算截断 JSON（见 [open-questions.md](open-questions.md) `Q02`）。
+- **幂等抢占与零信任校验：** `apps/worker-receipt` 消费 Kafka `receipt.jobs`（支持最多 3 次重试与 `receipt.jobs.dlq` 死信队列），先执行 `ReceiptJobRepository.claimForProcessing(jobId)`（`WHERE status = 'queued'`）；随后逐个拉取 MinIO 对象字节并执行流式 `10 MB` 拦截与魔数校验（`FF D8 FF` JPEG、`89 50 4E 47 0D 0A 1A 0A` PNG、`RIFF....WEBP` WebP），失败即标记 `failed` 并全额退还冻结额度。
+- **网关调用与跨厂商低思考策略：** `GatewayVisionIntakeProvider` 携 `X-Correlation-Id: <jobId>` 调用 `apps/llm-gateway` `POST /internal/v1/vision/extract`（`temperature: 0.1`、`maxTokens: 16384`、多图独立 `image_url` block、跨厂商低思考强度提示与 `response_format: { type: "json_object" }`，硬超时默认 `60s`）。Gateway 内部负责主备模型熔断降级并将真实 Token 与 Credits 计入 `llm_usage_ledger`。
+- **Token 额度按真实用量结算 / 退还：**
+  - 命中 `ReceiptCacheLookupOp` 缓存复用（`draft.cacheHit === true`）、或管线失败（`failed` / 超时 / 魔数非法）时，调用 `CreditService.refundOnFailureOrCacheHit()` 全额释放预冻结额度，零扣费；
+  - 正常识别落库 `pending_review` 草稿时，查询 `llmUsageRepo.sumCreditsByCorrelationId(jobId)` 得到真实消耗，调用 `CreditService.settleFromUsage()` 多退少补。
 
 ### 5.2 系统 Prompt 强制规则
 
-1. 仅输出严格合法 JSON 对象，禁止额外解释文本；明确要求将小票识别作为直接图文提取任务处理，保持极简思考并直接输出结果，不展开冗长推理或逐项反复验算。
+1. 仅输出严格合法 JSON 对象，禁止额外解释文本；保持极简思考并直接输出结果。
 2. 严格丢弃收货人姓名、手机号、详细地址、支付账号、银行卡尾号与商户订单流水号。
 3. 购物袋、配送费、满减优惠、纸巾等非食品项若列出必须标记 `isFood: false`（草稿前端默认不勾选）。
 4. 无法确定保质期时 `estimatedShelfLifeDays` 填 `null`。
@@ -78,81 +91,61 @@ flowchart LR
 
 ### 5.3 三段式可插拔算子管线（`ReceiptPipeline` + `ReceiptOperator`）
 
-按 [ADR 0032](../adr/0032-operator-based-receipt-intake-pipeline.md)，`packages/core/src/intake/pipeline/` 抽象统一算子契约 `ReceiptOperator<TIn, TOut>`（声明 `name`、`stage`、`version` 与 `execute(input, ctx)`）及编排器 `ReceiptPipelineRunner`，按顺序执行三段共 10 个核心算子，并保持纯 TypeScript 零原生依赖：
+`ReceiptPipelineRunner` 顺序执行三段共 10 个纯 TypeScript 算子（通过 `onProgress` 回调实时推送 `operator_progress` 至 Redis Pub/Sub）：
 
 #### Stage 1 — 前置门禁与去重算子组（`pre_process`）
 
 | 算子 | 职责与行为 |
 | --- | --- |
-| `BatchSelfDedupOp` | 按字节计算每张图 `sha256`，自动剔除同一次多图上传中的重复图片并记入 `filteredCount`，避免重复落盘与浪费视觉 Token |
-| `ImageQualityGateOp` | 校验空字节、合法图片格式与纯 JS 零依赖解析的 JPEG/PNG/WebP 头部宽高，前置拦截损坏或过小（默认 `< 64px`）的无效图片并抛 `VALIDATION_ERROR`（`400`），阻断落盘与模型调用 |
-| `ReceiptCacheLookupOp` | 基于有序 `sha256` 指纹查询当前租户最近一条可复用的非失败草稿（`pending_review` 或 `confirmed`）；命中时标记 `cacheHit = true`、`reusedFromDraftId`，跳过 Stage 2 外部 VLM 调用并直接复用已提取条目生成新 `pending_review` 草稿，服务端据此免扣/退回共享视觉配额 |
+| `BatchSelfDedupOp` | 按字节计算每张图 `sha256`，剔除同批多图上传中的重复图片并记入 `filteredCount` |
+| `ImageQualityGateOp` | 校验空字节、合法图片格式与纯 JS 零依赖解析的 JPEG/PNG/WebP 头部宽高，前置拦截损坏或过小（默认 `< 64px`）的无效图片并抛 `VALIDATION_ERROR`（`400`） |
+| `ReceiptCacheLookupOp` | 基于有序 `sha256` 指纹异步查询当前租户最近一条可复用的非失败草稿（`pending_review` 或 `confirmed`）；命中时标记 `cacheHit = true`、`reusedFromDraftId`，跳过 Stage 2 外部 VLM 调用并复用条目，随后全额退还冻结额度 |
 
 #### Stage 2 — 抽取与条目级容错算子（`extract`）
 
 | 算子 | 职责与行为 |
 | --- | --- |
-| `VlmExtractAndRepairOp` | ① 对可重试上游瞬态错误（网络重置、HTTP 429/502/503/504，排除 `AbortError`）执行有界指数退避重试，严格响应外部 `AbortSignal` 与总超时；② 原始文本先经 `extractJsonObject(rawText)` 三级容错提取（剥离代码围栏 → 首尾花括号截取 → 修复尾逗号与漏逗号 `}{`）；③ **条目级校验与局部抢救**：顶层须为含 `items` 数组的对象（否则 Fail-safe 抛 `VLM_EXTRACTION_FAILED`）；逐条校验 `VlmExtractedItemSchema`，合法条目放行，字段残缺条目尝试从 `rawText` / `name` 做最小字段修复（回退 `quantity = 1`、`unit = "份"`、`location = "fridge"`、`confidence = 0.4` 并记 `operatorNotes: ["repaired_from_malformed_item"]`），既无 `rawText` 也无 `name` 的彻底损坏条目安全隔离并计入 `droppedItemCount`；仅当原 `items` 非空且全部条目均不可恢复时仍按 Fail-safe 落为 `failed` 草稿 |
+| `VlmExtractAndRepairOp` | ① 对瞬态上游错误执行有界指数退避重试；② 原始文本经 `extractJsonObject(rawText)` 三级容错提取；③ **条目级校验与局部抢救**：顶层须为含 `items` 数组的对象（否则 Fail-safe 抛 `VLM_EXTRACTION_FAILED`）；逐条校验 `VlmExtractedItemSchema`，残缺条目尝试从 `rawText` / `name` 做最小字段修复（回退 `quantity = 1`、`unit = "份"`、`location = "fridge"`、`confidence = 0.4` 并记 `repaired_from_malformed_item`），彻底损坏条目安全隔离并计入 `droppedItemCount`；仅当原 `items` 非空且全部不可恢复时才按 `failed` 失败 |
 
 #### Stage 3 — 确定性后置清洗、去重与富化算子链（`post_process`）
 
 | 序号 | 算子 | 职责与行为 |
 | --- | --- | --- |
-| 1 | `ReceiptPiiScrubOp` | 在 `redactString()` 基础上补齐小票高频敏感信息脱敏（16–19 位银行卡号/尾号标记、长订单流水号、中文详细门牌地址模式与会员手机号），保障 `rawText` 与 `name` 零隐私泄露 |
-| 2 | `NonFoodFilterOp` | 基于确定性非食品词典与正则（购物袋、环保袋、保温冰袋、配送费、包装费、满减/优惠券、抽纸/湿巾/垃圾袋/一次性餐具等）二次拦截，强制置 `isFood = false`、`selected = false` 并记 `operatorNotes: ["non_food_rule_filtered"]`；内置白名单防止误杀「袋装牛奶」「盒装鸡蛋」「打包菜」等正常食品 |
-| 3 | `IngredientCanonicalizeOp` | 调用抽离至 `packages/core/src/inventory/ingredient-normalizer.ts` 的共享 `normalizeIngredientName()` 计算 `canonicalName`（与采购清单核销共用同一口径），同步去除冗余促销前后缀并完整保留 `rawText` 溯源 |
-| 4 | `UnitAndQuantityCrossCheckOp` | 从 `rawText` 解析常见规格与倍数表达（如 `950ml*2`、`500g/袋`、`1.5kg`、`2斤`、`5两`），执行标准单位换算（`斤→500g`、`两→50g`、`kg→g`、`L→ml`），与 VLM 提取结果交叉校验，发现漏倍数或净重误标时自动修正或降置信度并记录 `operatorNotes` |
-| 5 | `CrossImageOverlapDedupOp` | 在多图或长小票场景下，基于 `canonicalName`、换算后标准量纲（含小容差）与原文相似度对相邻图片衔接处的重复食品条目执行确定性合并，保留高置信度项、累计 `mergedCount` 并记 `operatorNotes: ["merged_overlap_duplicate"]`（不同规格同类商品不误合并） |
-| 6 | `ShelfLifeAndLocationEnrichOp` | 基于常见生鲜品类先验知识表（绿叶菜、畜禽肉、海鲜、乳蛋、冷冻品、干货调味品等）补全缺失的 `estimatedShelfLifeDays` 与 `location`，对明显离谱估值（如鲜肉冷藏超长期或冷冻品放常温）纠偏并记录 `operatorNotes` |
-| 7 | `DraftAllergenFlagOp` | 读取当前租户 `UserProfile.allergens` 并复用 `checkAllergens()` 对食品条目的 `name` / `canonicalName` / `rawText` 执行确定性匹配，命中时填充 `allergenWarnings` 数组并写入 `operatorNotes`，供人工核对页标红预警（不静默删改用户凭证） |
+| 1 | `ReceiptPiiScrubOp` | 在 `redactString()` 基础上拦截 16–19 位银行卡号/尾号、长订单流水号、中文详细门牌地址模式与会员手机号 |
+| 2 | `NonFoodFilterOp` | 基于非食品词典与白名单防误杀规则（如不误杀「袋装牛奶」「盒装鸡蛋」「打包菜」），将购物袋/冰袋/配送费/抽纸等强制置 `isFood = false`、`selected = false` |
+| 3 | `IngredientCanonicalizeOp` | 调用 `packages/core/src/inventory/ingredient-normalizer.ts` 计算 `canonicalName`（与采购清单核销共用同一口径） |
+| 4 | `UnitAndQuantityCrossCheckOp` | 从 `rawText` 解析常见规格与倍数（如 `950ml*2`、`2斤`、`5两`），执行标准单位换算并与 VLM 结果交叉纠偏 |
+| 5 | `CrossImageOverlapDedupOp` | 基于 `canonicalName`、标准量纲与原文相似度合并多图衔接处重复条目，保留高置信度项并累计 `mergedCount` |
+| 6 | `ShelfLifeAndLocationEnrichOp` | 基于生鲜品类先验表补全与纠偏 `estimatedShelfLifeDays` 和 `location` |
+| 7 | `DraftAllergenFlagOp` | 异步读取 `UserProfile.allergens` 并复用 `checkAllergens()` 为命中条目附加 `allergenWarnings` 预警数组 |
 
 ### 5.4 算子级可观测报告、用户纠错 Diff 与离线黄金评测
 
-按 [ADR 0033](../adr/0033-receipt-pipeline-observability-feedback-diff-and-offline-eval.md)，管线配套三项工程闭环：
+- **算子级可观测报告（`ReceiptPipelineSummary`）：** 持久化于 `intake_drafts.pipeline_summary_json` 并写入 `intake_draft.pipeline_executed` 审计，前端弹窗据此展示缓存复用退费、过滤非食品数、合并重叠项数、局部恢复数及折叠耗时明细。
+- **用户纠错 Diff 闭环（`DraftCorrectionDiff`）：** 在 `IntakeService.confirmDraft()` 同一次 PG 事务内比对用户最终提交与管线原始生成条目，将脱敏纠错指标写入 `intake_draft.user_corrections` 审计；重复幂等确认不重复写审计。
+- **离线黄金评测集与 CLI 门禁（`pnpm eval:receipt-pipeline`）：** 在 `tests/fixtures/receipt-golden-dataset.ts` 维护 ≥ 25 组脱敏小票与长尾脏场景评测集，由 `scripts/eval-receipt-pipeline.mjs` 离线驱动真实 `ReceiptPipelineRunner` 校验 PII 泄露率 `=== 0%`、过敏原召回率 `=== 100%`、非食品召回率 `>= 95%`、食品误杀率 `<= 2%`、单位准确率 `>= 90%`、多图去重 F1 `>= 90%` 与 P95 延迟。
 
-- **算子级可观测报告（`ReceiptPipelineSummary`）：** `ReceiptPipelineRunner` 每次执行完毕产出脱敏的 `ReceiptPipelineSummary`（含 `pipelineVersion`、`totalDurationMs`、`cacheHit`、`reusedFromDraftId`、`inputImageCount`、`dedupedImageCount`、`droppedItemCount` 及逐算子 `OperatorTrace`：`name`、`stage`、`version`、`durationMs`、`inputCount`、`outputCount`、`filteredCount`、`mergedCount`、`modifiedCount`、`status`、`note?`）。该摘要持久化于 `IntakeDraft.pipelineSummary`（`intake_drafts.pipeline_summary_json`）并写入 `intake_draft.pipeline_executed` 审计事件，前端核对弹窗可据此轻量化展示「已复用缓存」「自动过滤非食品数」「自动合并重叠项数」「局部恢复异常项数」与可折叠耗时明细。摘要严禁包含原图字节或未脱敏敏感文本。
-- **用户纠错 Diff 闭环（`DraftCorrectionDiff`）：** 在 `IntakeService.confirmDraft()` 同一次 SQLite 事务内，将用户最终提交条目与管线原始生成的 `existing.items` 按 `id` 逐项比对，计算结构化 `DraftCorrectionDiff`（含 `totalItems`、`modifiedItems`、`editRate`、`unselectedCount`、`reselectedCount`、`addedItemCount` 与按字段聚合的 `fieldEdits`：`name`、`category`、`quantity`、`unit`、`location`、`expiresAt`），将脱敏后的统计摘要写入审计事件 `intake_draft.user_corrections`；重复幂等确认不重复写入纠错事件。
-- **离线黄金评测集与 CLI 门禁（`pnpm eval:receipt-pipeline`）：** 在 `packages/fakes/src/receipt-golden-dataset.ts` 维护不少于 **25 组**脱敏小票评测 Case（覆盖商超称重、多图重叠、复合规格、斤两换算、易误杀食品白名单、非食品混杂、隐私混杂、畸形条目局部恢复、极端保质期与过敏原命中/未命中），由 `scripts/eval-receipt-pipeline.mjs` 离线驱动真实 `ReceiptPipelineRunner` 输出量化报告并强制校验门槛：PII 泄露率 `=== 0%`、过敏原预警召回率 `=== 100%`、非食品召回率 `>= 95%`、食品误杀率 `<= 2%`、单位标准化准确率 `>= 90%`、多图去重 F1 `>= 90%` 及 P95 处理延迟。
+## 6. 原图存储配额、24h 宽限期与超时回收
 
-## 6. 草稿生命周期、重复检测与采购核销
+- **对象键规范：** `receipts/<userId>/<yyyy-mm>/<imageId>.<ext>`，单用户未清理原图配额默认 `200 MB`（`AGENTMEAL_MAX_USER_RECEIPT_BYTES`）。
+- **三重清理与超时守护：**
+  1. **用户手动一键清理：** `POST /api/v1/privacy/receipts/purge` 删除 MinIO 非 `pending_review` 对象并更新 `purged_at`。
+  2. **按天数留存清理（`apps/cron cleanup-orphan-objects`）：** 配置 `AGENTMEAL_RECEIPT_RETENTION_DAYS > 0` 时，自动清理超期的已确认/失败/取消原图。
+  3. **24 小时孤儿宽限期与僵死任务超时回收（`apps/cron cleanup-orphan-objects`）：** 清理超过 `24 小时`未绑定任何草稿的数据库 `receipt_images` 与 MinIO 上无数据库引用的游离对象（24h `lastModifiedAt` 宽限期保护正在进行的预签名直传）；同时回收在 `queued`/`processing` 停留超过 `RECEIPT_JOB_STALE_TIMEOUT_MS`（默认 `5m`）的僵死 `receipt_jobs`，标记 `MODEL_TIMEOUT` 失败、发 SSE `job_failed` 并全额退还冻结额度。
 
-### 6.1 数据表与关系（单一 `agentmeal.db`）
-
-`receipt_images`、`intake_drafts`、`intake_draft_images` 与 `intake_draft_items` 的完整列定义、复合外键与索引见 [08-database-schema.md](08-database-schema.md#41-小票与入库草稿域4-张)。
-
-### 6.2 缓存命中复用、疑似重复检测与事务确认
-
-- **SHA-256 查重与缓存复用：** `BatchSelfDedupOp` 先剔除同批重复图；`ReceiptCacheLookupOp` 基于有序 `sha256` 指纹优先查询当前租户最近一条可复用非失败草稿，精确命中时零 VLM 调用复用条目并标记 `cacheHit: true` / `reusedFromDraftId`（同时设置 `duplicateOfDraftId` 并由服务端退回本次共享视觉配额）；若仅部分图片命中历史草稿则保留 `duplicateOfDraftId` 提示疑似重复上传，由用户核对决定。
-- **原图落盘回滚：** 多图循环保存中任意一张失败时，立即尽力回滚已写入的 `receipt_images` 行与磁盘文件，避免产生半截脏记录。
-- **幂等确认（`confirmDraft`）：**
-  - 已处于 `confirmed` 的草稿再次调用直接返回原有 `createdItems`、`reconciledShoppingItems` 与 `alreadyConfirmed: true`，绝不重复建库存，也不重复写入 `intake_draft.user_corrections` 审计；
-  - 非 `pending_review`（如 `failed` / `cancelled`）返回 `409 CONFLICT`；
-  - 单次 SQLite 事务内完成：① 过滤 `selected && quantity > 0` 条目按批次批量新建 `InventoryItem`（`sourceDraftId = draft.id`）；② 调用 `ShoppingListService.reconcileWithReceiptItems()` 匹配并核销 `pending` 待买项（标为 `purchased` 并写 `linkedDraftId`）；③ 计算用户最终提交值与管线原始输出之间的 `DraftCorrectionDiff` 并写入脱敏审计事件 `intake_draft.user_corrections`；④ 更新草稿状态为 `confirmed`；⑤ 写入 `intake_draft.confirmed` 审计事件。
-
-## 7. 原图存储配额与隐私清理治理
-
-- **扁平化存储路径：** `LocalImageStore` 将原图存于 `<DATA_DIR>/receipts/<yyyy-mm>/<imageId>.<ext>`，严格校验 `imageId` 字符白名单与路径归一化，阻断目录穿越（`PATH_TRAVERSAL_BLOCKED`）。
-- **单用户原图配额：** 入库前校验 `unpurgedBytes + incomingTotalBytes <= maxUserReceiptBytes`（默认 `200 MB`，可由 `AGENTMEAL_MAX_USER_RECEIPT_BYTES` 配置），超限返回 `413 PAYLOAD_TOO_LARGE` 并引导一键清理。
-- **三重清理机制：**
-  1. **用户手动一键清理：** `POST /api/v1/privacy/receipts/purge` 清理非 `pending_review` 原图并删除空月份目录，记 `receipt_images.purged` 审计。
-  2. **按天数自动留存清理：** 配置 `AGENTMEAL_RECEIPT_RETENTION_DAYS > 0` 时，后台 5 分钟巡检自动清理超期已确认/失败/取消原图。
-  3. **24 小时孤儿原图与磁盘游离文件清理：** 后台巡检自动清理超过 `24 小时`未绑定任何草稿的数据库孤儿 `receipt_images`（记 `receipt_images.orphans_purged` 审计），以及磁盘上无数据库引用的游离图片文件，并移除空月份目录。
-
-## 8. 失败降级矩阵与验收测试
+## 7. 失败降级矩阵与验收测试
 
 | 故障场景 | HTTP / 错误码 | 系统行为与降级 |
 | --- | --- | --- |
-| 超过 4 张、空文件或总大小 `> 10 MB` / 请求体 `> 11 MB` | `400` / `413 PAYLOAD_TOO_LARGE` | 入口直接拦截，不落盘、不扣配额 |
-| 非 JPEG/PNG/WebP 魔数 | `415 UNSUPPORTED_MEDIA_TYPE` | 入口直接拦截，不落盘、不扣配额 |
-| 超出单用户 `200 MB` 原图存储配额 | `413 PAYLOAD_TOO_LARGE` | 拒绝落盘并提示先清理历史原图，配额回滚 |
-| 管理员未配置共享模型 Key / 当日视觉配额用尽 | `400` / `429 QUOTA_EXCEEDED` | 明确提示联系管理员或等待次日重置，手动入库仍可用 |
-| 损坏或分辨率过小（`< 64px`）图片 | `400 VALIDATION_ERROR` | `ImageQualityGateOp` 前置拦截，不落盘、不调用 VLM、不扣配额 |
-| VLM 超时（`> 60s`）或上游异常 | `502 VLM_TIMEOUT` / `VLM_EXTRACTION_FAILED` | 瞬态错误有界重试后仍失败时落盘 `failed` 草稿（含脱敏摘要与 `draftId`）、写 `intake_draft.failed` 审计、自动回滚共享视觉配额 |
-| VLM 返回非法 JSON 或全量条目不可恢复 | `502 VLM_EXTRACTION_FAILED` | 单条畸形尝试局部抢救/隔离；顶层非法或全量不可恢复时安全拦截并落盘 `failed` 草稿、写审计、回滚共享视觉配额，绝不写库存 |
+| 超过 4 张、空文件或单图 `> 10 MB` / 超单用户 `200 MB` 配额 | `400` / `413 PAYLOAD_TOO_LARGE` | `/presign` 或 `/receipt-jobs` 直接拦截，不冻结额度 |
+| 伪造 `objectKey` 跨用户访问或路径穿越 | `403 FORBIDDEN` | `/receipt-jobs` 直接拦截，不触碰 MinIO |
+| 可用 Token 额度不足（`< 100` Credits） | `402 INSUFFICIENT_CREDITS` | `/receipt-jobs` 拒绝创建任务，引导管理员调额或手动录入 |
+| 伪造非 JPEG/PNG/WebP 魔数或损坏图片（`< 64px`） | `415 UNSUPPORTED_MEDIA_TYPE` / `400 VALIDATION_ERROR` | `worker-receipt` 安全拦截标记任务 `failed` 并全额退还冻结额度 |
+| VLM 超时、网关故障或返回非法/全量损坏 JSON | `502 VLM_TIMEOUT` / `VLM_EXTRACTION_FAILED` | 网关熔断降级 & Worker 重试后仍失败则落盘 `failed` 任务与草稿，全额退还冻结额度 |
 
 | 测试层级 | 覆盖范围 | 测试文件 / 命令 |
 | --- | --- | --- |
-| 前端与适配器单测 | 客户端预压缩缩放/白底/回退、魔数校验/路径穿越、`PiVisionIntakeProvider` JSON 容错/多图/跨厂商低思考参数/超时 | `apps/web/test/image-compress.test.ts`、`packages/adapters/test/image-store.test.ts`、`packages/adapters/test/pi-vision-provider.test.ts` |
-| 核心逻辑与算子单测 | 草稿创建/确认/幂等/失败降级、纠错 Diff、原图存储配额、24h 孤儿清理与手动/留存清理；Stage 1–3 全套算子正向、边界与防误杀验证 | `packages/core/test/intake.test.ts`、`packages/core/test/receipt-pipeline-stage1-2.test.ts`、`packages/core/test/receipt-pipeline-stage3.test.ts` |
-| 离线黄金评测门禁 | ≥ 25 组脱敏小票与长尾脏场景全量回归，校验 PII 零泄露、过敏原 100% 召回、非食品召回、误杀率、去重 F1、单位准确率与 P95 延迟 | `pnpm eval:receipt-pipeline`（`packages/fakes/src/receipt-golden-dataset.ts` + `scripts/eval-receipt-pipeline.mjs`） |
-| 端到端与离线夹具 E2E | 权威场景 ID（含 `E2E-INTAKE-DRAFT`、`E2E-RECEIPT-PURGE`、`E2E-OFFLINE-FIXTURES`、`E2E-INTAKE-MULTI-IMAGE`、`E2E-ORPHAN-RECEIPT-AND-STORAGE-QUOTA`、`E2E-WEB-CORE-FLOW`、`E2E-WEB-MULTI-IMAGE-INTAKE` 等）与测试文件路径统一维护于 [04-delivery.md#3-e2e-验收场景表](04-delivery.md#3-e2e-验收场景表) | 见 `04-delivery.md` |
+| 前端与适配器测试 | 客户端预压缩、Credits 进度状态机、MinIO 预签名直传 `/s3/` 与魔数拦截、`GatewayVisionIntakeProvider` | `apps/web/test/image-compress.test.ts`、`apps/web/test/credits-and-receipt-job.test.ts`、`apps/web/test/receipt-pipeline-ui.test.ts`、`packages/adapters/test/integration/minio-presign.test.ts`、`packages/adapters/test/pi-vision-provider.test.ts` |
+| 核心逻辑与算子单测 | Stage 1–3 全套算子、纠错 Diff、Credit 冻结/结算/退还 | `packages/core/test/receipt-pipeline-stage1-2.test.ts`、`packages/core/test/receipt-pipeline-stage3.test.ts`、`packages/core/test/correction-diff.test.ts`、`packages/core/test/credit-service.test.ts` |
+| 离线黄金评测门禁 | ≥ 25 组脱敏小票与长尾脏场景全量回归门禁 | `pnpm eval:receipt-pipeline`（`tests/fixtures/receipt-golden-dataset.ts` + `scripts/eval-receipt-pipeline.mjs`） |
+| 分布式容器 E2E 与浏览器 E2E | 权威场景 ID 与测试文件路径统一维护于 [04-delivery.md#3-e2e-验收场景表](04-delivery.md#3-e2e-验收场景表) | `tests/e2e/distributed/presigned-receipt-async-flow.test.ts`、`tests/e2e/web-core-flow.spec.ts`、`tests/e2e/web-intake-multi-image.spec.ts` |

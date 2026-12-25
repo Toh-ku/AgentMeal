@@ -2,7 +2,7 @@
 
 适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0011](../adr/0011-llm-context-summarizer-with-deterministic-fallback.md)、[0012](../adr/0012-allergen-text-guard-negation-disambiguation.md)、[0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0029](../adr/0029-natural-conversational-persona-and-pacing-in-l1-policy.md)、[0030](../adr/0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)。
 
-AgentMeal 的核心不是把用户提问直接透传给大模型的纯问答外壳，而是一个**拥有显式状态、分层记忆、受控工具调用与写前确认门禁的饮食决策 Agent**。本规范定义上下文拼装、工具契约、推理循环与上下文压缩的精确行为。
+AgentMeal 的核心不是把用户提问直接透传给大模型的纯问答外壳，而是一个**拥有显式状态、分层记忆、受控工具调用与写前确认门禁的饮食决策 Agent**。在 v1.0.0 云原生架构中，Agent Loop 运行在独立消费节点 `apps/worker-agent`，所有模型调用收口于无状态 `apps/llm-gateway`，长对话压缩经 PostgreSQL `outbox_events` 委托 `apps/worker-async` 异步执行。
 
 ## 1. 四层上下文管理架构
 
@@ -30,7 +30,7 @@ flowchart LR
   L2 --> ASM
   L3 --> ASM
   L4 --> ASM
-  ASM --> LLM["AgentRuntime.runTurn"]
+  ASM --> WA["apps/worker-agent\nAgentRuntime.runTurn -> GatewayClient -> llm-gateway"]
 ```
 
 ### 各层内容与默认 Token 预算策略
@@ -40,13 +40,13 @@ flowchart LR
 | **L1 静态规则** | 代码内置模板（按 [ADR 0029](../adr/0029-natural-conversational-persona-and-pacing-in-l1-policy.md) 拆分为「沟通风格与对话节奏」和「后台安全与工具规则」两段） | System Prompt 首段 | ~800 tokens | 不可裁剪 |
 | **L2 持久化记忆** | `UserProfile` + 临期 Top-10 + 近 5 天 `MealLog` 菜名 | System Prompt 结构化块 | ~1,200 tokens | 超限时优先保留过敏原、忌口、厨具与临期 Top-5，精简常备调料与餐史条数；**过敏原与忌口永不裁剪** |
 | **L3 工作记忆** | 当前会话 `WorkingContext` JSON 摘要 | System Prompt 尾部动态块 | ~600 tokens | 超限时仅保留最近 5 条候选/已拒绝记录；当前餐次、耗时上限与临时排除项永不裁剪 |
-| **L4 历史与工具结果** | `ContextSummary` + 最近 4 轮（8 条）原始消息 + 尾部动态在库清单快照（[ADR 0030](../adr/0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md)，仅当前轮生效不落历史表，保护前部前缀 KV-Cache）+ 本轮按需 Tool 返回 | Messages 列表 | ~5,400 tokens | 触发滚动压缩（见第 4 节）；在库快照默认最多注入 40 条（确定性排序 `expires_at ASC, id ASC`）并标注是否截断；单条 Tool 返回超过上限时由核心层分页/截断并提示筛选条件 |
+| **L4 历史与工具结果** | `ContextSummary` + 最近 4 轮（8 条）原始消息 + 尾部动态在库清单快照（[ADR 0030](../adr/0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md)，仅当前轮生效不落历史表，保护前部前缀 KV-Cache）+ 本轮按需 Tool 返回 | Messages 列表 | ~5,400 tokens | 触发异步滚动压缩（见第 4 节）；在库快照默认最多注入 40 条（确定性排序 `expires_at ASC, id ASC`）并标注是否截断；单条 Tool 返回超过上限时由核心层分页/截断并提示筛选条件 |
 
-> 上述 Token 估算阈值基于典型 8k–16k 有效关注窗口设计（避免长上下文注意力退化与过高费用），支持通过配置按模型档位调整；本地零依赖四分桶 Token 估算器（汉字 `1.2`、全角标点 `1.0`、数字/JSON 结构符 `0.5`、其他 ASCII `0.28`）已在 M2 校准并验证，默认压缩阈值（16 条消息 / 4,500 tokens）保持不变（见 [open-questions.md](open-questions.md) `Q03`）。
+> 上述 Token 估算阈值基于典型 8k–16k 有效关注窗口设计，本地零依赖四分桶 Token 估算器（汉字 `1.2`、全角标点 `1.0`、数字/JSON 结构符 `0.5`、其他 ASCII `0.28`）在 M2 校准并验证，默认压缩阈值（16 条消息 / 4,500 tokens）保持不变（见 [open-questions.md](open-questions.md) `Q03`）。
 
 ## 2. 工作记忆（WorkingContext）结构与收敛机制
 
-多轮对话中用户常逐步收窄条件（例如：「今晚吃什么」→「不要辣的」→「只有 15 分钟，西红柿炒蛋昨天刚吃过」→「那就做第二个方案吧」）。为防止临时约束淹没在长文本或被压缩丢失，系统为每个 `Conversation` 持久化一份结构化 `WorkingContext`：
+多轮对话中用户常逐步收窄条件，为防止临时约束淹没在长文本或被压缩丢失，系统为每个 `Conversation` 持久化一份结构化 `WorkingContext`：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ flowchart LR
 | `prioritizeIngredients` | `string[]` | 本餐明确想优先消耗的食材名称或 ID |
 | `candidates` | `Array<{ id, title, usedItemIds, missingItems, estMinutes, status }>` | 当前会话内已提出并跟踪的候选菜品（`proposed` / `rejected` / `selected`） |
 
-前端对话页顶部以可交互标签形式展示生效中的 `WorkingContext`（如「晚餐 · <=20分钟 · 排除: 辣」），用户可随时点击清除某个过时约束，无需重新用自然语言纠偏。
+前端对话页顶部以可交互标签形式展示生效中的 `WorkingContext`，用户可随时点击清除某个过时约束，立即生效于下一轮上下文拼装。
 
 ## 3. Tool 契约清单与权限分级
 
@@ -77,50 +77,47 @@ flowchart LR
 | `inventory_propose_adjust` | MutateProposal | 用户盘点剩余量、标为偏少/用完或报损丢弃时，针对已核实 `itemId` 提议调整库存 | `{ items: Array<{ itemId, itemName?, setQuantity?, status?, notes?, reason }>, summary? }` | **不直接写库存**；生成 `inventory_adjust` `PendingAction`，目标不存在时安全跳过 |
 | `inventory_propose_consume` | MutateProposal | 在用户决定做某道菜后，提议扣减对应食材数量或标记已用完 | `{ items: Array<{ itemId, deltaQty?, markConsumed?, reason }>, mealTitle? }` | **不直接写库存**；生成 `PendingAction`，待用户点确认后事务扣减 |
 | `meal_log_propose_record` | MutateProposal | 提议记录一顿餐食（适用于外卖/外出就餐仅记餐史） | `{ mealDate, mealSlot, title, usedItems, notes? }` | **不直接写餐史**；生成 `PendingAction`，待用户确认 |
-| `meal_propose_adopt` | MutateProposal | 用户采纳某道现做菜品时优先调用，一次生成「记录餐史 + 关联扣减库存」组合确认动作 | `{ mealDate, mealSlot, title, usedItems, consumeItems, notes? }` | **不直接写库**；生成 `meal_adopt` `PendingAction`，确认后于单次事务原子写入餐史并扣减库存，受过敏原硬拦截保护 |
+| `meal_propose_adopt` | MutateProposal | 用户采纳某道现做菜品时优先调用，一次生成「记录餐史 + 关联扣减库存」组合确认动作 | `{ mealDate, mealSlot, title, usedItems, consumeItems, notes? }` | **不直接写库**；生成 `meal_adopt` `PendingAction`，确认后于单次 PostgreSQL 事务原子写入餐史并扣减库存，受过敏原硬拦截保护 |
 | `profile_propose_update` | MutateProposal | 当用户在对话中表达长期偏好变更（如「我对花生过敏」「新买了电高压锅」），提议更新长期画像 | `{ patch: Partial<UserProfile>, reason: string }` | **不直接改画像**；生成 `PendingAction`，待用户确认 |
 
 > **命名兼容约束：** 所有 Tool 名称统一使用 `snake_case`（严格满足 `^[a-zA-Z0-9_-]+$`），兼容 DeepSeek、OpenAI、Anthropic 与 Gemini 等全部主流函数调用协议。
 
 ### 组合动作体验约定
 
-当用户明确表示「就做番茄滑蛋吧」时，Agent 优先单次调用 `meal_propose_adopt` 生成一张统一的 `meal_adopt`（「采纳并更新库存」）组合确认卡片，用户可取消勾选单项或微调扣减数量后一键确认，在单次 SQLite 事务内原子写入餐史与扣减库存；若同回合产生多张独立待确认卡片，前端亦提供「全部确认」收口按钮。
+当用户明确表示「就做番茄滑蛋吧」时，Agent 优先单次调用 `meal_propose_adopt` 生成一张统一的 `meal_adopt`（「采纳并更新库存」）组合确认卡片，用户可取消勾选单项或微调扣减数量后一键确认，在单次 PostgreSQL 事务内原子写入餐史与扣减库存；若同回合产生多张独立待确认卡片，前端亦提供「全部确认」收口按钮。
 
-## 4. 上下文滚动压缩（Context Compaction）
+## 4. 异步上下文滚动压缩（Outbox + Optimistic Lock）
 
-当满足任一条件时触发压缩：
+当满足任一条件时在回合结束后触发异步压缩：
 - 当前未压缩原始消息达到 **16 条（约 8 轮对话）**；或
 - L4 历史消息估算 Token 数超过预算阈值（默认 **4,500 tokens**）。
 
-压缩规则：
-1. 保留最近 **4 轮（8 条）** 完整原始消息不动，仅压缩更早的消息（连同上一版 `ContextSummary` 合并滚动更新）。
-2. 压缩产物必须符合结构化 `ContextSummary` Schema，包含：
-   - `confirmedDecisions`：本会话已敲定的决策；
-   - `rejectedOptions`：用户否决的菜品与原因；
-   - `mentionedFacts`：对话中提到但尚未写入长期画像的重要背景；
-   - `openQuestions`：尚未解决的追问；
-   - `coveredUntilMessageId`：覆盖截止消息 ID（保证幂等与可追溯）。
-3. **LLM 优先与安全降级策略：** 生产环境默认通过 `FallbackContextSummarizer` 优先调用 `PiContextSummarizer`（受 `AGENTMEAL_SUMMARIZER_TIMEOUT_MS` 独立硬超时保护，默认 25s，输出经 `ContextCompactionResultSchema` 严格校验，不额外扣减用户聊天配额）；若当前无可用 API Key、模型超时或返回非法结构，自动降级为 `DeterministicFallbackSummarizer`（或在极端异常时保留上一版有效 `ContextSummary`），并在 `context_compaction.succeeded` 审计载荷中记录 `source`（`llm` / `deterministic_fallback`）与 `durationMs`；**绝不丢弃 L1、L2（过敏原/忌口）与 L3（`WorkingContext`）**。
+异步编排与一致性规则：
+1. **事务内投递 Outbox：** `AgentService` 落库本轮消息时，若检测到达到阈值，在**同一 PostgreSQL 事务**内向 `outbox_events` 写入一条 `context.compaction_requested` 事件（携带 `conversationId`、`workingContext` 与 `expectedPreviousCoveredUntilMessageId`），绝不在请求主链路内阻塞等待摘要模型。
+2. **中继与执行：** `apps/worker-async` 通过 `FOR UPDATE SKIP LOCKED` 拉取 `outbox_events` 投递至 Kafka `outbox.events`，并在消费侧运行 `ContextCompactor`（保留最近 **4 轮（8 条）** 完整原始消息不动，滚动合并压缩更早消息为 `ContextSummary`）。
+3. **LLM 优先与零额度扣费：** `worker-async` 默认经 `FallbackContextSummarizer` 调用 `GatewayContextSummarizer`（指向 `apps/llm-gateway` `POST /internal/v1/summarize`，受独立硬超时保护，输出经 `ContextCompactionResultSchema` 严格校验）。`llm-gateway` 在 `llm_usage_ledger` 中记录本次压缩的 Token 与成本遥测，但 **`credits_charged` 固定为 `0`**，系统不向用户扣减额度。若 Gateway 不可用或返回非法结构，自动降级为 `DeterministicFallbackSummarizer`；**绝不丢弃 L1、L2（过敏原/忌口）与 L3（`WorkingContext`）**。
+4. **乐观锁防并发覆盖：** `PgConversationRepository.saveContextSummary(summary, { expectedPreviousCoveredUntilMessageId })` 在事务中执行 `SELECT id FROM conversations WHERE id = $1 FOR UPDATE`，校验当前最新 `covered_until_message_id IS NOT DISTINCT FROM $expected` 且借助 `UNIQUE (conversation_id, covered_until_message_id)` 约束；若已有更新版本的摘要提交，安全返回 `{ saved: false }` 并跳过落库，杜绝乱序消息覆盖新摘要。
 
-## 5. Agent 执行循环与护栏（基于 Pi SDK）
+## 5. 分布式 Agent 执行循环与护栏（Worker + Pi SDK + Gateway）
 
-Agent Loop 默认由封装在 `packages/adapters/pi` 中的 **`@earendil-works/pi-agent-core`** 驱动，底层模型流式协议由 **`@earendil-works/pi-ai`** 提供（见 [ADR 0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)）。核心领域逻辑通过 Pi 原生生命周期钩子注入，确保「管线复用、业务解耦、离线可测」：
+Agent Loop 由运行在 `apps/worker-agent` 中的 `PiAgentRuntime`（封装 `@earendil-works/pi-agent-core`）驱动，底层通过 `createGatewayStreamFn` 调用 `apps/llm-gateway` `/internal/v1/chat/stream`（携带 `X-Correlation-Id: <runId>` 将多轮工具调用串联归因，单次 HTTP 请求保留独立 `X-Request-Id`）。核心领域逻辑通过 Pi 原生生命周期钩子注入：
 
-| Pi SDK 管线节点 | AgentMeal 挂载职责 |
+| Pi SDK / Worker 节点 | AgentMeal 挂载职责 |
 | --- | --- |
+| Redis 分布式锁 & 取消订阅 | `apps/worker-agent` 消费 `conversation.commands` 时先获取 `conv-lock:<userId>:<conversationId>`（30s TTL，每 10s 续约），检查 `GET run:cancel:<runId>` 并订阅 `conv:cancel:<conversationId>`；流式帧同步写入 Kafka `conversation.events`、Redis List `run:events:<runId>` 与 Pub/Sub `conv:events:<runId>` |
 | `AgentMessage[]` 扩展消息 | 同时承载标准对话消息与应用自定义消息（如 `PendingAction` 卡片事件、`ContextSummary` 摘要锚点、状态提示） |
-| `transformContext(messages, signal)` | 调用 `packages/core/context` 执行四层上下文预算校验、滚动摘要压缩与近期窗口裁剪 |
+| `transformContext(messages, signal)` | 调用 `packages/core/context` 执行四层上下文预算校验、已落库 `ContextSummary` 裁切与近期窗口组装 |
 | `convertToLlm(messages)` | 过滤 UI 专用消息、将自定义状态块归一化为标准 LLM `Message[]` 并经过统一脱敏函数 |
 | `AgentTool`（Zod → JSON Schema 桥接） | 注册表驱动执行第 3 节定义的 Read / SessionWrite / MutateProposal 三级工具 |
 | `beforeToolCall` | 执行单回合最大工具轮次守卫、Zod 入参二次校验与过敏原确定性预拦截；违规时阻断执行或返回结构化错误 |
 | `afterToolCall` | 写入脱敏 `AuditEvent`、对工具结果执行长度截断/分页保护；必要时触发 `terminate` 收敛 |
-| `streamFn` | 生产环境接入 `@earendil-works/pi-ai`；E2E 测试注入 `packages/fakes` 的确定性 `FakeStreamFn`，直接验证真实 `pi-agent-core` 循环 |
+| `streamFn` | 生产环境经 `createGatewayStreamFn` 接入 `apps/llm-gateway`；容器集成测试通过 `apps/llm-gateway` 连接协议级 `MockLlmServer` 验证完整 `pi-agent-core` 循环 |
 
 核心护栏规则（独立于底层 SDK 必须恒成立）：
 
-1. **最大工具轮次与优先并行策略：** 单次用户消息触发的推理循环最多执行 **6 次 Tool 轮次**（支持并鼓励单轮并行调用多个互不依赖的 Tool，如同时调用 `working_context_patch` 与 `meal_propose_adopt`）。达到上限仍未结束时，在 `beforeToolCall` 拦截后续调用并注入收敛指令，要求模型基于已获取数据直接回复。
+1. **最大工具轮次与优先并行策略：** 单次用户消息触发的推理循环最多执行 **6 次 Tool 轮次**（支持并鼓励单轮并行调用多个互不依赖的 Tool）。达到上限仍未结束时，在 `beforeToolCall` 拦截后续调用并注入收敛指令，要求模型基于已获取数据直接回复。
 2. **输入输出严格校验：** 模型生成的 Tool 参数在 `beforeToolCall` / 工具入口经 `packages/protocol` Zod Schema 校验；若参数非法，向模型返回结构化校验错误供其自修复（单 Tool 最多重试 1 次），再次失败则终止该 Tool 并安全提示用户。
-3. **禁止编造库存与去模板化推荐原则：** L2 与尾部动态在库快照已实时注入画像、临期、近 5 天餐史及在库食材清单（含精确 `itemId`）。若尾部快照未截断，模型应直接据此核对与推荐，**无需重复调用** `inventory_search` / `inventory_list_expiring` / `profile_get` / `meal_log_recent`；仅在快照标记「已截断」或需按特殊条件筛选时按需调用只读 Tool。面向用户回复采用自然口语（禁止复述内部工具名与系统术语，不强制机械三栏台账），同时必须实事求是区分家里现有库存、常备调料与缺少/可替代项，严禁编造库存。
+3. **禁止编造库存与去模板化推荐原则：** L2 与尾部动态在库快照已实时注入画像、临期、近 5 天餐史及在库食材清单（含精确 `itemId`）。若尾部快照未截断，模型应直接据此核对与推荐，**无需重复调用**只读 Tool；面向用户回复采用自然口语，同时必须实事求是区分家里现有库存、常备调料与缺少/可替代项，严禁编造库存。
 4. **过敏原确定性二次防线：** 当 `UserProfile.allergens` 非空时，核心层在 `beforeToolCall` 对即将生成的 `PendingAction`（`inventory_propose_consume`、`meal_log_propose_record`、`meal_propose_adopt` 与 `shopping_list_propose_add`）执行零豁免确定性关键词/食材别名硬拦截；对最终自然语言回复执行分句级规避语境消歧（`checkAllergensInReplyText`），避免对「已为您避开花生油」类安全说明误报警告，同时对所有正向或不确定提及坚持 Fail-safe 追加安全警告并写入 `AuditEvent`。
 
 ## 6. PendingAction 生命周期
@@ -131,7 +128,7 @@ stateDiagram-v2
   pending --> approved: 用户点击确认（可附带微调）
   pending --> rejected: 用户点击取消/忽略
   pending --> expired: 超过有效期（默认 24 小时）或关联库存已失效
-  approved --> [*]: 事务执行副作用 + 写入 AuditEvent
+  approved --> [*]: PG 事务执行副作用 + 写入 AuditEvent
   rejected --> [*]: 将拒绝结果反馈至 WorkingContext
   expired --> [*]
 ```

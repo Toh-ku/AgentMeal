@@ -6,23 +6,22 @@
 
 ## 1. 单份计划的完成定义（Definition of Done）
 
-- 代码通过仓库的全部静态检查（TypeScript 严格类型检查 `tsc --noEmit`、依赖边界检查、文档一致性检查）以及计划列出的所有单元测试、容器集成测试与分布式 E2E 测试。
+- 代码通过仓库的全部静态检查（TypeScript 严格类型检查 `tsc --noEmit`、依赖边界检查 `pnpm check:deps`、文档一致性检查 `pnpm check:docs`）以及计划列出的所有单元测试、容器集成测试、分布式多副本 E2E 与 Playwright 浏览器 E2E 测试。
 - 凡涉及系统行为、协议契约或架构边界变化，对应的 `docs/spec/`、`docs/adr/` 与 `packages/protocol` 已在同一次提交中同步更新。
 - 新增的用户可见或协议可见行为，已补充到下方「E2E 验收场景表」并落地对应自动化测试。
 - `docs/plans/README.md` 中该计划的状态已更新。
 
 ## 2. 测试策略
 
-- **多副本容器 E2E 优先：** 使用真实 `packages/core` + 真实 `packages/adapters`（真实 PostgreSQL RLS、Redis、Kafka KRaft、MinIO + Nginx `/s3/`）+ 真实 `apps/llm-gateway` + 2 个无状态 `apps/server` 副本 + 独立 `worker-agent`/`worker-receipt`/`worker-async`/`cron`，仅以协议级 `MockLlmServer` 替换外部上游 LLM API，完整验证分布式闭环、故障切换与边界条件。
-- **适配器容器集成测试：** `packages/adapters/test/integration/` 针对真实 PostgreSQL 双角色 RLS、MinIO 预签名代理、Redis Lua 协调与 Kafka 分区/DLQ 运行容器集成测试。
-- **单元测试：** 聚焦纯逻辑与边界条件：
+- **多副本容器 E2E 优先：** 使用真实 `packages/core` + 真实 `packages/adapters`（真实 PostgreSQL 16 RLS、Redis、Kafka KRaft、MinIO + Nginx `/s3/`）+ 真实 `apps/llm-gateway` + 2 个无状态 `apps/server` 副本 + 独立 `worker-agent`/`worker-receipt`/`worker-async`/`cron`，仅以协议级 `MockLlmServer`（`test/helpers/mock-llm-server.ts`）替换外部上游 LLM API，完整验证分布式闭环、故障切换与边界条件。
+- **适配器容器集成测试：** `packages/adapters/test/integration/`（`postgres-rls.test.ts`、`minio-presign.test.ts`、`redis-coordination.test.ts`、`kafka-bus.test.ts`）针对真实容器运行双角色 RLS、MinIO 预签名代理、Redis Lua 协调与 Kafka 分区/DLQ 集成测试。
+- **单元测试：** 聚焦纯逻辑与边界条件（零 `@agent-meal/fakes`）：
   - 四层上下文拼装器（Token 预算裁剪优先级、过敏原/忌口永不裁剪）；
   - 滚动摘要压缩触发条件与失败回退逻辑；
   - 小票识别管线算子（同批自去重、纯 JS 图片头质量校验、缓存复用、条目级局部容错、PII 强化脱敏、非食品过滤及防误杀、食材标准名归一、规格单位交叉换算、多图重叠去重、保质期纠偏与过敏原前置预警）；
-  - 临期天数计算与库存下限防负数钳制；
-  - 过敏原确定性拦截、敏感信息统一脱敏器与账户 Token 额度数学结算。
+  - 临期天数计算、Webhook SSRF 守卫与账户 Token 额度冻结/结算/退还/管理员调额数学结算。
 - **离线黄金评测集与质量门禁（`pnpm eval:receipt-pipeline`）：** 在 `tests/fixtures/receipt-golden-dataset.ts` 维护不少于 **25 组**脱敏小票与长尾脏数据黄金评测集，通过 `scripts/eval-receipt-pipeline.mjs` 离线驱动真实 `ReceiptPipelineRunner` 全套算子并输出量化指标表，强制校验质量门槛：隐私零泄露率（`=== 0%`）、过敏原预警召回率（`=== 100%`）、非食品拦截召回率（`>= 95%`）、食品误杀率（`<= 2%`）、单位/数量标准化准确率（`>= 90%`）、多图重叠去重 F1（`>= 90%`）、条目局部恢复率与 P95 处理延迟；任一门槛不达标返回非零退出码。
-- **离线录制与真实冒烟：** 准备脱敏后的超市小票与生鲜 App 订单截图解析夹具（`tests/fixtures/receipt-fixtures.ts`）用于 CI 回归；涉及真实 VLM/LLM API 行为的变更，在 PR 中记录真实环境手工冒烟清单与结果。
+- **Playwright 浏览器端到端验收（`pnpm test:e2e:web`）：** 默认在本地自动拉起完整多副本分布式栈（`MockLlmServer` + `llm-gateway` + `api-1`/`api-2` 经本地轮询与 `/s3/` 反代 + 三类 Worker + `apps/web/dist` + 真实 PG/Redis/Kafka/MinIO），也支持通过设置 `AGENTMEAL_E2E_BASE_URL`（如 `http://127.0.0.1:8080`）直接针对 `docker compose up -d` 全栈执行真实浏览器验收。
 
 ## 3. E2E 验收场景表
 
@@ -47,9 +46,9 @@
 | `E2E-CONVERSATION-BUSY-LOCK` | 同一会话并发发送两条消息 → 第二条立即返回 `409 CONVERSATION_BUSY`；显式 `POST /cancel` 在产出正文前取消流并全额退还预冻结额度 | M6 / M12 | `tests/e2e/distributed/multi-replica-sse-failover.test.ts` |
 | `E2E-INVITE-AUTH-QUOTA` | 管理员初始化并签发邀请码 → 用户凭码注册获得初始 Token 额度 → 额度耗尽返回 `402 INSUFFICIENT_CREDITS` → 管理员调高额度后恢复对话与小票识别 | M4 / M12 | `tests/e2e/distributed/presigned-receipt-async-flow.test.ts` |
 | `E2E-RATE-LIMIT-AND-IDEMPOTENCY` | 跨 API 副本触发 `RedisSlidingWindowRateLimiter` 返回 `429 RATE_LIMITED`（含 `Retry-After`）；`Idempotency-Key` 同载荷跨副本重放且改载荷返回 `409 IDEMPOTENCY_CONFLICT` | M12 | `tests/e2e/distributed/outbox-cron-and-coordination.test.ts` |
-| `E2E-WEB-CORE-FLOW` | 浏览器访问 Web UI → 完成「上传小票确认入库 → 流式对话获取推荐（Streamdown 渲染与折叠式工具活动条）→ 查看/移除工作记忆标签 → 流式结束后点击待确认卡片扣减库存」完整闭环 | M2 / v0.5.4 | `tests/e2e/web-core-flow.spec.ts` |
-| `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问多用户 Web UI → 管理员登录生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看额度 → 管理员后台查看用量与禁用测试用户 | M5 | `tests/e2e/web-multi-user.spec.ts` |
-| `E2E-WEB-ONBOARDING` | 邀请码新用户首次登录进入首页 → 自动展示非阻塞 3 步新手引导 → 勾选过敏原/忌口/人数/厨具/调料并点击「保存并去拍小票」直达小票上传弹窗 → 刷新不再重弹、画像已生效，并支持在设置页重新打开与跳过持久化 | M9 | `tests/e2e/web-onboarding.spec.ts` |
-| `E2E-WEB-MULTI-IMAGE-INTAKE` | 浏览器端多选 2 张超大 PNG 小票 → 触发客户端 `<canvas>` 预压缩（缩至 `2048px` 并显著减小体积）→ 排队调序并合并识别生成单份草稿（展示已合并与压缩徽章）→ 确认后合并食材全部入库 | M9 | `tests/e2e/web-intake-multi-image.spec.ts` |
-| `E2E-WEB-SHOPPING-AND-REMINDERS` | 浏览器端在对话中确认加入待买清单卡片 → 切换待买清单查看 → 上传小票确认后自动划掉待买项并展示提示与核销徽章 → 设置页配置临期 Webhook（飞书通道按需展示并支持配置/清空签名校验密钥、掩码回显）并触发测试推送 | M10 | `tests/e2e/web-shopping-and-reminders.spec.ts` |
-| `E2E-WEB-CHAT-PERSISTENCE` | 浏览器发起慢速流式对话 → 生成期间切去「食材库存」再切回不断流；生成期间切换历史会话与新建对话并行发消息互不串台；刷新页面后自动续接流式回复直至完成，并支持显式停止单会话生成 | v0.5.6 | `tests/e2e/web-chat-persistence.spec.ts` |
+| `E2E-WEB-CORE-FLOW` | 浏览器访问分布式 Web UI → 完成「预签名直传小票 + 进度条 + 确认入库 → 多副本流式对话获取推荐 → 查看/移除工作记忆标签 → 点击待确认卡片扣减库存」完整闭环 | M2 / M12 | `tests/e2e/web-core-flow.spec.ts` |
+| `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问分布式 Web UI → 管理员初始化查看 LLM Gateway 就绪状态并生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看 Token 额度与流水 → 管理员后台调额与禁用测试用户 | M5 / M12 | `tests/e2e/web-multi-user.spec.ts` |
+| `E2E-WEB-ONBOARDING` | 邀请码新用户首次登录进入首页 → 自动展示非阻塞 3 步新手引导 → 勾选过敏原/忌口/人数/厨具/调料并点击「保存并去拍小票」直达小票上传弹窗 → 刷新不再重弹、画像已生效，并支持在设置页重新打开与跳过持久化 | M9 / M12 | `tests/e2e/web-onboarding.spec.ts` |
+| `E2E-WEB-MULTI-IMAGE-INTAKE` | 浏览器端多选 2 张超大 PNG 小票 → 触发客户端 `<canvas>` 预压缩（缩至 `2048px` 并显著减小体积）→ 排队调序并经预签名直传与异步合并识别生成单份草稿 → 确认后合并食材全部入库 | M9 / M12 | `tests/e2e/web-intake-multi-image.spec.ts` |
+| `E2E-WEB-SHOPPING-AND-REMINDERS` | 浏览器端在对话中确认加入待买清单卡片 → 切换待买清单查看 → 预签名上传小票确认后自动划掉待买项并展示提示与核销徽章 → 设置页配置临期 Webhook（飞书通道按需展示并支持配置/清空签名校验密钥、掩码回显）并触发测试推送 | M10 / M12 | `tests/e2e/web-shopping-and-reminders.spec.ts` |
+| `E2E-WEB-CHAT-PERSISTENCE` | 浏览器发起慢速流式对话 → 生成期间切去「食材库存」再切回不断流；生成期间切换历史会话与新建对话并行发消息互不串台；刷新页面后自动按 `afterSeq` 续接流式回复直至完成，并支持显式停止单会话生成 | v0.5.6 / M12 | `tests/e2e/web-chat-persistence.spec.ts` |
