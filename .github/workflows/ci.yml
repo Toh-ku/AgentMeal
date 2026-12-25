@@ -103,7 +103,7 @@ jobs:
           path: apps/web/dist
 
       - name: Start real infrastructure containers (PG, Redis, Kafka, MinIO, Nginx)
-        run: docker compose -f docker-compose.infra.yml up -d --wait
+        run: docker compose -f docker-compose.infra.yml up -d --wait postgres redis kafka minio nginx-infra
 
       - name: Run container integration tests (PG RLS, Redis, Kafka, MinIO, Gateway)
         run: pnpm exec vitest run packages/adapters/test/integration apps/llm-gateway/test
