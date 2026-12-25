@@ -449,10 +449,82 @@ async function startDynamicMockDispatcher(
   };
 }
 
+const EDGE_MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+function tryServeEdgeStatic(
+  webDistDir: string,
+  reqUrl: string,
+  res: http.ServerResponse,
+): boolean {
+  const pathname = reqUrl.split("?")[0] ?? "/";
+  const distRoot = fs.realpathSync(path.resolve(webDistDir));
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad path");
+    return true;
+  }
+  if (decodedPath.includes("..") || decodedPath.includes("\\") || decodedPath.includes("\0")) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return true;
+  }
+  const relPath =
+    decodedPath === "/" ? "index.html" : decodedPath.replace(/^\/+/, "");
+  const candidate = path.resolve(distRoot, relPath);
+  if (candidate !== distRoot && !candidate.startsWith(`${distRoot}${path.sep}`)) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return true;
+  }
+  let fileToServe: string | null = null;
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+    fileToServe = fs.realpathSync(candidate);
+  } else if (!relPath.startsWith("assets/")) {
+    const indexFile = path.join(distRoot, "index.html");
+    if (fs.existsSync(indexFile) && fs.statSync(indexFile).isFile()) {
+      fileToServe = indexFile;
+    }
+  }
+  if (!fileToServe) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not Found");
+    return true;
+  }
+  const ext = path.extname(fileToServe).toLowerCase();
+  const contentType = EDGE_MIME_TYPES[ext] ?? "application/octet-stream";
+  const body = fs.readFileSync(fileToServe);
+  res.writeHead(200, {
+    "Content-Type": contentType,
+    "Cache-Control": relPath.startsWith("assets/")
+      ? "public, max-age=31536000, immutable"
+      : "no-cache",
+  });
+  res.end(body);
+  return true;
+}
+
 async function startReverseProxyServer(params: {
   port: number;
   getApiTargets: () => string[];
   s3Endpoint: string;
+  webDistDir: string;
 }): Promise<{
   port: number;
   baseUrl: string;
@@ -463,6 +535,20 @@ async function startReverseProxyServer(params: {
 
   const server = http.createServer((req, res) => {
     const reqUrl = req.url ?? "/";
+
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      !reqUrl.startsWith("/api/") &&
+      reqUrl !== "/api" &&
+      !reqUrl.startsWith("/s3/") &&
+      reqUrl !== "/s3" &&
+      reqUrl !== "/healthz" &&
+      reqUrl !== "/readyz"
+    ) {
+      if (tryServeEdgeStatic(params.webDistDir, reqUrl, res)) {
+        return;
+      }
+    }
 
     if (reqUrl === "/s3" || reqUrl.startsWith("/s3/")) {
       const targetPath = reqUrl === "/s3" ? "/" : reqUrl.slice(3);
@@ -653,6 +739,7 @@ async function main() {
     port: Number(process.env.E2E_PORT ?? "0"),
     getApiTargets: () => apiTargets,
     s3Endpoint: E2E_S3_ENDPOINT,
+    webDistDir,
   });
   const s3Config = {
     endpoint: E2E_S3_ENDPOINT,
@@ -746,7 +833,6 @@ async function main() {
     });
 
     const ctx = createServerApp({
-      webDistDir,
       trustProxy: true,
       sseKeepaliveMs: 1_000,
       secretsMasterKey: E2E_SECRETS_MASTER_KEY,

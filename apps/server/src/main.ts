@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { StdoutJsonLogSink, redact } from "@agent-meal/core";
 import {
@@ -27,17 +24,8 @@ import { createServerApp } from "./app.js";
 import { resolveBindHost } from "./bind-host.js";
 import { createRedisConversationRunStore } from "./conversation-coordinator.js";
 
-const currentDir = path.dirname(fileURLToPath(import.meta.url));
-const defaultWebDistDir = path.resolve(currentDir, "../../web/dist");
-
 const port = Number(process.env.PORT ?? "3000");
 const hostname = resolveBindHost(process.env.HOST);
-
-const configuredWebDistDir =
-  process.env.AGENTMEAL_WEB_DIST_DIR ??
-  (fs.existsSync(path.join(defaultWebDistDir, "index.html"))
-    ? defaultWebDistDir
-    : undefined);
 
 const logSink = new StdoutJsonLogSink({ defaultService: "server" });
 const pgPools = createPgPools();
@@ -67,7 +55,6 @@ const gatewayClient = new GatewayClient({
 });
 
 const server = createServerApp({
-  webDistDir: configuredWebDistDir,
   trustProxy: process.env.AGENTMEAL_TRUST_PROXY === "1",
   pgPools,
   txManager,
@@ -122,7 +109,6 @@ const httpServer = serve(
       level: "info",
       code: "SERVER_STARTED",
       message: `AgentMeal stateless Core API listening on http://${hostname}:${info.port}`,
-      webDistDir: configuredWebDistDir ?? null,
       registrationEnabled: server.authService.isRegistrationEnabled(),
       hasSecretsMasterKey: server.hasSecretsMasterKey,
     });

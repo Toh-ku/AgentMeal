@@ -1,8 +1,8 @@
 # ADR 0045: 从 `apps/server` 剥离 Node 静态前端托管，统一由边缘层提供 SPA
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-25
-- 影响规范：—
+- 影响规范：02, 04
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[ADR 0037](0037-decompose-stateless-api-async-workers-and-cronjob.md)、[ADR 0040](0040-adopt-kustomize-hpa-and-stdout-json-logging.md)
 
 ## 背景（Context）
