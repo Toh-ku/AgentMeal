@@ -1,6 +1,6 @@
 # ADR 0008: 租户池引用计数保护、同会话串行锁与优雅停机机制
 
-- 状态：Accepted
+- 状态：Superseded by 0037
 - 日期：2026-12-07
 - 关联：[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)
 

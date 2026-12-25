@@ -1,6 +1,6 @@
 # 08. 单库 SQLite 数据库结构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)、[0026](../adr/0026-webhook-gateway-boundary-and-lightweight-reminder-sweep.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)。
 
 本规范汇总单一数据库 `<DATA_DIR>/agentmeal.db` 的全部 **23 张表**（控制面 5 表 + 租户业务 15 表 + 密文密钥 2 表 + 迁移元表 1 表）、索引、触发器与运行时约束；权威 DDL 以 `packages/adapters/src/sqlite/migrations.ts` 为准。
 

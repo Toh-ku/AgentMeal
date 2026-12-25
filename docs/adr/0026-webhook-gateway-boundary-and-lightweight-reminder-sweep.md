@@ -1,8 +1,8 @@
 # ADR 0026: 单库架构下临期 Webhook 凭据网关边界与轻量巡检重构
 
-- 状态：Accepted
+- 状态：Superseded by 0037
 - 日期：2026-12-13
-- 影响规范：02, 03, 06, 08
+- 影响规范：—
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0020](0020-expiring-webhook-reminder-and-ssrf-guard.md)、[ADR 0021](0021-unify-single-sqlite-database-and-flat-storage.md)、[ADR 0022](0022-encrypted-secret-tables-with-key-rotation.md)、[ADR 0023](0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)
 
 ## 背景（Context）

@@ -1,6 +1,6 @@
 # ADR 0010: 共享配额预留-提交-失败回滚与本地时区切日策略
 
-- 状态：Accepted
+- 状态：Superseded by 0039
 - 日期：2026-12-07
 - 关联：[docs/spec/01-product.md](../spec/01-product.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)
 

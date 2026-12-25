@@ -1,7 +1,7 @@
 # 00. 基线（Baseline）
 
-- 基线版本：0.6.0
-- 状态：已冻结（Frozen）。已于 2026-12-25 经维护者演进至 0.6.0（在 0.5.6 基础上接受 ADR 0032–0033：小票入库三段式可插拔算子管线引擎、算子级可观测报告、用户纠错 Diff 闭环与离线黄金评测集）；任何对已冻结决策或默认铁律的修改，必须先新增 ADR 并递增基线版本号。
+- 基线版本：1.0.0
+- 状态：已冻结（Frozen）。已于 2026-12-25 经维护者演进至 1.0.0（在 0.6.0 基础上接受 ADR 0034–0041，正式确立云原生分布式多服务架构基线，取代单进程与 SQLite 相关旧 ADR）；任何对已冻结决策或默认铁律的修改，必须先新增 ADR 并递增基线版本号。
 - 日期：2026-12-25
 
 ## 什么是基线
@@ -29,10 +29,10 @@
 
 在没有新 ADR 推翻之前，以下默认约束始终成立：
 
-1. **运行形态与统一部署边界：** 统一为 **单进程多用户自托管架构**（正式移除 v0.1.0 的单机免登录模式与 `--lan` 局域网口令模式）：单进程 `apps/server` 始终绑定本机回环 `127.0.0.1:3000`，由 Cloudflare Tunnel 接管自有域名与公网 HTTPS 终止；所有控制面表、租户业务表与强制静态加密的密文密钥表统一收口至单一 `<DATA_DIR>/agentmeal.db`（通过复合外键 + 应用层作用域仓储工厂 + CI 越权门禁保障多租户逻辑隔离），小票原图扁平存放于 `<DATA_DIR>/receipts/<yyyy-mm>/`（见 [ADR 0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[ADR 0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[ADR 0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md) 与 [03-security.md](03-security.md)）。
+1. **运行形态与分布式基础设施边界：** 全面采用 **云原生无状态多副本分布式架构**，拆解为无状态 `apps/server`（Core API）、独立异步 Worker 群组（`apps/worker-agent`、`apps/worker-receipt`、`apps/worker-async`）、独立无状态 `apps/llm-gateway` 与 K8s `CronJob`，经 Nginx/Ingress 对外提供 HTTPS 与 SSE 服务；主库采用 PostgreSQL（`FORCE RLS` + 双角色隔离 + 复合外键 + 预装 `pgvector`/FTS），凭证原图采用 MinIO 对象存储与同域反代预签名直传，异步事件总线与任务队列采用 Kafka（KRaft），分布式锁/限流/幂等与实时通知采用 Redis（见 [ADR 0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)–[0040](../adr/0040-adopt-kustomize-hpa-and-stdout-json-logging.md) 与 [03-security.md](03-security.md)）。
 2. **安全失败与人工确认门禁：** 外部 VLM / LLM 输出一律视为不可信数据，必须经过严格 Schema 校验；小票/截图识别结果先落为「入库草稿（`IntakeDraft`）」，Agent 发起的库存增补/盘点/扣减、餐食记录、单事务采纳（`meal_adopt`）、采购清单加购（`shopping_list_add`）与画像修改先落为「待确认动作（`PendingAction`）」，未经用户显式确认绝不静默写入正式状态（见 [ADR 0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[ADR 0004](../adr/0004-four-layer-context-and-tool-gate.md)、[ADR 0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[ADR 0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md) 与 [ADR 0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)）。
-3. **技术栈与运行环境：** 采用 TypeScript 全栈 Monorepo（Node.js >= 22 LTS、pnpm workspace、严格类型模式 `strict: true`），前后端共享 `packages/protocol` 契约与 Zod Schema，主存储使用 SQLite（见 [ADR 0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)）。
-4. **核心架构边界：** `packages/core` 核心领域层与上下文管理引擎不依赖任何 Web UI、HTTP 框架、具体 SQLite 驱动或特定厂商模型 SDK，必须可脱离浏览器与真实外网 API 独立运行测试；Agent Loop 与多厂商模型运行时默认基于 Pi SDK（`@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`）封装在 `packages/adapters/pi` 中（见 [ADR 0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)）。
+3. **技术栈、交付与测试策略：** 采用 TypeScript 全栈 Monorepo（Node.js >= 22 LTS、pnpm workspace、严格类型模式 `strict: true`），前后端共享 `packages/protocol` 契约与 Zod Schema；以多服务 Docker 与 Kubernetes Kustomize（+ CPU/Memory HPA）作为标准交付形态；移除 `packages/fakes`，采用零依赖纯函数单测加 Docker 真实基础设施集成/多副本 E2E 测试体系（见 [ADR 0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[ADR 0040](../adr/0040-adopt-kustomize-hpa-and-stdout-json-logging.md) 与 [ADR 0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)）。
+4. **核心架构边界：** `packages/core` 核心领域层与上下文管理引擎全面采用异步端口（`Promise<T>`），不依赖任何 Web UI、HTTP 框架、数据库/队列/对象存储驱动（`pg`、`ioredis`、Kafka/S3 SDK）或特定厂商模型 SDK；Agent Loop 运行在 `apps/worker-agent`（基于 Pi SDK），所有上游模型调用统一收口至独立 `apps/llm-gateway` 并以账号额度（Token 积分）账本治理（见 [ADR 0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[ADR 0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[ADR 0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md) 与 [ADR 0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)）。
 5. **上下文驱动而非纯问答：** Agent 必须通过四层上下文管理（静态红线、持久化记忆摘要、当餐工作记忆、滑动窗口 + 滚动压缩 + 按需 Tool 取数）运作，严禁将全量数据库内容硬塞入 Prompt（见 [05-agent-context.md](05-agent-context.md)）。
 6. **文档与协作约定：** 遵循 [ADR 0001](../adr/0001-record-architecture-decisions.md) 与 [AGENTS.md](../../AGENTS.md)，核心契约、规范、测试与代码在同一次提交中同步演进。
 
@@ -59,3 +59,4 @@
 | 0.5.5 | 2026-12-15 | 尾部动态在库清单注入与工具收敛优先并行策略 | 接受 0030 |
 | 0.5.6 | 2026-12-22 | 对话后台解耦运行、SSE 断线续流与前端按会话流状态管理 | 接受 0031 |
 | 0.6.0 | 2026-12-25 | 小票三段式算子管线引擎、算子级可观测、用户纠错 Diff 与离线黄金评测集 | 接受 0032–0033 |
+| 1.0.0 | 2026-12-25 | 云原生分布式架构基线（PG RLS + MinIO + Kafka/Redis + 独立 Workers & LLM Gateway + 账号额度 + Kustomize/HPA + 真实容器测试） | 接受 0034–0041；0006/0008/0026/0031 改为 `Superseded by 0037`；0021/0023/0024 改为 `Superseded by 0034`；0010/0025 改为 `Superseded by 0039` |

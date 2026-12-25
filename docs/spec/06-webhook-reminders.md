@@ -1,6 +1,6 @@
 # 06. 临期食材 Webhook 推送规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0026](../adr/0026-webhook-gateway-boundary-and-lightweight-reminder-sweep.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0036](../adr/0036-adopt-kafka-event-bus-and-redis-coordination.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)。
 
 AgentMeal 将 Webhook 严格定位为**可选的出站轻推送通道**，用于在用户不主动打开网页时，每日一次推送冰箱临期食材极简摘要。本规范定义其架构边界、数据与接口契约、通道格式、调度状态机及安全护栏。
 
