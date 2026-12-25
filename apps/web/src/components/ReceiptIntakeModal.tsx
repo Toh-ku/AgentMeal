@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Camera,
   CheckCircle2,
+  ChevronRight,
   FileImage,
   Images,
   Loader2,
@@ -33,6 +34,13 @@ import {
   formatBytesShort,
   type CompressedReceiptImage,
 } from "../lib/image-compress";
+import {
+  deriveReceiptPipelineOverview,
+  formatPipelineDurationMs,
+  getOperatorStatusClass,
+  PIPELINE_STAGE_LABELS,
+  REPAIRED_MALFORMED_ITEM_NOTE,
+} from "../lib/receipt-pipeline-ui";
 
 interface ReceiptIntakeModalProps {
   onClose: () => void;
@@ -52,6 +60,9 @@ interface EditableDraftRow {
   confidence: number;
   selected: boolean;
   isFood: boolean;
+  canonicalName?: string | null;
+  allergenWarnings?: string[];
+  operatorNotes?: string[];
 }
 
 interface QueuedReceiptImage {
@@ -143,6 +154,11 @@ export function ReceiptIntakeModal({
         confidence: item.confidence,
         selected: item.selected,
         isFood: item.isFood,
+        canonicalName: item.canonicalName ?? null,
+        allergenWarnings: item.allergenWarnings
+          ? [...item.allergenWarnings]
+          : undefined,
+        operatorNotes: item.operatorNotes ? [...item.operatorNotes] : undefined,
       })),
     );
   }
@@ -340,6 +356,7 @@ export function ReceiptIntakeModal({
     0,
   );
   const draftImageCount = draft?.receiptImageIds?.length ?? 1;
+  const pipelineOverview = draft ? deriveReceiptPipelineOverview(draft) : null;
 
   return (
     <div className="modal-backdrop">
@@ -687,6 +704,126 @@ export function ReceiptIntakeModal({
                 </div>
               ) : null}
 
+              {/* Pipeline summary bar */}
+              {pipelineOverview ? (
+                <div
+                  data-testid="receipt-pipeline-summary"
+                  className="rounded-lg border border-line bg-subtle/70 px-3.5 py-2.5 text-xs"
+                >
+                  {pipelineOverview.hasAnyBadge ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {pipelineOverview.cacheHit ? (
+                        <span
+                          data-testid="pipeline-badge-cache-hit"
+                          className="badge badge-ok"
+                        >
+                          已复用缓存（未扣配额）
+                        </span>
+                      ) : null}
+                      {pipelineOverview.nonFoodFilteredCount > 0 ? (
+                        <span
+                          data-testid="pipeline-badge-non-food-filtered"
+                          className="badge"
+                        >
+                          自动过滤 {pipelineOverview.nonFoodFilteredCount} 条非食品
+                        </span>
+                      ) : null}
+                      {pipelineOverview.mergedOverlapCount > 0 ? (
+                        <span
+                          data-testid="pipeline-badge-merged"
+                          className="badge badge-info"
+                        >
+                          自动合并 {pipelineOverview.mergedOverlapCount} 条重叠项
+                        </span>
+                      ) : null}
+                      {pipelineOverview.repairedItemCount > 0 ? (
+                        <span
+                          data-testid="pipeline-badge-repaired"
+                          className="badge badge-warn"
+                        >
+                          局部恢复 {pipelineOverview.repairedItemCount} 条异常项
+                        </span>
+                      ) : null}
+                      {pipelineOverview.droppedItemCount > 0 ? (
+                        <span
+                          data-testid="pipeline-badge-dropped"
+                          className="badge badge-warn"
+                        >
+                          隔离 {pipelineOverview.droppedItemCount} 条损坏项
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {draft.pipelineSummary ? (
+                    <details
+                      data-testid="pipeline-trace-details"
+                      className={`group ${pipelineOverview.hasAnyBadge ? "mt-2 border-t border-line pt-2" : ""}`}
+                    >
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[11px] text-ink-3 transition-colors select-none hover:text-ink-2 [&::-webkit-details-marker]:hidden">
+                        <span className="inline-flex items-center gap-1 font-medium">
+                          <ChevronRight className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90" />
+                          管线处理详情（{pipelineOverview.operators.length} 步）
+                        </span>
+                        <span className="tabular-nums">
+                          总耗时{" "}
+                          {formatPipelineDurationMs(
+                            pipelineOverview.totalDurationMs,
+                          )}
+                        </span>
+                      </summary>
+
+                      <div className="mt-2 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-3 tabular-nums">
+                          <span>版本 {draft.pipelineSummary.pipelineVersion}</span>
+                          <span>
+                            图片 {draft.pipelineSummary.inputImageCount} →{" "}
+                            {draft.pipelineSummary.dedupedImageCount}
+                            {draft.pipelineSummary.droppedItemCount > 0
+                              ? ` · 隔离 ${draft.pipelineSummary.droppedItemCount}`
+                              : ""}
+                          </span>
+                        </div>
+
+                        {pipelineOverview.operators.length > 0 ? (
+                          <ul className="divide-y divide-line/80 rounded-lg border border-line bg-canvas">
+                            {pipelineOverview.operators.map((op, idx) => (
+                              <li
+                                key={`${op.stage}-${op.name}-${idx}`}
+                                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 py-1.5 text-[11px]"
+                              >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span className="font-mono font-medium text-ink">
+                                    {op.name}
+                                  </span>
+                                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-ink-3">
+                                    {PIPELINE_STAGE_LABELS[op.stage]} ·{" "}
+                                    {op.stage}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2 text-ink-2 tabular-nums">
+                                  <span>
+                                    {op.inputCount} → {op.outputCount}
+                                  </span>
+                                  <span className="text-ink-3">
+                                    {formatPipelineDurationMs(op.durationMs)}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${getOperatorStatusClass(op.status)}`}
+                                  >
+                                    {op.status}
+                                  </span>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    </details>
+                  ) : null}
+                </div>
+              ) : null}
+
               {/* Purchase date + summary */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-subtle px-3.5 py-2.5">
                 <div className="flex items-center gap-2 text-xs">
@@ -712,98 +849,127 @@ export function ReceiptIntakeModal({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {rows.map((row) => (
-                    <div
-                      key={row.id}
-                      className={`rounded-xl border p-3 transition-colors ${
-                        row.selected
-                          ? "border-line-strong bg-canvas"
-                          : "border-line bg-subtle opacity-70"
-                      }`}
-                    >
-                      <div className="mb-2.5 flex items-center justify-between gap-2">
-                        <label className="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-ink-2">
-                          <input
-                            type="checkbox"
-                            checked={row.selected}
-                            onChange={(e) =>
-                              updateRow(row.id, { selected: e.target.checked })
-                            }
-                            className="checkbox"
-                          />
-                          <span className="truncate text-ink-3">
-                            原文：{row.rawText}
-                          </span>
-                        </label>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          {!row.isFood ? (
-                            <span className="badge">非食品（默认不入库）</span>
-                          ) : null}
-                          {row.confidence < 0.7 ? (
-                            <span className="badge badge-warn">需核对</span>
-                          ) : null}
+                  {rows.map((row) => {
+                    const hasAllergenWarning = Boolean(
+                      row.allergenWarnings && row.allergenWarnings.length > 0,
+                    );
+                    const isRepairedItem = Boolean(
+                      row.operatorNotes?.includes(REPAIRED_MALFORMED_ITEM_NOTE),
+                    );
+                    return (
+                      <div
+                        key={row.id}
+                        className={`rounded-xl border p-3 transition-colors ${
+                          row.selected
+                            ? hasAllergenWarning
+                              ? "border-danger-strong/40 bg-danger-soft/20"
+                              : "border-line-strong bg-canvas"
+                            : "border-line bg-subtle opacity-70"
+                        }`}
+                      >
+                        <div className="mb-2.5 flex items-center justify-between gap-2">
+                          <label className="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-ink-2">
+                            <input
+                              type="checkbox"
+                              checked={row.selected}
+                              onChange={(e) =>
+                                updateRow(row.id, {
+                                  selected: e.target.checked,
+                                })
+                              }
+                              className="checkbox"
+                            />
+                            <span className="truncate text-ink-3">
+                              原文：{row.rawText}
+                            </span>
+                          </label>
+                          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                            {!row.isFood ? (
+                              <span className="badge">
+                                非食品（默认不入库）
+                              </span>
+                            ) : null}
+                            {isRepairedItem ? (
+                              <span className="badge badge-warn">已局部修复</span>
+                            ) : null}
+                            {row.confidence < 0.7 ? (
+                              <span className="badge badge-warn">需核对</span>
+                            ) : null}
+                          </div>
                         </div>
-                      </div>
 
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                        <input
-                          type="text"
-                          value={row.name}
-                          onChange={(e) =>
-                            updateRow(row.id, { name: e.target.value })
-                          }
-                          placeholder="食材名"
-                          className="input col-span-2 h-10 px-3 text-base sm:col-span-2 md:h-8 md:px-2.5 md:text-xs"
-                        />
-                        <div className="col-span-2 flex gap-2 sm:col-span-1 sm:gap-1.5">
-                          <input
-                            type="number"
-                            step="any"
-                            min="0.01"
-                            value={row.quantity}
-                            onChange={(e) =>
-                              updateRow(row.id, { quantity: e.target.value })
-                            }
-                            className="input h-10 flex-1 px-2.5 text-base tabular-nums sm:w-16 sm:flex-none md:h-8 md:px-2 md:text-xs"
-                          />
+                        {hasAllergenWarning ? (
+                          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                            <span
+                              data-testid="draft-item-allergen-warning"
+                              className="badge badge-danger h-auto py-0.5 whitespace-normal"
+                            >
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                              过敏原预警：{row.allergenWarnings!.join("、")}
+                            </span>
+                          </div>
+                        ) : null}
+
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                           <input
                             type="text"
-                            value={row.unit}
+                            value={row.name}
                             onChange={(e) =>
-                              updateRow(row.id, { unit: e.target.value })
+                              updateRow(row.id, { name: e.target.value })
                             }
-                            className="input h-10 w-24 px-2.5 text-base sm:w-14 md:h-8 md:px-2 md:text-xs"
+                            placeholder="食材名"
+                            className="input col-span-2 h-10 px-3 text-base sm:col-span-2 md:h-8 md:px-2.5 md:text-xs"
+                          />
+                          <div className="col-span-2 flex gap-2 sm:col-span-1 sm:gap-1.5">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0.01"
+                              value={row.quantity}
+                              onChange={(e) =>
+                                updateRow(row.id, { quantity: e.target.value })
+                              }
+                              className="input h-10 flex-1 px-2.5 text-base tabular-nums sm:w-16 sm:flex-none md:h-8 md:px-2 md:text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={row.unit}
+                              onChange={(e) =>
+                                updateRow(row.id, { unit: e.target.value })
+                              }
+                              className="input h-10 w-24 px-2.5 text-base sm:w-14 md:h-8 md:px-2 md:text-xs"
+                            />
+                          </div>
+                          <select
+                            value={row.location}
+                            onChange={(e) =>
+                              updateRow(row.id, {
+                                location: e.target.value as StorageLocation,
+                              })
+                            }
+                            className="input h-10 px-2.5 text-base md:h-8 md:px-2 md:text-xs"
+                          >
+                            {(
+                              Object.keys(LOCATION_LABELS) as StorageLocation[]
+                            ).map((loc) => (
+                              <option key={loc} value={loc}>
+                                {LOCATION_LABELS[loc]}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="date"
+                            value={row.expiresDate}
+                            onChange={(e) =>
+                              updateRow(row.id, { expiresDate: e.target.value })
+                            }
+                            title="保质期"
+                            className="input h-10 px-2.5 text-base md:h-8 md:px-2 md:text-xs"
                           />
                         </div>
-                        <select
-                          value={row.location}
-                          onChange={(e) =>
-                            updateRow(row.id, {
-                              location: e.target.value as StorageLocation,
-                            })
-                          }
-                          className="input h-10 px-2.5 text-base md:h-8 md:px-2 md:text-xs"
-                        >
-                          {(
-                            Object.keys(LOCATION_LABELS) as StorageLocation[]
-                          ).map((loc) => (
-                            <option key={loc} value={loc}>
-                              {LOCATION_LABELS[loc]}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="date"
-                          value={row.expiresDate}
-                          onChange={(e) =>
-                            updateRow(row.id, { expiresDate: e.target.value })
-                          }
-                          title="保质期"
-                          className="input h-10 px-2.5 text-base md:h-8 md:px-2 md:text-xs"
-                        />
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
