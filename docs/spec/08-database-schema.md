@@ -153,6 +153,8 @@ erDiagram
 | `receipt_image_id` | `TEXT NOT NULL` | 首图 ID；复合外键 `(user_id, receipt_image_id) -> receipt_images(user_id, id) ON DELETE CASCADE` |
 | `status` | `TEXT NOT NULL CHECK (IN ('pending_review','confirmed','cancelled','failed'))` | 草稿生命周期状态 |
 | `duplicate_of_draft_id` | `TEXT REFERENCES intake_drafts(id) ON DELETE SET NULL` | 疑似重复草稿 ID（由租户触发器强制同 `user_id`） |
+| `cache_hit` | `INTEGER NOT NULL DEFAULT 0 CHECK (cache_hit IN (0, 1))` | 是否命中同租户历史可复用草稿缓存（迁移 `0004_receipt_pipeline_metadata` 新增） |
+| `pipeline_summary_json` | `TEXT` | 脱敏 `ReceiptPipelineSummary` JSON 摘要（迁移 `0004_receipt_pipeline_metadata` 新增） |
 | `purchased_at` / `error_summary` | `TEXT` | 识别出的购买时间 / 脱敏失败摘要 |
 | `created_at` / `updated_at` / `confirmed_at` | `TEXT NOT NULL` / `TEXT` | 创建、更新与确认入库时间 |
 
@@ -177,11 +179,13 @@ erDiagram
 | `user_id` / `draft_id` | `TEXT NOT NULL` | 复合外键 `(user_id, draft_id) -> intake_drafts(user_id, id) ON DELETE CASCADE` |
 | `sort_order` | `INTEGER NOT NULL` | 条目顺序 |
 | `raw_text` / `name` / `category` | `TEXT NOT NULL` | 脱敏小票原文、标准食材名、分类 |
+| `canonical_name` | `TEXT` | 经共享食材归一化器计算的标准化食材名（迁移 `0004_receipt_pipeline_metadata` 新增） |
 | `quantity` / `unit` | `REAL NOT NULL CHECK (>= 0)` / `TEXT NOT NULL` | 数量与单位 |
 | `location` | `TEXT NOT NULL CHECK (IN ('fridge','freezer','pantry'))` | 建议存储位置 |
 | `expires_at` | `TEXT` | 预估过期时间 |
 | `confidence` | `REAL NOT NULL` | VLM 置信度（`0..1`） |
 | `selected` / `is_food` | `INTEGER NOT NULL CHECK (IN (0, 1))` | 是否勾选入库 / 是否食品项 |
+| `allergen_warnings_json` / `operator_notes_json` | `TEXT` | 草稿阶段命中的过敏原预警 JSON 数组与算子处理溯源备注 JSON 数组（迁移 `0004_receipt_pipeline_metadata` 新增） |
 
 - 索引：`idx_intake_draft_items_user_draft(user_id, draft_id, sort_order)`。
 
@@ -367,6 +371,7 @@ erDiagram
 1. `0001_unified_schema`：创建控制面 5 表 + 租户业务 15 表 + 全部索引与 6 个跨租户防护触发器。
 2. `0002_encrypted_secret_tables`：创建 `system_secrets` 与 `user_secrets`。
 3. `0003_reminder_sweep_index`：将 `idx_reminder_settings_due` 调整为 `(enabled, next_retry_at)`。
+4. `0004_receipt_pipeline_metadata`：为 `intake_drafts` 新增 `cache_hit` 与 `pipeline_summary_json` 列，为 `intake_draft_items` 新增 `canonical_name`、`allergen_warnings_json` 与 `operator_notes_json` 列。
 
 ## 6. 数据库级防串户机制
 

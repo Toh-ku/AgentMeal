@@ -6,6 +6,7 @@ import type {
   ListInventoryQuery,
   PantryStaple,
   ReceiptImage,
+  ReceiptPipelineSummary,
   ReceiptStorageStats,
   UserProfile,
 } from "@agent-meal/protocol";
@@ -246,6 +247,8 @@ interface IntakeDraftRow {
   duplicate_of_draft_id: string | null;
   purchased_at: string | null;
   error_summary: string | null;
+  cache_hit: number;
+  pipeline_summary_json: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -266,6 +269,9 @@ interface IntakeDraftItemRow {
   confidence: number;
   selected: number;
   is_food: number;
+  canonical_name: string | null;
+  allergen_warnings_json: string | null;
+  operator_notes_json: string | null;
 }
 
 interface ReceiptStatsRow {
@@ -290,7 +296,7 @@ function mapReceiptImageRow(row: ReceiptImageRow): ReceiptImage {
 }
 
 function mapDraftItemRow(row: IntakeDraftItemRow): IntakeDraftItem {
-  return {
+  const item: IntakeDraftItem = {
     id: row.id,
     rawText: row.raw_text,
     name: row.name,
@@ -303,6 +309,34 @@ function mapDraftItemRow(row: IntakeDraftItemRow): IntakeDraftItem {
     selected: row.selected === 1,
     isFood: row.is_food === 1,
   };
+  if (row.canonical_name !== null && row.canonical_name !== undefined) {
+    item.canonicalName = row.canonical_name;
+  }
+  if (
+    row.allergen_warnings_json !== null &&
+    row.allergen_warnings_json !== undefined
+  ) {
+    const warnings = parseJsonColumn<string[] | null>(
+      row.allergen_warnings_json,
+      null,
+    );
+    if (Array.isArray(warnings)) {
+      item.allergenWarnings = warnings;
+    }
+  }
+  if (
+    row.operator_notes_json !== null &&
+    row.operator_notes_json !== undefined
+  ) {
+    const notes = parseJsonColumn<string[] | null>(
+      row.operator_notes_json,
+      null,
+    );
+    if (Array.isArray(notes)) {
+      item.operatorNotes = notes;
+    }
+  }
+  return item;
 }
 
 export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
@@ -497,6 +531,82 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
     return row ? this.hydrateDraft(row) : null;
   }
 
+  findReusableDraftByImageHashes(sha256List: string[]): IntakeDraft | null {
+    if (sha256List.length === 0) return null;
+    const firstHash = sha256List[0]!;
+    const candidates = this.sqlite
+      .prepareCached(
+        `SELECT d.* FROM intake_drafts d
+         WHERE d.user_id = ?
+           AND d.status IN ('pending_review', 'confirmed')
+           AND (
+             EXISTS (
+               SELECT 1
+               FROM intake_draft_images idi
+               JOIN receipt_images ri
+                 ON ri.user_id = idi.user_id AND ri.id = idi.receipt_image_id
+               WHERE idi.user_id = d.user_id
+                 AND idi.draft_id = d.id
+                 AND ri.sha256 = ?
+             )
+             OR (
+               NOT EXISTS (
+                 SELECT 1 FROM intake_draft_images idi
+                 WHERE idi.user_id = d.user_id AND idi.draft_id = d.id
+               )
+               AND EXISTS (
+                 SELECT 1 FROM receipt_images ri
+                 WHERE ri.user_id = d.user_id
+                   AND ri.id = d.receipt_image_id
+                   AND ri.sha256 = ?
+               )
+             )
+           )
+         ORDER BY d.created_at DESC, d.rowid DESC`,
+      )
+      .all(this.userId, firstHash, firstHash) as unknown as IntakeDraftRow[];
+
+    const getOrderedHashesStmt = this.sqlite.prepareCached(
+      `SELECT ri.sha256
+       FROM intake_draft_images idi
+       JOIN receipt_images ri
+         ON ri.user_id = idi.user_id AND ri.id = idi.receipt_image_id
+       WHERE idi.user_id = ? AND idi.draft_id = ?
+       ORDER BY idi.sort_order ASC`,
+    );
+    const getPrimaryHashStmt = this.sqlite.prepareCached(
+      `SELECT ri.sha256
+       FROM receipt_images ri
+       WHERE ri.user_id = ? AND ri.id = ?`,
+    );
+
+    for (const candidate of candidates) {
+      const joinedRows = getOrderedHashesStmt.all(
+        this.userId,
+        candidate.id,
+      ) as unknown as Array<{ sha256: string }>;
+      let hashes: string[];
+      if (joinedRows.length > 0) {
+        hashes = joinedRows.map((r) => r.sha256);
+      } else {
+        const primaryRow = getPrimaryHashStmt.get(
+          this.userId,
+          candidate.receipt_image_id,
+        ) as { sha256: string } | undefined;
+        hashes = primaryRow ? [primaryRow.sha256] : [];
+      }
+
+      if (
+        hashes.length === sha256List.length &&
+        hashes.every((h, idx) => h === sha256List[idx])
+      ) {
+        return this.hydrateDraft(candidate);
+      }
+    }
+
+    return null;
+  }
+
   createDraft(draft: IntakeDraft): IntakeDraft {
     const imageIds =
       draft.receiptImageIds && draft.receiptImageIds.length > 0
@@ -507,8 +617,9 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
         .prepareCached(
           `INSERT INTO intake_drafts (
             id, user_id, receipt_image_id, status, duplicate_of_draft_id,
-            purchased_at, error_summary, created_at, updated_at, confirmed_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            purchased_at, error_summary, cache_hit, pipeline_summary_json,
+            created_at, updated_at, confirmed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           draft.id,
@@ -518,6 +629,8 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
           draft.duplicateOfDraftId,
           draft.purchasedAt,
           draft.errorSummary,
+          draft.cacheHit ? 1 : 0,
+          draft.pipelineSummary ? JSON.stringify(draft.pipelineSummary) : null,
           draft.createdAt,
           draft.updatedAt,
           draft.confirmedAt,
@@ -552,13 +665,17 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
       const res = this.sqlite
         .prepareCached(
           `UPDATE intake_drafts
-           SET status = ?, purchased_at = ?, error_summary = ?, updated_at = ?, confirmed_at = ?
+           SET status = ?, purchased_at = ?, error_summary = ?,
+               cache_hit = ?, pipeline_summary_json = ?,
+               updated_at = ?, confirmed_at = ?
            WHERE user_id = ? AND id = ?`,
         )
         .run(
           draft.status,
           draft.purchasedAt,
           draft.errorSummary,
+          draft.cacheHit ? 1 : 0,
+          draft.pipelineSummary ? JSON.stringify(draft.pipelineSummary) : null,
           draft.updatedAt,
           draft.confirmedAt,
           this.userId,
@@ -582,8 +699,9 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
     const insert = this.sqlite.prepareCached(
       `INSERT INTO intake_draft_items (
         id, user_id, draft_id, sort_order, raw_text, name, category,
-        quantity, unit, location, expires_at, confidence, selected, is_food
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        quantity, unit, location, expires_at, confidence, selected, is_food,
+        canonical_name, allergen_warnings_json, operator_notes_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     items.forEach((item, index) => {
@@ -602,6 +720,13 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
         item.confidence,
         item.selected ? 1 : 0,
         item.isFood ? 1 : 0,
+        item.canonicalName ?? null,
+        item.allergenWarnings !== undefined
+          ? JSON.stringify(item.allergenWarnings)
+          : null,
+        item.operatorNotes !== undefined
+          ? JSON.stringify(item.operatorNotes)
+          : null,
       );
     });
   }
@@ -624,6 +749,15 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
         ? imageRows.map((r) => r.receipt_image_id)
         : [row.receipt_image_id];
 
+    const pipelineSummary =
+      row.pipeline_summary_json !== null &&
+      row.pipeline_summary_json !== undefined
+        ? parseJsonColumn<ReceiptPipelineSummary | null>(
+            row.pipeline_summary_json,
+            null,
+          )
+        : null;
+
     return {
       id: row.id,
       receiptImageId: row.receipt_image_id,
@@ -633,6 +767,8 @@ export class SqliteIntakeDraftRepository implements IntakeDraftRepository {
       purchasedAt: row.purchased_at,
       errorSummary: row.error_summary,
       items: itemRows.map(mapDraftItemRow),
+      cacheHit: Boolean(row.cache_hit),
+      pipelineSummary,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       confirmedAt: row.confirmed_at,

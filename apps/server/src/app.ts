@@ -740,6 +740,21 @@ export function createServerApp(
             message: "小票识别未产出有效草稿，已回滚本次共享视觉配额。",
             details: { userId: user.id, kind: "vision" },
           });
+        } else if (created.cacheHit === true) {
+          quotaService.refundSharedQuota(reservation);
+          logSink.write({
+            level: "info",
+            timestamp: clock.now().toISOString(),
+            path: c.req.path,
+            code: "QUOTA_REFUNDED",
+            message: "小票命中缓存复用，已退回本次共享视觉配额。",
+            details: {
+              userId: user.id,
+              kind: "vision",
+              reason: "receipt_cache_hit",
+              draftId: created.id,
+            },
+          });
         }
         return created;
       } catch (err) {

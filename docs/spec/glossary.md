@@ -29,3 +29,7 @@
 | **Webhook 出站安全守卫** | `WebhookUrlGuard` | 对用户配置的外部 Webhook 目标执行 HTTPS 校验、本地域名拦截、DNS 全量 IPv4/IPv6 私网拦截与禁用重定向的 SSRF 防护组件 | URL 过滤器、代理网关 |
 | **密文密钥信封** | `EncryptedSecretEnvelope` | 使用 `AGENTMEAL_SECRETS_MASTER_KEY` 经 `AES-256-GCM` + 随机 IV + AAD 派生的密文存储结构（含 `key_id`、`format`、`iv`、`tag`、`ciphertext`），仅存密文于 `system_secrets` / `user_secrets` 表并支持主密钥平滑轮换 | 明文密钥行、密钥配置 JSON |
 | **后台对话回合** | `ConversationRun` | 与单条客户端 HTTP/SSE 连接解耦的进程内会话推理执行实例（按 `userId:conversationId` 索引），缓存本轮有序事件与状态快照，支持客户端切走/断连后继续落库、按 `afterSeq` 续流及显式取消 | SSE 任务、流连接、聊天线程 |
+| **小票算子管线** | `ReceiptPipeline` | 位于 `packages/core/src/intake/pipeline/` 的三段式可插拔小票入库数据处理引擎（Stage 1 前置门禁与去重、Stage 2 抽取与条目级容错、Stage 3 确定性后置清洗与富化），由 `ReceiptPipelineRunner` 按阶段编排执行并输出 `pending_review` 草稿 | 小票脚本、识别函数、后处理钩子 |
+| **小票管线算子** | `ReceiptOperator` | `ReceiptPipeline` 中具备统一输入输出契约的单个纯函数或受控步骤单元（声明 `name`、`stage`、`version` 与 `execute()`），可独立单测、替换与采集耗时及过滤/合并计数 | 过滤器、清洗插件、规则函数 |
+| **小票管线运行摘要** | `ReceiptPipelineSummary` | 每次 `ReceiptPipelineRunner` 执行完毕生成的脱敏可观测报告（含管线版本、总耗时、缓存命中、丢弃异常条目数与逐算子 `OperatorTrace`），持久化于草稿并写入 `intake_draft.pipeline_executed` 审计 | 识别日志、执行详情、Debug 信息 |
+| **草稿用户纠错差异** | `DraftCorrectionDiff` | 在 `confirmDraft()` 事务内比对管线原始生成条目与用户最终确认条目得出的结构化纠错指标（含 `editRate`、取消/重新勾选数与按字段维度的修正计数），脱敏写入 `intake_draft.user_corrections` 审计 | 人工改动记录、标注 Diff、用户反馈表 |

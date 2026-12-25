@@ -56,6 +56,73 @@ export const IntakeDraftStatusSchema = z.enum([
 ]);
 export type IntakeDraftStatus = z.infer<typeof IntakeDraftStatusSchema>;
 
+export const ReceiptPipelineStageSchema = z.enum([
+  "pre_process",
+  "extract",
+  "post_process",
+]);
+export type ReceiptPipelineStage = z.infer<typeof ReceiptPipelineStageSchema>;
+
+export const OperatorTraceStatusSchema = z.enum([
+  "ok",
+  "skipped",
+  "degraded",
+  "failed",
+]);
+export type OperatorTraceStatus = z.infer<typeof OperatorTraceStatusSchema>;
+
+export const OperatorTraceSchema = z.object({
+  name: z.string().min(1),
+  stage: ReceiptPipelineStageSchema,
+  version: z.string().min(1),
+  durationMs: z.number().finite().min(0),
+  inputCount: z.number().int().min(0),
+  outputCount: z.number().int().min(0),
+  filteredCount: z.number().int().min(0).default(0),
+  mergedCount: z.number().int().min(0).default(0),
+  modifiedCount: z.number().int().min(0).default(0),
+  status: OperatorTraceStatusSchema,
+  note: z.string().max(300).optional(),
+});
+export type OperatorTrace = z.infer<typeof OperatorTraceSchema>;
+
+export const ReceiptPipelineSummarySchema = z.object({
+  pipelineVersion: z.string().min(1),
+  totalDurationMs: z.number().finite().min(0),
+  cacheHit: z.boolean(),
+  reusedFromDraftId: z.string().min(1).nullable(),
+  inputImageCount: z.number().int().min(0),
+  dedupedImageCount: z.number().int().min(0),
+  droppedItemCount: z.number().int().min(0),
+  operators: z.array(OperatorTraceSchema),
+});
+export type ReceiptPipelineSummary = z.infer<
+  typeof ReceiptPipelineSummarySchema
+>;
+
+export const DraftCorrectionFieldCountsSchema = z.object({
+  name: z.number().int().min(0),
+  category: z.number().int().min(0),
+  quantity: z.number().int().min(0),
+  unit: z.number().int().min(0),
+  location: z.number().int().min(0),
+  expiresAt: z.number().int().min(0),
+});
+export type DraftCorrectionFieldCounts = z.infer<
+  typeof DraftCorrectionFieldCountsSchema
+>;
+
+export const DraftCorrectionDiffSchema = z.object({
+  totalItems: z.number().int().min(0),
+  modifiedItems: z.number().int().min(0),
+  editRate: z.number().finite().min(0).max(1),
+  unselectedCount: z.number().int().min(0),
+  reselectedCount: z.number().int().min(0),
+  addedItemCount: z.number().int().min(0),
+  fieldEdits: DraftCorrectionFieldCountsSchema,
+});
+export type DraftCorrectionDiff = z.infer<typeof DraftCorrectionDiffSchema>;
+
 export const IntakeDraftItemSchema = z.object({
   id: z.string().min(1),
   rawText: z.string().min(1).max(200),
@@ -68,6 +135,9 @@ export const IntakeDraftItemSchema = z.object({
   confidence: z.number().min(0).max(1),
   selected: z.boolean(),
   isFood: z.boolean().default(true),
+  canonicalName: z.string().min(1).max(120).nullable().optional(),
+  allergenWarnings: z.array(z.string().min(1).max(120)).optional(),
+  operatorNotes: z.array(z.string().min(1).max(120)).optional(),
 });
 export type IntakeDraftItem = z.infer<typeof IntakeDraftItemSchema>;
 
@@ -80,6 +150,8 @@ export const IntakeDraftSchema = z.object({
   purchasedAt: IsoDateStringSchema.nullable(),
   errorSummary: z.string().max(500).nullable(),
   items: z.array(IntakeDraftItemSchema),
+  cacheHit: z.boolean().optional(),
+  pipelineSummary: ReceiptPipelineSummarySchema.nullable().optional(),
   createdAt: IsoDateStringSchema,
   updatedAt: IsoDateStringSchema,
   confirmedAt: IsoDateStringSchema.nullable(),
