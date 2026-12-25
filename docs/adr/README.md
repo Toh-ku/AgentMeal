@@ -50,3 +50,9 @@
 | [0040](0040-adopt-kustomize-hpa-and-stdout-json-logging.md) | 采用多服务 Docker 与 Kubernetes（Kustomize + HPA）云原生交付 | 02, 03, 04 | Accepted |
 | [0041](0041-remove-fakes-and-test-against-real-containers.md) | 移除 `packages/fakes` 并采用纯函数单测加真实容器集成测试体系 | 02, 04 | Accepted |
 | [0042](0042-self-service-registration-and-declarative-admin.md) | 取缔邀请码与网页初始化管理员，采用自助注册加声明式管理员初始化 | 01, 02, 03, 04, 08 | Accepted |
+| [0043](0043-extract-one-shot-bootstrap-command.md) | 抽离独立一次性 `bootstrap` 初始化入口，消除 `api-1` 特权与启动期 DDL | — | Proposed |
+| [0044](0044-remove-unused-system-secrets-store.md) | 移除无写入口的 `system_secrets` 表与 `PgSystemSecretStore` | — | Proposed |
+| [0045](0045-remove-static-web-hosting-from-api.md) | 从 `apps/server` 剥离 Node 静态前端托管，统一由边缘层提供 SPA | — | Proposed |
+| [0046](0046-split-api-routes-and-drop-webhook-memory-cache.md) | 按领域拆分 `apps/server` 单体路由并移除 Webhook 进程内缓存链路 | — | Proposed |
+| [0047](0047-simplify-container-bind-host-and-drop-cloudflared.md) | 容器默认监听 `0.0.0.0` 并移除 `docker-compose.yml` 的 `cloudflared` 侧车 | — | Proposed |
+| [0048](0048-redis-session-cache-and-supersede-adr-0013.md) | 采用 Redis 活跃会话读缓存（即时失效）并理顺历史 ADR 0013 状态 | — | Proposed |
