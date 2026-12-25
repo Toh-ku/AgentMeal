@@ -9,11 +9,18 @@ const tscScript = path.resolve(
   "tsc",
 );
 
-// Temporarily scoped to packages/protocol and packages/core during Plan 018
-// before adapters/gateway/services are rebuilt in Plans 019-021.
 const configs = [
   "packages/protocol/tsconfig.json",
   "packages/core/tsconfig.json",
+  "packages/adapters/tsconfig.json",
+  "apps/llm-gateway/tsconfig.json",
+  "apps/server/tsconfig.json",
+  "apps/worker-agent/tsconfig.json",
+  "apps/worker-receipt/tsconfig.json",
+  "apps/worker-async/tsconfig.json",
+  "apps/cron/tsconfig.json",
+  "apps/web/tsconfig.json",
+  "tsconfig.tests.json",
 ];
 
 for (const cfg of configs) {

@@ -338,6 +338,7 @@ export class PiAgentRuntime implements AgentRuntime {
       },
     });
 
+    const initialMessageCount = agent.state.messages.length;
     const assistantTextParts: string[] = [];
     let runtimeError: string | null = null;
     let clientAborted = false;
@@ -453,7 +454,11 @@ export class PiAgentRuntime implements AgentRuntime {
 
     let finalText = assistantTextParts.join("").trim();
     if (!finalText) {
-      for (let i = agent.state.messages.length - 1; i >= 0; i -= 1) {
+      for (
+        let i = agent.state.messages.length - 1;
+        i >= initialMessageCount;
+        i -= 1
+      ) {
         const m = agent.state.messages[i];
         if (m && m.role === "assistant") {
           finalText = m.content

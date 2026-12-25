@@ -11,7 +11,6 @@ import type {
   AuthStatusView,
   InventoryItem,
   UpdateUserProfileInput,
-  UserModelStatusView,
   UserProfile,
 } from "@agent-meal/protocol";
 import { api, setUnauthorizedHandler } from "./lib/api";
@@ -30,8 +29,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>("chat");
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusView | null>(null);
-  const [modelStatus, setModelStatus] =
-    useState<UserModelStatusView | null>(null);
+  const [llmGatewayReady, setLlmGatewayReady] = useState<boolean>(true);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [expiringCount, setExpiringCount] = useState(0);
   const [openReceiptOnInventory, setOpenReceiptOnInventory] = useState(false);
@@ -46,16 +44,20 @@ export function App() {
       setAuthStatus(auth);
       if (!auth.authenticated) {
         setUserProfile(null);
-        setModelStatus(null);
+        setLlmGatewayReady(true);
         setExpiringCount(0);
         return;
       }
-      const [settings, items, profile] = await Promise.all([
-        api.getProviderSettings(),
+      const [items, profile, adminOverview] = await Promise.all([
         api.listInventory(),
         api.getProfile(),
+        auth.user?.role === "admin"
+          ? api.getAdminOverview().catch(() => null)
+          : Promise.resolve(null),
       ]);
-      setModelStatus(settings);
+      setLlmGatewayReady(
+        adminOverview ? adminOverview.llmGatewayConfigured : true,
+      );
       setExpiringCount(countExpiring(items));
       setUserProfile(profile);
     } catch {
@@ -66,7 +68,7 @@ export function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setUserProfile(null);
-      setModelStatus(null);
+      setLlmGatewayReady(true);
       setExpiringCount(0);
       setAuthStatus((prev) => ({
         authenticated: false,
@@ -130,7 +132,7 @@ export function App() {
       });
     } finally {
       setUserProfile(null);
-      setModelStatus(null);
+      setLlmGatewayReady(true);
       setExpiringCount(0);
       setOpenReceiptOnInventory(false);
       setForceShowOnboarding(false);
@@ -159,7 +161,7 @@ export function App() {
     );
   }
 
-  const aiReady = Boolean(modelStatus?.configured);
+  const aiReady = llmGatewayReady;
 
   const isAdmin = authStatus?.user?.role === "admin";
   const effectiveTab: TabId =
@@ -404,7 +406,7 @@ function AuthenticatedAppShell({
         ) : effectiveTab === "admin" && isAdmin && authStatus?.user ? (
           <AdminView
             currentUserId={authStatus.user.id}
-            onSharedSettingsUpdated={onDataMutated}
+            onAdminDataUpdated={onDataMutated}
           />
         ) : (
           <ProfileSettingsView onReplayOnboarding={onReplayOnboarding} />

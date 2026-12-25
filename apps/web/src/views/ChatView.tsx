@@ -658,8 +658,8 @@ export function ChatView({
                 <span className="h-2 w-2 shrink-0 rounded-full bg-warn" />
                 <span>
                   {isAdmin
-                    ? "尚未配置共享模型服务，请前往「管理后台」完成模型配置后开始对话。"
-                    : "管理员尚未配置 AI 模型服务，请联系管理员在管理后台完成配置；本地库存与画像功能可正常使用。"}
+                    ? "LLM 网关服务尚未就绪，请检查网关部署状态或前往「管理后台」确认连接。"
+                    : "AI 网关服务暂未就绪，请联系管理员排查；本地库存与画像功能可正常使用。"}
                 </span>
               </div>
               {isAdmin ? (

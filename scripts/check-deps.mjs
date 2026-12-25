@@ -198,6 +198,88 @@ if (fs.existsSync(path.join(rootDir, "apps/web/package.json"))) {
   }
 }
 
+function checkAppBoundaries({ appDir, forbiddenPackages, forbiddenSymbols = [] }) {
+  const pkgJsonPath = path.join(appDir, "package.json");
+  if (!fs.existsSync(path.join(rootDir, pkgJsonPath))) return;
+
+  const pkg = readJson(pkgJsonPath);
+  const allDeps = Object.keys({
+    ...pkg.dependencies,
+    ...pkg.peerDependencies,
+    ...pkg.devDependencies,
+  });
+  for (const dep of allDeps) {
+    if (forbiddenPackages.includes(dep)) {
+      errors.push(`${pkgJsonPath} must not depend on forbidden package: ${dep}`);
+    }
+  }
+
+  for (const file of listTsFiles(path.join(appDir, "src"))) {
+    const content = fs.readFileSync(path.join(rootDir, file), "utf8");
+    for (const imp of forbiddenPackages) {
+      if (content.includes(`"${imp}"`) || content.includes(`'${imp}'`)) {
+        errors.push(`${file} must not import "${imp}"`);
+      }
+    }
+    for (const sym of forbiddenSymbols) {
+      const symRe = new RegExp(`\\b${sym}\\b`);
+      if (symRe.test(content)) {
+        errors.push(`${file} must not reference business service "${sym}"`);
+      }
+    }
+  }
+}
+
+checkAppBoundaries({
+  appDir: "apps/server",
+  forbiddenPackages: [
+    "@earendil-works/pi-agent-core",
+    "@earendil-works/pi-ai",
+    "node:sqlite",
+    "@agent-meal/fakes",
+  ],
+});
+
+checkAppBoundaries({
+  appDir: "apps/llm-gateway",
+  forbiddenPackages: [
+    "@agent-meal/server",
+    "@earendil-works/pi-agent-core",
+    "node:sqlite",
+    "@agent-meal/fakes",
+  ],
+  forbiddenSymbols: [
+    "InventoryService",
+    "AgentService",
+    "IntakeService",
+    "MealLogService",
+    "PendingActionService",
+    "ProfileService",
+    "ReminderService",
+    "ShoppingListService",
+    "ConversationService",
+    "AuthService",
+    "AdminService",
+    "CreditService",
+  ],
+});
+
+for (const workerDir of [
+  "apps/worker-agent",
+  "apps/worker-receipt",
+  "apps/worker-async",
+  "apps/cron",
+]) {
+  checkAppBoundaries({
+    appDir: workerDir,
+    forbiddenPackages: [
+      "node:sqlite",
+      "@agent-meal/fakes",
+      "@agent-meal/server",
+    ],
+  });
+}
+
 if (errors.length > 0) {
   console.error("Dependency boundary check failed:");
   for (const err of errors) {

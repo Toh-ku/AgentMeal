@@ -1,6 +1,7 @@
 import {
   ApiErrorSchema,
   type ActiveConversationRunView,
+  type AdminAdjustCreditsInput,
   type AdminOverview,
   type AdminUpdateUserInput,
   type AdminUserSummary,
@@ -17,7 +18,10 @@ import {
   type CreateInventoryItemInput,
   type CreateInviteInput,
   type CreateMealLogInput,
+  type CreateReceiptJobInput,
+  type CreateReceiptJobResponse,
   type CreateShoppingListItemInput,
+  type CreditAccountView,
   type DecidePendingActionInput,
   type DecidePendingActionOutput,
   type ErrorCode,
@@ -31,25 +35,26 @@ import {
   type Message,
   type PatchWorkingContextInput,
   type PendingAction,
-  type ProviderSettingsView,
   type PurgeReceiptsInput,
   type PurgeReceiptsOutput,
-  type ReceiptSourceType,
+  type ReceiptJob,
+  type ReceiptJobProgressEvent,
   type ReceiptStorageStats,
+  type ReceiptUploadPresignRequest,
+  type ReceiptUploadPresignResponse,
+  type ReceiptUploadPresignTarget,
   type ReminderSettingsView,
   type ShoppingListItem,
   type TestReminderOutput,
   type UpdateConversationInput,
   type UpdateInventoryItemInput,
-  type UpdateProviderSettingsInput,
   type UpdateReminderSettingsInput,
   type UpdateShoppingListItemInput,
   type UpdateUserProfileInput,
-  type UserModelStatusView,
   type UserProfile,
   type WorkingContext,
 } from "@agent-meal/protocol";
-import { SseStreamParser } from "./sse";
+import { ReceiptJobSseParser, SseStreamParser, TypedSseStreamParser } from "./sse";
 
 export class ApiClientError extends Error {
   readonly code: ErrorCode | "NETWORK_ERROR" | "UNKNOWN_ERROR";
@@ -175,17 +180,22 @@ function requestJsonBody<T>(
   input: string,
   method: "POST" | "PUT" | "PATCH",
   body: unknown,
+  extraHeaders?: Record<string, string>,
 ): Promise<T> {
   return requestJson<T>(input, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...extraHeaders,
+    },
     body: JSON.stringify(body),
   });
 }
 
-async function readSseResponse(
+async function readTypedSseResponse<T>(
   res: Response,
-  onEvent: (event: AgentSseEvent, seq: number | null) => void,
+  parser: TypedSseStreamParser<T>,
+  onEvent: (event: T, seq: number | null) => void,
 ): Promise<void> {
   if (!res.body) {
     throw new ApiClientError({
@@ -197,7 +207,6 @@ async function readSseResponse(
   }
 
   const reader = res.body.getReader();
-  const parser = new SseStreamParser();
 
   try {
     while (true) {
@@ -296,22 +305,19 @@ export const api = {
     return res.user;
   },
 
-  async getSharedProviderSettings(): Promise<ProviderSettingsView> {
-    const res = await requestJson<{ settings: ProviderSettingsView }>(
-      "/api/v1/admin/settings/shared-provider",
-    );
-    return res.settings;
-  },
-
-  async updateSharedProviderSettings(
-    input: UpdateProviderSettingsInput,
-  ): Promise<ProviderSettingsView> {
-    const res = await requestJsonBody<{ settings: ProviderSettingsView }>(
-      "/api/v1/admin/settings/shared-provider",
-      "PUT",
+  async adjustAdminUserCredits(
+    userId: string,
+    input: AdminAdjustCreditsInput,
+  ): Promise<CreditAccountView> {
+    return requestJsonBody<CreditAccountView>(
+      `/api/v1/admin/users/${encodeURIComponent(userId)}/credits`,
+      "POST",
       input,
     );
-    return res.settings;
+  },
+
+  getCredits(): Promise<CreditAccountView> {
+    return requestJson<CreditAccountView>("/api/v1/credits");
   },
 
   async listInventory(query: ListInventoryQuery = {}): Promise<InventoryItem[]> {
@@ -360,25 +366,103 @@ export const api = {
     );
   },
 
-  async createIntakeDraftFromImages(
-    files: File[],
-    sourceType: ReceiptSourceType,
-  ): Promise<IntakeDraft> {
-    const formData = new FormData();
-    if (files.length === 1 && files[0]) {
-      formData.set("file", files[0]);
-    } else {
-      for (const file of files) {
-        formData.append("files", file);
+  presignReceiptUploads(
+    input: ReceiptUploadPresignRequest,
+  ): Promise<ReceiptUploadPresignResponse> {
+    return requestJsonBody<ReceiptUploadPresignResponse>(
+      "/api/v1/receipt-uploads/presign",
+      "POST",
+      input,
+    );
+  },
+
+  async uploadPresignedFile(
+    target: ReceiptUploadPresignTarget,
+    file: File | Blob,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let res: Response;
+    try {
+      res = await fetch(target.uploadUrl, {
+        method: target.method,
+        headers: target.headers,
+        body: file,
+        signal,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
       }
+      throw new ApiClientError({
+        code: "NETWORK_ERROR",
+        message: "直传小票图片到对象存储失败，请检查网络连接后重试。",
+        retryable: true,
+        status: 0,
+      });
     }
-    formData.set("sourceType", sourceType);
+
+    if (!res.ok) {
+      throw new ApiClientError({
+        code: "SERVICE_UNAVAILABLE",
+        message: `对象存储直传失败 (HTTP ${res.status})`,
+        retryable: res.status >= 500,
+        status: res.status,
+      });
+    }
+  },
+
+  createReceiptJob(
+    input: CreateReceiptJobInput,
+    idempotencyKey?: string,
+  ): Promise<CreateReceiptJobResponse> {
+    return requestJsonBody<CreateReceiptJobResponse>(
+      "/api/v1/receipt-jobs",
+      "POST",
+      input,
+      idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+    );
+  },
+
+  async getReceiptJob(id: string): Promise<ReceiptJob> {
+    const res = await requestJson<{ job: ReceiptJob }>(
+      `/api/v1/receipt-jobs/${encodeURIComponent(id)}`,
+    );
+    return res.job;
+  },
+
+  async streamReceiptJobProgress(
+    id: string,
+    onEvent: (event: ReceiptJobProgressEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let res: Response;
+    try {
+      res = await fetchChecked(
+        `/api/v1/receipt-jobs/${encodeURIComponent(id)}/stream`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "text/event-stream",
+          },
+          signal,
+        },
+        "无法连接小票识别进度流，请稍后重试。",
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      throw err;
+    }
+
+    await readTypedSseResponse(res, new ReceiptJobSseParser(), (event) => {
+      onEvent(event);
+    });
+  },
+
+  async getIntakeDraft(id: string): Promise<IntakeDraft> {
     const res = await requestJson<{ draft: IntakeDraft }>(
-      "/api/v1/intake-drafts/from-image",
-      {
-        method: "POST",
-        body: formData,
-      },
+      `/api/v1/intake-drafts/${encodeURIComponent(id)}`,
     );
     return res.draft;
   },
@@ -531,7 +615,7 @@ export const api = {
       throw err;
     }
 
-    await readSseResponse(res, onEvent);
+    await readTypedSseResponse(res, new SseStreamParser(), onEvent);
   },
 
   async reattachConversationStream(
@@ -569,7 +653,7 @@ export const api = {
       return { attached: false };
     }
 
-    await readSseResponse(res, onEvent);
+    await readTypedSseResponse(res, new SseStreamParser(), onEvent);
     return { attached: true };
   },
 
@@ -591,13 +675,6 @@ export const api = {
       "POST",
       input,
     );
-  },
-
-  async getProviderSettings(): Promise<UserModelStatusView> {
-    const res = await requestJson<{ settings: UserModelStatusView }>(
-      "/api/v1/settings/provider",
-    );
-    return res.settings;
   },
 
   async getReceiptStorageStats(): Promise<ReceiptStorageStats> {

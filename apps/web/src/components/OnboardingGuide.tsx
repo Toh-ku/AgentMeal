@@ -698,7 +698,7 @@ export function OnboardingGuide({
                   <div className="flex items-start gap-2">
                     <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>
-                      你是管理员且尚未配置共享模型 API Key，可以先去管理后台填写共享 Key 并生成亲友邀请码。
+                      你是管理员且当前 LLM 网关尚未就绪，可以先去管理后台查看网关状态、管理用户额度并生成亲友邀请码。
                     </span>
                   </div>
                   <button

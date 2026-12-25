@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServerApp } from "../src/app.js";
+import { createInMemoryServerDeps } from "./helpers.js";
 
 const tempDirs: string[] = [];
 
@@ -23,7 +24,6 @@ afterEach(() => {
 
 describe("apps/server static webDistDir hosting", () => {
   it("serves index.html, static assets, SPA fallback, preserves /api/v1/*, and blocks path traversal", async () => {
-    const dataDir = makeTempDir("agentmeal-static-data-");
     const webDistDir = makeTempDir("agentmeal-static-dist-");
     fs.mkdirSync(path.join(webDistDir, "assets"), { recursive: true });
     fs.writeFileSync(
@@ -37,7 +37,8 @@ describe("apps/server static webDistDir hosting", () => {
       "utf8",
     );
 
-    const ctx = createServerApp({ dataDir, webDistDir });
+    const infra = createInMemoryServerDeps({ webDistDir });
+    const ctx = createServerApp(infra.options);
     try {
       const rootRes = await ctx.app.request("/");
       expect(rootRes.status).toBe(200);
@@ -47,6 +48,9 @@ describe("apps/server static webDistDir hosting", () => {
       expect(rootRes.headers.get("referrer-policy")).toBe("same-origin");
       expect(rootRes.headers.get("content-security-policy")).toContain(
         "frame-ancestors 'none'",
+      );
+      expect(rootRes.headers.get("content-security-policy")).toContain(
+        "connect-src 'self'",
       );
       expect(await rootRes.text()).toContain("AgentMeal SPA");
 
@@ -65,6 +69,18 @@ describe("apps/server static webDistDir hosting", () => {
       const healthRes = await ctx.app.request("/api/v1/health");
       expect(healthRes.status).toBe(200);
       expect(await healthRes.json()).toMatchObject({ status: "ok" });
+
+      const healthzRes = await ctx.app.request("/healthz");
+      expect(healthzRes.status).toBe(200);
+      expect(await healthzRes.json()).toMatchObject({ ok: true, status: "healthy" });
+
+      const readyzRes = await ctx.app.request("/readyz");
+      expect(readyzRes.status).toBe(200);
+      expect(await readyzRes.json()).toMatchObject({
+        ok: true,
+        status: "ready",
+        checks: { postgres: "ok", redis: "ok", kafka: "ok", s3: "ok" },
+      });
 
       const unknownV1ApiRes = await ctx.app.request("/api/v1/nonexistent");
       expect(unknownV1ApiRes.status).toBe(401);
@@ -92,7 +108,7 @@ describe("apps/server static webDistDir hosting", () => {
         error: { code: "PATH_TRAVERSAL_BLOCKED" },
       });
     } finally {
-      ctx.close();
+      await ctx.close();
     }
   });
 });

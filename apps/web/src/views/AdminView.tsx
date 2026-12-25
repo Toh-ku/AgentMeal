@@ -3,13 +3,13 @@ import {
   AlertTriangle,
   Ban,
   CheckCircle2,
+  Coins,
   Copy,
   HardDrive,
-  KeyRound,
   Loader2,
   Plus,
   RefreshCw,
-  Save,
+  Server,
   Ticket,
   Users,
 } from "lucide-react";
@@ -17,29 +17,26 @@ import type {
   AdminOverview,
   AdminUserSummary,
   InviteCode,
-  ProviderKind,
-  ProviderSettingsView,
 } from "@agent-meal/protocol";
 import { MobileSectionNav } from "../components/MobileSectionNav";
 import { api } from "../lib/api";
+import { formatCredits, getAvailableCredits } from "../lib/credits";
 import { formatBytes, formatDateShort } from "../lib/format";
 import { useToast } from "../lib/use-toast";
 
 interface AdminViewProps {
   currentUserId: string;
-  onSharedSettingsUpdated: () => void;
+  onAdminDataUpdated?: () => void;
 }
 
-const PROVIDER_LABELS: Record<ProviderKind, string> = {
-  deepseek: "DeepSeek（默认推荐）",
-  openai_compatible: "OpenAI 兼容接口",
-  gemini: "Google Gemini",
-  anthropic: "Anthropic Claude",
-};
+interface CreditAdjustDraft {
+  deltaCredits: string;
+  reason: string;
+}
 
 export function AdminView({
   currentUserId,
-  onSharedSettingsUpdated,
+  onAdminDataUpdated,
 }: AdminViewProps) {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -48,20 +45,9 @@ export function AdminView({
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [invites, setInvites] = useState<InviteCode[]>([]);
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
-  const [quotaDrafts, setQuotaDrafts] = useState<
-    Record<string, { chat: string; vision: string }>
+  const [creditDrafts, setCreditDrafts] = useState<
+    Record<string, CreditAdjustDraft>
   >({});
-
-  // Shared provider form
-  const [sharedView, setSharedView] = useState<ProviderSettingsView | null>(
-    null,
-  );
-  const [providerKind, setProviderKind] = useState<ProviderKind>("deepseek");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [chatModel, setChatModel] = useState("deepseek-chat");
-  const [visionModel, setVisionModel] = useState("deepseek-flash");
-  const [sharedApiKey, setSharedApiKey] = useState("");
-  const [savingShared, setSavingShared] = useState(false);
 
   // Create invite form
   const [maxUses, setMaxUses] = useState("1");
@@ -76,31 +62,22 @@ export function AdminView({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [ov, invList, userList, shared] = await Promise.all([
+      const [ov, invList, userList] = await Promise.all([
         api.getAdminOverview(),
         api.listAdminInvites(),
         api.listAdminUsers(),
-        api.getSharedProviderSettings(),
       ]);
       setOverview(ov);
       setInvites(invList);
       setUsers(userList);
-      setQuotaDrafts(
+      setCreditDrafts((prev) =>
         Object.fromEntries(
           userList.map((u) => [
             u.id,
-            {
-              chat: String(u.dailyChatQuota),
-              vision: String(u.dailyVisionQuota),
-            },
+            prev[u.id] ?? { deltaCredits: "1000", reason: "" },
           ]),
         ),
       );
-      setSharedView(shared);
-      setProviderKind(shared.provider);
-      setBaseUrl(shared.baseUrl ?? "");
-      setChatModel(shared.chatModel);
-      setVisionModel(shared.visionModel);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "加载管理后台数据失败。",
@@ -113,32 +90,6 @@ export function AdminView({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
-
-  async function handleSaveSharedProvider(e: React.FormEvent) {
-    e.preventDefault();
-    setSavingShared(true);
-    setErrorMsg(null);
-    try {
-      const updated = await api.updateSharedProviderSettings({
-        provider: providerKind,
-        baseUrl: baseUrl.trim() || undefined,
-        chatModel: chatModel.trim() || "deepseek-chat",
-        visionModel: visionModel.trim() || "deepseek-flash",
-        apiKey: sharedApiKey.trim() || undefined,
-      });
-      setSharedView(updated);
-      setSharedApiKey("");
-      onSharedSettingsUpdated();
-      await loadAll();
-      showToast("管理员共享模型配置已加密保存");
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "保存共享模型配置失败。",
-      );
-    } finally {
-      setSavingShared(false);
-    }
-  }
 
   async function handleCreateInvite(e: React.FormEvent) {
     e.preventDefault();
@@ -188,20 +139,37 @@ export function AdminView({
     }
   }
 
-  async function handleSaveUserQuota(userId: string) {
-    const draft = quotaDrafts[userId];
-    if (!draft) return;
-    setBusyUserId(userId);
+  async function handleAdjustUserCredits(user: AdminUserSummary) {
+    const draft = creditDrafts[user.id] ?? { deltaCredits: "", reason: "" };
+    const deltaCredits = Math.trunc(Number(draft.deltaCredits));
+    if (!Number.isFinite(deltaCredits) || deltaCredits === 0) {
+      setErrorMsg(`「${user.username}」的调整额度必须为非 0 整数（正数充值，负数扣减）。`);
+      return;
+    }
+    const reason = draft.reason.trim();
+    if (!reason) {
+      setErrorMsg(`请填写调整「${user.username}」额度的原因说明。`);
+      return;
+    }
+
+    setBusyUserId(user.id);
     setErrorMsg(null);
     try {
-      await api.updateAdminUser(userId, {
-        dailyChatQuota: Math.max(0, Number(draft.chat) || 0),
-        dailyVisionQuota: Math.max(0, Number(draft.vision) || 0),
+      const updated = await api.adjustAdminUserCredits(user.id, {
+        deltaCredits,
+        reason,
       });
+      setCreditDrafts((prev) => ({
+        ...prev,
+        [user.id]: { deltaCredits: "1000", reason: "" },
+      }));
       await loadAll();
-      showToast("用户每日配额已更新");
+      onAdminDataUpdated?.();
+      showToast(
+        `已为「${user.username}」调整额度 ${deltaCredits > 0 ? `+${deltaCredits}` : deltaCredits}，当前总额度 ${formatCredits(updated.account.balanceCredits)}`,
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "更新配额失败。");
+      setErrorMsg(err instanceof Error ? err.message : "调整用户额度失败。");
     } finally {
       setBusyUserId(null);
     }
@@ -214,9 +182,10 @@ export function AdminView({
     try {
       await api.updateAdminUser(user.id, { status: nextStatus });
       await loadAll();
+      onAdminDataUpdated?.();
       showToast(
         nextStatus === "disabled"
-          ? `已禁用「${user.username}」并即时吊销其活跃会话`
+          ? `已禁用「${user.username}」并即时吊销其活跃会话与进行中任务`
           : `已恢复「${user.username}」账号`,
       );
     } catch (err) {
@@ -243,7 +212,7 @@ export function AdminView({
           <div>
             <h2 className="page-title">管理员轻运维后台</h2>
             <p className="page-desc">
-              统一管理邀请码、共享模型 Key、用户每日配额与小票原图存储占用。
+              统一查看 LLM 网关状态、管理邀请码、用户 Token 额度与对象存储占用。
             </p>
           </div>
           <button
@@ -259,9 +228,9 @@ export function AdminView({
         <MobileSectionNav
           items={[
             { id: "admin-overview", label: "概览" },
-            { id: "admin-shared", label: "共享 Key" },
+            { id: "admin-gateway", label: "网关状态" },
             { id: "admin-invites", label: "邀请码" },
-            { id: "admin-users", label: "用户列表" },
+            { id: "admin-users", label: "用户与额度" },
           ]}
         />
 
@@ -282,7 +251,10 @@ export function AdminView({
         <div className="space-y-6">
           {/* Section 1: Overview stats */}
           {overview ? (
-            <div id="admin-overview" className="grid scroll-mt-14 grid-cols-2 gap-3 sm:grid-cols-4">
+            <div
+              id="admin-overview"
+              className="grid scroll-mt-14 grid-cols-2 gap-3 sm:grid-cols-4"
+            >
               <div className="card card-pad">
                 <div className="flex items-center gap-1.5 text-xs text-ink-3">
                   <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -310,130 +282,57 @@ export function AdminView({
               </div>
               <div className="card card-pad">
                 <div className="flex items-center gap-1.5 text-xs text-ink-3">
-                  <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  今日共享调用
+                  <Coins className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  全站累计消耗额度
                 </div>
-                <p className="stat-value mt-2 text-sm">
-                  对话 {overview.todaySharedChatUsed} · 小票{" "}
-                  {overview.todaySharedVisionUsed}
+                <p
+                  data-testid="admin-total-credits-consumed"
+                  className="stat-value mt-2"
+                >
+                  {formatCredits(overview.totalCreditsConsumed)}
                 </p>
               </div>
             </div>
           ) : null}
 
-          {/* Section 2: Shared Provider Key */}
-          <section id="admin-shared" className="card card-pad scroll-mt-14 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="section-title">
-                  管理员共享模型配置（全站统一模型源）
-                </h3>
-                <p className="section-desc">
-                  以 AES-256-GCM 加密存储于数据库 system_secrets 表，供全部受邀用户使用，普通用户无须且无法查看或配置 API Key。
-                </p>
-              </div>
-              <span
-                className={`badge ${
-                  sharedView?.apiKeyConfigured ? "badge-ok" : "badge-warn"
-                }`}
-              >
-                {sharedView?.apiKeyConfigured
-                  ? `已配置 (${sharedView.apiKeyMasked ?? "***"})`
-                  : "未配置共享 Key"}
-              </span>
-            </div>
-
-            <form
-              onSubmit={(e) => void handleSaveSharedProvider(e)}
-              className="grid gap-3.5 sm:grid-cols-2"
+          {/* Section 2: LLM Gateway Status */}
+          {overview ? (
+            <section
+              id="admin-gateway"
+              data-testid="admin-gateway-status"
+              className="card card-pad scroll-mt-14 space-y-2"
             >
-              <div>
-                <label className="label">共享 Provider</label>
-                <select
-                  value={providerKind}
-                  onChange={(e) =>
-                    setProviderKind(e.target.value as ProviderKind)
-                  }
-                  className="input text-base md:text-xs"
-                >
-                  {(Object.keys(PROVIDER_LABELS) as ProviderKind[]).map((k) => (
-                    <option key={k} value={k}>
-                      {PROVIDER_LABELS[k]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="label">自定义 Base URL（可选）</label>
-                <input
-                  type="url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://api.deepseek.com"
-                  className="input text-base md:text-xs"
-                />
-              </div>
-              <div>
-                <label className="label">共享对话模型（chatModel）</label>
-                <input
-                  type="text"
-                  required
-                  value={chatModel}
-                  onChange={(e) => setChatModel(e.target.value)}
-                  className="input font-mono text-base md:text-xs"
-                />
-              </div>
-              <div>
-                <label className="label">共享小票视觉模型（visionModel）</label>
-                <input
-                  type="text"
-                  required
-                  value={visionModel}
-                  onChange={(e) => setVisionModel(e.target.value)}
-                  className="input font-mono text-base md:text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="admin-shared-api-key" className="label">
-                  共享 API Key（只写提交，留空保持当前密钥不变）
-                </label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    id="admin-shared-api-key"
-                    type="password"
-                    autoComplete="off"
-                    value={sharedApiKey}
-                    onChange={(e) => setSharedApiKey(e.target.value)}
-                    placeholder={
-                      sharedView?.apiKeyConfigured
-                        ? `当前已保存：${sharedView.apiKeyMasked ?? "***"}`
-                        : "sk-..."
-                    }
-                    className="input min-w-0 flex-1 font-mono text-base md:text-xs"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingShared}
-                    className="btn btn-primary w-full px-4 sm:w-auto md:h-9"
-                  >
-                    {savingShared ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="h-3.5 w-3.5" />
-                    )}
-                    保存共享配置
-                  </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Server className="h-4 w-4 text-ink-3" strokeWidth={1.75} />
+                  <h3 className="section-title">无状态 LLM 网关状态</h3>
                 </div>
+                <span
+                  className={`badge ${
+                    overview.llmGatewayConfigured ? "badge-ok" : "badge-warn"
+                  }`}
+                >
+                  {overview.llmGatewayConfigured
+                    ? "LLM Gateway 已连接就绪"
+                    : "LLM Gateway 未就绪"}
+                </span>
               </div>
-            </form>
-          </section>
+              <p className="section-desc">
+                对话推理、多模态小票识别与后台上下文压缩均由独立的 <code>llm-gateway</code>{" "}
+                服务统一路由与熔断降级，API 密钥与厂商池通过服务端部署配置托管，不在前端或业务副本间明文透传。
+              </p>
+            </section>
+          ) : null}
 
           {/* Section 3: Invite Codes */}
-          <section id="admin-invites" className="card card-pad scroll-mt-14 space-y-4">
+          <section
+            id="admin-invites"
+            className="card card-pad scroll-mt-14 space-y-4"
+          >
             <div>
               <h3 className="section-title">邀请码管理</h3>
               <p className="section-desc">
-                生成一次性或限次邀请码，复制注册链接发送给亲友即可自助注册。
+                生成一次性或限次邀请码，复制注册链接发送给亲友即可自助注册（新账号自动获赠初始额度）。
               </p>
             </div>
 
@@ -581,28 +480,34 @@ export function AdminView({
             )}
           </section>
 
-          {/* Section 4: User Ops Table */}
-          <section id="admin-users" className="card card-pad scroll-mt-14 space-y-4">
+          {/* Section 4: User Ops & Account Token Credits */}
+          <section
+            id="admin-users"
+            className="card card-pad scroll-mt-14 space-y-4"
+          >
             <div>
-              <h3 className="section-title">用户列表、小票原图占用与每日配额</h3>
+              <h3 className="section-title">
+                用户列表、原图占用与账号 Token 额度管理
+              </h3>
               <p className="section-desc">
-                多租户数据在单一数据库内按用户隔离；禁用账号会即时吊销其所有活跃会话。
+                多租户业务数据通过 PostgreSQL RLS 按用户强隔离；调额直接写入账号额度账本，禁用账号会即时吊销其会话并取消进行中的后台任务。
               </p>
             </div>
 
             <div className="divide-y divide-line rounded-lg border border-line">
               {users.map((u) => {
-                const draft = quotaDrafts[u.id] ?? {
-                  chat: String(u.dailyChatQuota),
-                  vision: String(u.dailyVisionQuota),
+                const draft = creditDrafts[u.id] ?? {
+                  deltaCredits: "1000",
+                  reason: "",
                 };
+                const availableCredits = getAvailableCredits(u);
                 const isSelf = u.id === currentUserId;
 
                 return (
                   <div
                     key={u.id}
                     data-testid={`admin-user-row-${u.username}`}
-                    className="flex flex-col gap-3 px-4 py-3.5 text-xs md:flex-row md:flex-wrap md:items-center md:justify-between"
+                    className="flex flex-col gap-3 px-4 py-3.5 text-xs lg:flex-row lg:flex-wrap lg:items-center lg:justify-between"
                   >
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -627,62 +532,61 @@ export function AdminView({
                         </span>
                       </div>
                       <p className="text-[11px] text-ink-3 tabular-nums">
-                        原图占用：{formatBytes(u.storageBytes)} · 今日共享消耗：对话{" "}
-                        {u.todayChatUsed}/{u.dailyChatQuota}，小票{" "}
-                        {u.todayVisionUsed}/{u.dailyVisionQuota} · 创建于{" "}
+                        可用额度：
+                        <strong className="text-ink">
+                          {formatCredits(availableCredits)}
+                        </strong>{" "}
+                        （总额 {formatCredits(u.balanceCredits)} · 冻结{" "}
+                        {formatCredits(u.frozenCredits)}） · 原图占用：
+                        {formatBytes(u.storageBytes)} · 创建于{" "}
                         {formatDateShort(u.createdAt)}
                       </p>
                     </div>
 
                     <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-                        <div className="flex items-center gap-1.5">
-                          <span className="shrink-0 text-[11px] text-ink-3">
-                            对话限额
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={10000}
-                            aria-label={`${u.username} 对话限额`}
-                            value={draft.chat}
-                            onChange={(e) =>
-                              setQuotaDrafts((prev) => ({
-                                ...prev,
-                                [u.id]: { ...draft, chat: e.target.value },
-                              }))
-                            }
-                            className="input h-9 flex-1 px-2 text-base tabular-nums sm:w-16 sm:flex-none md:h-7 md:text-xs"
-                          />
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="shrink-0 text-[11px] text-ink-3">
-                            小票限额
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={1000}
-                            aria-label={`${u.username} 小票限额`}
-                            value={draft.vision}
-                            onChange={(e) =>
-                              setQuotaDrafts((prev) => ({
-                                ...prev,
-                                [u.id]: { ...draft, vision: e.target.value },
-                              }))
-                            }
-                            className="input h-9 flex-1 px-2 text-base tabular-nums sm:w-16 sm:flex-none md:h-7 md:text-xs"
-                          />
-                        </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="number"
+                          step={100}
+                          aria-label={`${u.username} 调整额度`}
+                          value={draft.deltaCredits}
+                          onChange={(e) =>
+                            setCreditDrafts((prev) => ({
+                              ...prev,
+                              [u.id]: {
+                                ...draft,
+                                deltaCredits: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder="+1000 / -500"
+                          className="input h-9 w-24 px-2 text-base tabular-nums md:h-7 md:text-xs"
+                        />
+                        <input
+                          type="text"
+                          aria-label={`${u.username} 调额原因`}
+                          value={draft.reason}
+                          onChange={(e) =>
+                            setCreditDrafts((prev) => ({
+                              ...prev,
+                              [u.id]: {
+                                ...draft,
+                                reason: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder="调额原因（必填）"
+                          className="input h-9 min-w-[140px] flex-1 px-2 text-base sm:w-40 sm:flex-none md:h-7 md:text-xs"
+                        />
                       </div>
                       <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
                         <button
                           type="button"
                           disabled={busyUserId === u.id}
-                          onClick={() => void handleSaveUserQuota(u.id)}
+                          onClick={() => void handleAdjustUserCredits(u)}
                           className="btn btn-secondary btn-sm w-full sm:w-auto"
                         >
-                          保存配额
+                          调整额度
                         </button>
                         <button
                           type="button"

@@ -7,12 +7,24 @@
       "@agent-meal/protocol": ["packages/protocol/src/index.ts"],
       "@agent-meal/core": ["packages/core/src/index.ts"],
       "@agent-meal/adapters": ["packages/adapters/src/index.ts"],
-      "@agent-meal/server": ["apps/server/src/index.ts"]
+      "@agent-meal/server": ["apps/server/src/index.ts"],
+      "@agent-meal/llm-gateway": ["apps/llm-gateway/src/index.ts"],
+      "@agent-meal/worker-agent": ["apps/worker-agent/src/index.ts"],
+      "@agent-meal/worker-receipt": ["apps/worker-receipt/src/index.ts"],
+      "@agent-meal/worker-async": ["apps/worker-async/src/index.ts"],
+      "@agent-meal/cron": ["apps/cron/src/index.ts"]
     }
   },
   "include": [
     "packages/*/test/**/*.ts",
     "apps/*/test/**/*.ts",
-    "tests/**/*.ts"
+    "tests/**/*.ts",
+    "test/**/*.ts"
+  ],
+  "exclude": [
+    "tests/e2e/web-*.spec.ts",
+    "tests/e2e/helpers/auth-client.ts",
+    "tests/e2e/helpers/web-e2e-fixture.ts",
+    "tests/e2e/helpers/web-e2e-server.ts"
   ]
 }

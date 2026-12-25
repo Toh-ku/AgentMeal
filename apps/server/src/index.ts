@@ -3,9 +3,11 @@ import type { Hono } from "hono";
 
 export * from "./app.js";
 export * from "./bind-host.js";
-export * from "./rate-limit.js";
-export * from "./rotating-log-sink.js";
-export * from "./tenant-scope.js";
+export * from "./conversation-coordinator.js";
+export * from "./http-utils.js";
+export * from "./middleware/idempotency.js";
+export * from "./middleware/trace-context.js";
+export * from "./secret-cache.js";
 
 export interface StartedHttpServer {
   port: number;

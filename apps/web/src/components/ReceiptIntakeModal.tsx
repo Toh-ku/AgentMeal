@@ -20,10 +20,19 @@ import {
   MAX_RECEIPT_IMAGES_PER_DRAFT,
   type ConfirmIntakeDraftItemInput,
   type IntakeDraft,
+  type ReceiptJobProgressEvent,
   type ReceiptSourceType,
+  type ReceiptUploadFileSpec,
   type StorageLocation,
 } from "@agent-meal/protocol";
-import { api } from "../lib/api";
+import { api, ApiClientError } from "../lib/api";
+import {
+  applyReceiptJobProgressEvent,
+  createInitialReceiptJobLiveState,
+  formatErrorWithCode,
+  INSUFFICIENT_CREDITS_MESSAGE,
+  type ReceiptJobLiveState,
+} from "../lib/credits";
 import {
   fromDateInputValue,
   LOCATION_LABELS,
@@ -80,6 +89,32 @@ interface CompressionSummary {
 
 let localImageSeq = 0;
 
+function resolveUploadContentType(
+  file: File,
+): ReceiptUploadFileSpec["contentType"] {
+  const raw = file.type.toLowerCase();
+  if (raw === "image/png") return "image/png";
+  if (raw === "image/webp") return "image/webp";
+  if (raw === "image/jpeg" || raw === "image/jpg") return "image/jpeg";
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith(".png")) return "image/png";
+  if (lowerName.endsWith(".webp")) return "image/webp";
+  return "image/jpeg";
+}
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `receipt_${crypto.randomUUID()}`;
+  }
+  return `receipt_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 function createPreviewUrl(file: File): string {
   if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
     return URL.createObjectURL(file);
@@ -110,10 +145,14 @@ export function ReceiptIntakeModal({
   const [uploading, setUploading] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [insufficientCredits, setInsufficientCredits] = useState(false);
 
   const [lastUploadedFiles, setLastUploadedFiles] = useState<File[]>([]);
   const [compressionSummary, setCompressionSummary] =
     useState<CompressionSummary | null>(null);
+  const [jobProgress, setJobProgress] = useState<ReceiptJobLiveState | null>(
+    null,
+  );
 
   const [draft, setDraft] = useState<IntakeDraft | null>(null);
   const [purchasedDate, setPurchasedDate] = useState("");
@@ -121,10 +160,12 @@ export function ReceiptIntakeModal({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const queuedRef = useRef<QueuedReceiptImage[]>([]);
+  const jobAbortRef = useRef<AbortController | null>(null);
   queuedRef.current = queuedImages;
 
   useEffect(() => {
     return () => {
+      jobAbortRef.current?.abort();
       for (const item of queuedRef.current) {
         revokePreviewUrl(item.previewUrl);
       }
@@ -168,22 +209,188 @@ export function ReceiptIntakeModal({
     summary?: CompressionSummary | null,
   ) {
     if (files.length === 0) return;
+    jobAbortRef.current?.abort();
+    const controller = new AbortController();
+    jobAbortRef.current = controller;
+
     setUploading(true);
     setErrorMsg(null);
+    setInsufficientCredits(false);
     setLastUploadedFiles(files);
     if (summary !== undefined) {
       setCompressionSummary(summary);
     }
+    setJobProgress(createInitialReceiptJobLiveState());
+
     try {
-      const created = await api.createIntakeDraftFromImages(files, sourceType);
+      const presignReq: ReceiptUploadFileSpec[] = files.map((file, idx) => ({
+        filename: file.name || `receipt_${idx + 1}.jpg`,
+        contentType: resolveUploadContentType(file),
+        sizeBytes: file.size,
+      }));
+
+      // Step 1: Request presigned MinIO/S3 PUT URLs
+      const presigned = await api.presignReceiptUploads({
+        files: presignReq,
+        sourceType,
+      });
+      if (controller.signal.aborted) return;
+
+      if (presigned.targets.length !== files.length) {
+        throw new Error("预签名返回目标数量与上传图片数量不一致。");
+      }
+
+      // Step 2: Parallel direct PUT to object storage (no backend proxy / no cookies)
+      setJobProgress((prev) => {
+        const base = prev ?? createInitialReceiptJobLiveState();
+        return {
+          ...base,
+          phase: "uploading",
+          progressPercent: 28,
+        };
+      });
+
+      await Promise.all(
+        presigned.targets.map((target, idx) =>
+          api.uploadPresignedFile(target, files[idx]!, controller.signal),
+        ),
+      );
+      if (controller.signal.aborted) return;
+
+      // Step 3: Submit async receipt job (202 Accepted)
+      setJobProgress((prev) => {
+        const base = prev ?? createInitialReceiptJobLiveState();
+        return {
+          ...base,
+          phase: "submitting",
+          progressPercent: 40,
+        };
+      });
+
+      const jobRes = await api.createReceiptJob(
+        {
+          objectKeys: presigned.targets.map((t) => t.objectKey),
+          sourceType,
+        },
+        generateIdempotencyKey(),
+      );
+      if (controller.signal.aborted) return;
+
+      setJobProgress((prev) => {
+        const base = prev ?? createInitialReceiptJobLiveState();
+        return {
+          ...base,
+          phase: "processing",
+          jobId: jobRes.jobId,
+          status: jobRes.status,
+          progressPercent: 45,
+        };
+      });
+
+      // Step 4: Subscribe SSE progress stream
+      let completedDraftId: string | null = jobRes.job.draftId ?? null;
+      let failedEvent: Extract<ReceiptJobProgressEvent, { type: "job_failed" }> | null =
+        null;
+
+      if (jobRes.status !== "succeeded" && jobRes.status !== "failed") {
+        await api.streamReceiptJobProgress(
+          jobRes.jobId,
+          (ev) => {
+            setJobProgress((prev) =>
+              applyReceiptJobProgressEvent(
+                prev ?? createInitialReceiptJobLiveState(),
+                ev,
+              ),
+            );
+            if (ev.type === "job_completed") {
+              completedDraftId = ev.draftId;
+            } else if (ev.type === "job_failed") {
+              failedEvent = ev;
+            }
+          },
+          controller.signal,
+        );
+      }
+
+      if (controller.signal.aborted) return;
+
+      if (failedEvent) {
+        const f = failedEvent as Extract<
+          ReceiptJobProgressEvent,
+          { type: "job_failed" }
+        >;
+        if (f.code === "INSUFFICIENT_CREDITS") {
+          setInsufficientCredits(true);
+        }
+        throw new Error(formatErrorWithCode(f.code, f.message));
+      }
+
+      // Fallback polling if SSE stream closed before terminal event
+      if (!completedDraftId) {
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          if (controller.signal.aborted) return;
+          const job = await api.getReceiptJob(jobRes.jobId);
+          setJobProgress((prev) => {
+            const base = prev ?? createInitialReceiptJobLiveState();
+            return {
+              ...base,
+              phase: "processing",
+              jobId: job.id,
+              status: job.status,
+              currentStage: job.currentStage,
+              currentOperator: job.currentOperator,
+            };
+          });
+          if (job.status === "succeeded" && job.draftId) {
+            completedDraftId = job.draftId;
+            break;
+          }
+          if (job.status === "failed") {
+            const code = job.errorCode ?? undefined;
+            if (code === "INSUFFICIENT_CREDITS") {
+              setInsufficientCredits(true);
+            }
+            throw new Error(
+              formatErrorWithCode(
+                code,
+                job.errorMessage ?? "小票识别任务失败，请重试或转为手动录入。",
+              ),
+            );
+          }
+          await sleep(800);
+        }
+      }
+
+      if (!completedDraftId) {
+        throw new Error("小票识别处理超时，请稍后重试或转为手动录入。");
+      }
+
+      // Step 5: Fetch pending_review IntakeDraft and open review UI
+      const created = await api.getIntakeDraft(completedDraftId);
+      if (controller.signal.aborted) return;
       hydrateDraft(created);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "图片识别失败，请重试或转为手动录入。",
-      );
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (err instanceof ApiClientError) {
+        if (err.code === "INSUFFICIENT_CREDITS" || err.status === 402) {
+          setInsufficientCredits(true);
+          setErrorMsg(INSUFFICIENT_CREDITS_MESSAGE);
+        } else {
+          setErrorMsg(formatErrorWithCode(err.code, err.message));
+        }
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : "图片识别失败，请重试或转为手动录入。",
+        );
+      }
     } finally {
+      if (jobAbortRef.current === controller) {
+        jobAbortRef.current = null;
+      }
       setUploading(false);
     }
   }
@@ -465,22 +672,90 @@ export function ReceiptIntakeModal({
                   </p>
                 </div>
               ) : uploading ? (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-12 text-center">
-                  <Loader2 className="h-6 w-6 animate-spin text-accent" />
-                  <p className="mt-3 text-sm font-medium text-ink">
-                    {lastUploadedFiles.length > 1
-                      ? `正在联合识别并合并 ${lastUploadedFiles.length} 张图片...`
-                      : "正在调用视觉模型解析小票条目..."}
-                  </p>
-                  <p className="mt-1 text-xs text-ink-3">
-                    {compressionSummary?.anyCompressed
-                      ? `已本地压缩：${formatBytesShort(compressionSummary.originalBytes)} → ${formatBytesShort(compressionSummary.finalBytes)} · `
-                      : ""}
-                    {lastUploadedFiles.length === 1
-                      ? `${lastUploadedFiles[0]?.name ?? ""} · `
-                      : ""}
-                    通常需要 5–15 秒，请稍候
-                  </p>
+                <div
+                  data-testid="receipt-job-progress"
+                  className="space-y-4 rounded-xl border border-dashed border-line-strong bg-subtle px-5 py-6"
+                >
+                  <div className="flex flex-col items-center text-center">
+                    <Loader2 className="h-6 w-6 animate-spin text-accent" />
+                    <p className="mt-3 text-sm font-medium text-ink">
+                      {jobProgress?.phase === "presigning"
+                        ? "正在申请安全直传凭证..."
+                        : jobProgress?.phase === "uploading"
+                          ? `正在直传 ${lastUploadedFiles.length} 张小票图片...`
+                          : jobProgress?.phase === "submitting"
+                            ? "正在提交异步识别任务..."
+                            : jobProgress?.currentStage
+                              ? `正在执行${PIPELINE_STAGE_LABELS[jobProgress.currentStage]}阶段${jobProgress.currentOperator ? `（${jobProgress.currentOperator}）` : ""}...`
+                              : lastUploadedFiles.length > 1
+                                ? `正在联合识别并合并 ${lastUploadedFiles.length} 张图片...`
+                                : "正在排队并调用视觉模型解析小票..."}
+                    </p>
+                    <p className="mt-1 text-xs text-ink-3">
+                      {compressionSummary?.anyCompressed
+                        ? `已本地压缩：${formatBytesShort(compressionSummary.originalBytes)} → ${formatBytesShort(compressionSummary.finalBytes)} · `
+                        : ""}
+                      {lastUploadedFiles.length === 1
+                        ? `${lastUploadedFiles[0]?.name ?? ""} · `
+                        : ""}
+                      实时同步处理进度，完成后将自动打开待核对草稿
+                    </p>
+                  </div>
+
+                  {/* Live pipeline progress bar */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-ink-2 tabular-nums">
+                      <span>
+                        {jobProgress?.currentStage
+                          ? `阶段：${PIPELINE_STAGE_LABELS[jobProgress.currentStage]}`
+                          : "准备处理"}
+                      </span>
+                      <span>{jobProgress?.progressPercent ?? 10}%</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-accent transition-all duration-300"
+                        style={{
+                          width: `${jobProgress?.progressPercent ?? 10}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Live operator steps */}
+                  {jobProgress && jobProgress.steps.length > 0 ? (
+                    <ul className="divide-y divide-line/80 rounded-lg border border-line bg-canvas">
+                      {jobProgress.steps.map((step, idx) => (
+                        <li
+                          key={`${step.stage}-${step.operator}-${idx}`}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="font-mono font-medium text-ink">
+                              {step.operator}
+                            </span>
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-ink-3">
+                              {PIPELINE_STAGE_LABELS[step.stage]}
+                            </span>
+                            {step.note ? (
+                              <span className="truncate text-ink-3">
+                                · {step.note}
+                              </span>
+                            ) : null}
+                          </div>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                              step.status === "running"
+                                ? "bg-accent-soft text-accent"
+                                : getOperatorStatusClass(step.status)
+                            }`}
+                          >
+                            {step.status === "running" ? "进行中" : step.status}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
               ) : multiMode ? (
                 <div className="space-y-3" data-testid="multi-image-queue">
@@ -497,7 +772,7 @@ export function ReceiptIntakeModal({
                         添加第 1 张分段小票或截图
                       </p>
                       <p className="mt-1 text-xs text-ink-3">
-                        支持一次多选或手机逐张续拍（最多 {MAX_RECEIPT_IMAGES_PER_DRAFT} 张，合并计 1 次识别额度）
+                        支持一次多选或手机逐张续拍（最多 {MAX_RECEIPT_IMAGES_PER_DRAFT} 张，按实际视觉识别用量结算）
                       </p>
                     </button>
                   ) : (
@@ -649,7 +924,7 @@ export function ReceiptIntakeModal({
                     <span>{errorMsg}</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {lastUploadedFiles.length > 0 ? (
+                    {!insufficientCredits && lastUploadedFiles.length > 0 ? (
                       <button
                         type="button"
                         onClick={() => void runExtraction(lastUploadedFiles)}
@@ -717,7 +992,7 @@ export function ReceiptIntakeModal({
                           data-testid="pipeline-badge-cache-hit"
                           className="badge badge-ok"
                         >
-                          已复用缓存（未扣配额）
+                          已复用缓存（已退还冻结额度）
                         </span>
                       ) : null}
                       {pipelineOverview.nonFoodFilteredCount > 0 ? (
@@ -990,9 +1265,12 @@ export function ReceiptIntakeModal({
               type="button"
               disabled={confirming}
               onClick={() => {
+                jobAbortRef.current?.abort();
                 setDraft(null);
                 setRows([]);
                 setErrorMsg(null);
+                setInsufficientCredits(false);
+                setJobProgress(null);
                 setCompressionSummary(null);
                 clearQueue();
               }}
