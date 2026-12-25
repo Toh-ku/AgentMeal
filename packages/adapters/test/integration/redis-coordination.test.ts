@@ -6,6 +6,7 @@ import {
   RedisDistributedLock,
   RedisIdempotencyStore,
   RedisPubSub,
+  RedisSessionCache,
   RedisSlidingWindowRateLimiter,
 } from "../../src/redis/index.js";
 
@@ -25,6 +26,10 @@ describe("Redis coordination adapters integration", () => {
   });
   const idempotency = new RedisIdempotencyStore(redis, {
     keyPrefix: `${ns}idem:`,
+  });
+  const sessionCache = new RedisSessionCache(redis, {
+    sessionKeyPrefix: `${ns}session:`,
+    userSessionsKeyPrefix: `${ns}user:sessions:`,
   });
 
   afterAll(async () => {
@@ -168,6 +173,41 @@ describe("Redis coordination adapters integration", () => {
     const replay = await pubsub.readRunEvents("run-1", 0, -1);
     expect(replay.map((x) => JSON.parse(x))).toEqual([{ seq: 1 }, { seq: 2 }]);
     await pubsub.deleteRunEvents("run-1");
+  }, 15_000);
+
+  it("caches active sessions with short TTL and supports single and per-user immediate revocation", async () => {
+    const user = {
+      id: "usr_cache_test",
+      username: "cacheuser",
+      role: "user" as const,
+      status: "active" as const,
+      createdAt: "2026-12-25T00:00:00.000Z",
+      updatedAt: "2026-12-25T00:00:00.000Z",
+    };
+    const expiresAt = "2027-01-01T00:00:00.000Z";
+
+    expect(await sessionCache.get("hash_1")).toBeNull();
+    await sessionCache.set("hash_1", { user, expiresAt }, 30);
+    await sessionCache.set("hash_2", { user, expiresAt }, 30);
+    await sessionCache.set("hash_3", { user, expiresAt }, 30);
+
+    expect(await sessionCache.get("hash_1")).toEqual({ user, expiresAt });
+
+    // Single session eviction (logout)
+    await sessionCache.delete("hash_1", user.id);
+    expect(await sessionCache.get("hash_1")).toBeNull();
+    expect(await sessionCache.get("hash_2")).toEqual({ user, expiresAt });
+
+    // Batch per-user eviction (admin disable)
+    await sessionCache.deleteAllForUser(user.id);
+    expect(await sessionCache.get("hash_2")).toBeNull();
+    expect(await sessionCache.get("hash_3")).toBeNull();
+
+    // Short TTL auto-expiry
+    await sessionCache.set("hash_ttl", { user, expiresAt }, 1);
+    expect(await sessionCache.get("hash_ttl")).toEqual({ user, expiresAt });
+    await new Promise((r) => setTimeout(r, 1_150));
+    expect(await sessionCache.get("hash_ttl")).toBeNull();
   }, 15_000);
 });
 

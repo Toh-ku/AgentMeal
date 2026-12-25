@@ -506,6 +506,22 @@ export interface PubSub {
   ): Promise<() => Promise<void>>;
 }
 
+export interface CachedSessionEntry {
+  user: UserAccount;
+  expiresAt: string;
+}
+
+export interface SessionCache {
+  get(tokenHash: string): Promise<CachedSessionEntry | null>;
+  set(
+    tokenHash: string,
+    entry: CachedSessionEntry,
+    ttlSeconds: number,
+  ): Promise<void>;
+  delete(tokenHash: string, userId?: string): Promise<void>;
+  deleteAllForUser(userId: string): Promise<void>;
+}
+
 export interface OutboxRepository {
   append(
     event: Omit<

@@ -20,7 +20,7 @@
 | [0010](0010-quota-reservation-rollback-and-timezone-reset.md) | 共享配额预留-提交-失败回滚与本地时区切日策略 | — | Superseded by 0039 |
 | [0011](0011-llm-context-summarizer-with-deterministic-fallback.md) | 启用 LLM 滚动摘要压缩器并保留确定性降级路径 | 05 | Accepted |
 | [0012](0012-allergen-text-guard-negation-disambiguation.md) | 过敏原文本层否定语境消歧与流式安全提示规范 | 03, 05 | Accepted |
-| [0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md) | 原子化密钥存储、WAL 一致性热备与数据生命周期治理 | 02, 03, 07 | Accepted |
+| [0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md) | 原子化密钥存储、WAL 一致性热备与数据生命周期治理 | — | Superseded by 0034 |
 | [0014](0014-account-self-service-client-compression-and-proactive-extensions.md) | 账号自助运维、客户端小票预压缩与主动提醒演进边界 | — | Rejected |
 | [0015](0015-gate-conversational-inventory-mutations-via-pending-actions.md) | 对话式库存增补与盘点统一纳入 PendingAction 确认门禁 | 03, 05 | Accepted |
 | [0016](0016-adopt-atomic-meal-adopt-composite-action.md) | 采纳菜品并扣库存采用单事务复合动作 meal_adopt | 03, 05 | Accepted |
@@ -55,4 +55,4 @@
 | [0045](0045-remove-static-web-hosting-from-api.md) | 从 `apps/server` 剥离 Node 静态前端托管，统一由边缘层提供 SPA | 02, 04 | Accepted |
 | [0046](0046-split-api-routes-and-drop-webhook-memory-cache.md) | 按领域拆分 `apps/server` 单体路由并移除 Webhook 进程内缓存链路 | 02, 03, 06 | Accepted |
 | [0047](0047-simplify-container-bind-host-and-drop-cloudflared.md) | 容器默认监听 `0.0.0.0` 并移除 `docker-compose.yml` 的 `cloudflared` 侧车 | 02, 03, 04 | Accepted |
-| [0048](0048-redis-session-cache-and-supersede-adr-0013.md) | 采用 Redis 活跃会话读缓存（即时失效）并理顺历史 ADR 0013 状态 | — | Proposed |
+| [0048](0048-redis-session-cache-and-supersede-adr-0013.md) | 采用 Redis 活跃会话读缓存（即时失效）并理顺历史 ADR 0013 状态 | 02, 03 | Accepted |

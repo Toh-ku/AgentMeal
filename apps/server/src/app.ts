@@ -44,6 +44,7 @@ import {
   type RateLimiter,
   type ReceiptJobRepository,
   type ReminderSettingsRepository,
+  type SessionCache,
   type ShoppingListRepository,
   type TransactionManager,
   type VisionIntakeProvider,
@@ -65,6 +66,7 @@ import {
   RedisDistributedLock,
   RedisIdempotencyStore,
   RedisPubSub,
+  RedisSessionCache,
   RedisSlidingWindowRateLimiter,
   ScryptPasswordHasher,
   SecretEnvelopeCipher,
@@ -160,6 +162,8 @@ export interface CreateServerAppOptions {
   distributedLock?: DistributedLock;
   rateLimiter?: RateLimiter;
   idempotencyStore?: IdempotencyStore;
+  sessionCache?: SessionCache;
+  sessionCacheTtlSeconds?: number;
   pubSub?: RunEventPubSub & {
     checkHealth?: () => Promise<boolean>;
     close?: () => Promise<void>;
@@ -193,6 +197,7 @@ export interface ServerAppContext {
   distributedLock?: DistributedLock;
   rateLimiter: RateLimiter;
   idempotencyStore: IdempotencyStore;
+  sessionCache?: SessionCache;
   pubSub: RunEventPubSub;
   hasSecretsMasterKey: boolean;
   logSink: LogSink;
@@ -316,6 +321,10 @@ export function createServerApp(
   const idempotencyStore: IdempotencyStore =
     options.idempotencyStore ??
     new RedisIdempotencyStore(defaultRedis!);
+
+  const sessionCache: SessionCache | undefined =
+    options.sessionCache ??
+    (defaultRedis ? new RedisSessionCache(defaultRedis) : undefined);
 
   const conversationRunStore: ConversationRunRedisStore =
     options.conversationRunStore ??
@@ -481,7 +490,11 @@ export function createServerApp(
     clock,
     ids,
     creditService,
-    { registrationEnabled },
+    {
+      registrationEnabled,
+      sessionCache,
+      sessionCacheTtlSeconds: options.sessionCacheTtlSeconds,
+    },
   );
   const coordinator = new ConversationCoordinator(
     conversationRunStore,
@@ -498,6 +511,7 @@ export function createServerApp(
     ids,
     {
       onUserDisabled: async (disabledUserId) => {
+        await authService.invalidateUserSessions(disabledUserId);
         await coordinator.cancelAllForUser(disabledUserId).catch(() => {});
       },
       isLlmGatewayConfigured: async () => {
@@ -956,6 +970,7 @@ export function createServerApp(
     distributedLock,
     rateLimiter,
     idempotencyStore,
+    sessionCache,
     pubSub,
     hasSecretsMasterKey: secretCipher.hasCurrentMasterKey(),
     logSink,

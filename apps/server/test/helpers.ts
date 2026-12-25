@@ -27,6 +27,7 @@ import type {
 import {
   AppError,
   type AuditRepository,
+  type CachedSessionEntry,
   type ControlRepository,
   type ConversationRepository,
   type CreditRepository,
@@ -45,6 +46,7 @@ import {
   type ReceiptJobRepository,
   type ReminderDeliveryOutcomePatch,
   type ReminderSettingsRepository,
+  type SessionCache,
   type ShoppingListRepository,
   type StoredSessionRecord,
   type StoredUserRecord,
@@ -82,6 +84,9 @@ export interface InMemoryServerInfra {
   kvStore: Map<string, string>;
   setStore: Map<string, Set<string>>;
   runEvents: Map<string, string[]>;
+  sessionCacheEntries: Map<string, CachedSessionEntry>;
+  sessionDbLookups: number;
+  failSessionCache: boolean;
   failNextKafkaPublish: boolean;
   pgHealthy: boolean;
   redisHealthy: boolean;
@@ -129,6 +134,8 @@ export function createInMemoryServerDeps(
   >();
   const rateHits = new Map<string, number[]>();
   const pubSubListeners = new Map<string, Set<(msg: string) => void>>();
+  const sessionCacheEntries = new Map<string, CachedSessionEntry>();
+  const userSessionHashes = new Map<string, Set<string>>();
 
   const receiptJobsById = new Map<string, ReceiptJob>();
 
@@ -234,6 +241,7 @@ export function createInMemoryServerDeps(
       return { ...session };
     },
     async findSessionByTokenHash(tokenHash) {
+      infra.sessionDbLookups += 1;
       const s = sessions.get(tokenHash);
       return s ? { ...s } : null;
     },
@@ -1028,6 +1036,48 @@ export function createInMemoryServerDeps(
     };
   };
 
+  const sessionCache: SessionCache = {
+    async get(tokenHash) {
+      if (infra.failSessionCache) {
+        throw new Error("Simulated Redis session cache read error");
+      }
+      return sessionCacheEntries.get(tokenHash) ?? null;
+    },
+    async set(tokenHash, entry) {
+      if (infra.failSessionCache) {
+        throw new Error("Simulated Redis session cache write error");
+      }
+      sessionCacheEntries.set(tokenHash, entry);
+      let set = userSessionHashes.get(entry.user.id);
+      if (!set) {
+        set = new Set();
+        userSessionHashes.set(entry.user.id, set);
+      }
+      set.add(tokenHash);
+    },
+    async delete(tokenHash, userId) {
+      if (infra.failSessionCache) {
+        throw new Error("Simulated Redis session cache delete error");
+      }
+      sessionCacheEntries.delete(tokenHash);
+      if (userId) {
+        userSessionHashes.get(userId)?.delete(tokenHash);
+      }
+    },
+    async deleteAllForUser(userId) {
+      if (infra.failSessionCache) {
+        throw new Error("Simulated Redis session cache batch delete error");
+      }
+      const hashes = userSessionHashes.get(userId);
+      if (hashes) {
+        for (const h of hashes) {
+          sessionCacheEntries.delete(h);
+        }
+        userSessionHashes.delete(userId);
+      }
+    },
+  };
+
   const infra: InMemoryServerInfra = {
     options: {},
     objects,
@@ -1036,6 +1086,9 @@ export function createInMemoryServerDeps(
     kvStore,
     setStore,
     runEvents,
+    sessionCacheEntries,
+    sessionDbLookups: 0,
+    failSessionCache: false,
     failNextKafkaPublish: false,
     pgHealthy: true,
     redisHealthy: true,
@@ -1071,6 +1124,7 @@ export function createInMemoryServerDeps(
     eventBus,
     rateLimiter,
     idempotencyStore,
+    sessionCache,
     pubSub,
     conversationRunStore,
     gatewayClient: {

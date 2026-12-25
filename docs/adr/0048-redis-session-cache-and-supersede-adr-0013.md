@@ -1,8 +1,8 @@
 # ADR 0048: 采用 Redis 活跃会话读缓存（即时失效）并理顺历史 ADR 0013 状态
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-25
-- 影响规范：—
+- 影响规范：02, 03
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[ADR 0013](0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[ADR 0034](0034-adopt-postgresql-with-rls-and-async-ports.md)、[ADR 0036](0036-adopt-kafka-event-bus-and-redis-coordination.md)
 
 ## 背景（Context）

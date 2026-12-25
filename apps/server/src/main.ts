@@ -13,6 +13,7 @@ import {
   RedisDistributedLock,
   RedisIdempotencyStore,
   RedisPubSub,
+  RedisSessionCache,
   RedisSlidingWindowRateLimiter,
   SecretEnvelopeCipher,
   createPgPools,
@@ -42,6 +43,7 @@ const pubSub = new RedisPubSub();
 const distributedLock = new RedisDistributedLock(redis);
 const rateLimiter = new RedisSlidingWindowRateLimiter(redis);
 const idempotencyStore = new RedisIdempotencyStore(redis);
+const sessionCache = new RedisSessionCache(redis);
 const conversationRunStore = createRedisConversationRunStore(redis);
 
 const objectStorage = new MinioObjectStorage();
@@ -72,6 +74,7 @@ const server = createServerApp({
   distributedLock,
   rateLimiter,
   idempotencyStore,
+  sessionCache,
   pubSub,
   conversationRunStore,
   gatewayClient,

@@ -14,12 +14,14 @@ import type {
   ControlRepository,
   IdGenerator,
   PasswordHasher,
+  SessionCache,
   StoredUserRecord,
   TransactionManager,
 } from "../ports/index.js";
 import { redact } from "../security/redact.js";
 
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+export const DEFAULT_SESSION_CACHE_TTL_SECONDS = 300; // 5 minutes
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 
 // Valid scrypt-formatted dummy hash executed when username does not exist to
@@ -47,10 +49,14 @@ function generateUserId(): string {
 
 export interface AuthServiceOptions {
   registrationEnabled?: boolean;
+  sessionCache?: SessionCache;
+  sessionCacheTtlSeconds?: number;
 }
 
 export class AuthService {
   private readonly registrationEnabled: boolean;
+  private readonly sessionCache?: SessionCache;
+  private readonly sessionCacheTtlSeconds: number;
 
   constructor(
     private readonly control: ControlRepository,
@@ -62,6 +68,13 @@ export class AuthService {
     options?: AuthServiceOptions,
   ) {
     this.registrationEnabled = options?.registrationEnabled ?? true;
+    this.sessionCache = options?.sessionCache;
+    this.sessionCacheTtlSeconds = Math.max(
+      1,
+      Math.floor(
+        options?.sessionCacheTtlSeconds ?? DEFAULT_SESSION_CACHE_TTL_SECONDS,
+      ),
+    );
   }
 
   isRegistrationEnabled(): boolean {
@@ -260,13 +273,37 @@ export class AuthService {
     const trimmed = rawToken.trim();
     if (!trimmed) return null;
     const tokenHash = hashSessionToken(trimmed);
+    const nowMs = this.clock.now().getTime();
+
+    if (this.sessionCache) {
+      let cached: { user: UserAccount; expiresAt: string } | null = null;
+      try {
+        cached = await this.sessionCache.get(tokenHash);
+      } catch {
+        // Fail-safe: fall back to PostgreSQL on Redis cache errors
+        cached = null;
+      }
+      if (cached) {
+        if (
+          cached.user.status === "active" &&
+          Date.parse(cached.expiresAt) > nowMs
+        ) {
+          return cached.user;
+        }
+        await this.sessionCache
+          .delete(tokenHash, cached.user.id)
+          .catch(() => {});
+        return null;
+      }
+    }
+
     const session = await this.control.findSessionByTokenHash(tokenHash);
     if (!session || session.revokedAt !== null) {
       return null;
     }
 
-    const nowMs = this.clock.now().getTime();
-    if (Date.parse(session.expiresAt) <= nowMs) {
+    const expiresAtMs = Date.parse(session.expiresAt);
+    if (expiresAtMs <= nowMs) {
       return null;
     }
 
@@ -275,16 +312,51 @@ export class AuthService {
       return null;
     }
 
-    return toPublicUser(user);
+    const publicUser = toPublicUser(user);
+    if (this.sessionCache) {
+      const remainingSeconds = Math.floor((expiresAtMs - nowMs) / 1000);
+      const ttlSeconds = Math.min(
+        this.sessionCacheTtlSeconds,
+        remainingSeconds,
+      );
+      if (ttlSeconds > 0) {
+        await this.sessionCache
+          .set(
+            tokenHash,
+            { user: publicUser, expiresAt: session.expiresAt },
+            ttlSeconds,
+          )
+          .catch(() => {});
+      }
+    }
+
+    return publicUser;
   }
 
   async logout(rawToken: string | null): Promise<void> {
     if (!rawToken?.trim()) return;
     const tokenHash = hashSessionToken(rawToken.trim());
+    let cachedUserId: string | undefined;
+    if (this.sessionCache) {
+      const cached = await this.sessionCache
+        .get(tokenHash)
+        .catch(() => null);
+      cachedUserId = cached?.user.id;
+    }
     await this.control.revokeSessionByTokenHash(
       tokenHash,
       this.clock.now().toISOString(),
     );
+    if (this.sessionCache) {
+      await this.sessionCache
+        .delete(tokenHash, cachedUserId)
+        .catch(() => {});
+    }
+  }
+
+  async invalidateUserSessions(userId: string): Promise<void> {
+    if (!this.sessionCache) return;
+    await this.sessionCache.deleteAllForUser(userId).catch(() => {});
   }
 
   private async issueSession(userId: string, now: Date): Promise<string> {

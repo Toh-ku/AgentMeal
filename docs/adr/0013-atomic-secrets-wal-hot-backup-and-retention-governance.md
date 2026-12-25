@@ -1,7 +1,8 @@
 # ADR 0013: 原子化密钥存储、WAL 一致性热备与数据生命周期治理
 
-- 状态：Accepted
+- 状态：Superseded by 0034
 - 日期：2026-12-07
+- 影响规范：—
 - 关联：[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)
 
 ## 背景（Context）

@@ -784,4 +784,115 @@ describe("apps/server stateless Core API routes", () => {
       await ctx.close();
     }
   });
+
+  it("caches active sessions in SessionCache, evicts immediately on logout/disable, and fails safe to PG on cache error", async () => {
+    const infra = createInMemoryServerDeps({
+      seedAdmin: { username: "admin", password: "AdminPassword123!" },
+    });
+    const ctx = createServerApp(infra.options);
+
+    try {
+      const adminLogin = await ctx.app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "admin",
+          password: "AdminPassword123!",
+        }),
+      });
+      const adminCookie = extractCookie(adminLogin.headers.get("set-cookie"));
+
+      const regRes = await ctx.app.request("/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "cacheuser",
+          password: "UserPassword123!",
+        }),
+      });
+      const { user } = (await regRes.json()) as { user: { id: string } };
+      const sessionCookie1 = extractCookie(regRes.headers.get("set-cookie"));
+
+      // Login a second device for the same user
+      const login2 = await ctx.app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "cacheuser",
+          password: "UserPassword123!",
+        }),
+      });
+      const sessionCookie2 = extractCookie(login2.headers.get("set-cookie"));
+
+      // First authenticated call misses cache -> hits PG once and populates cache
+      infra.sessionDbLookups = 0;
+      const firstCall = await ctx.app.request("/api/v1/inventory", {
+        headers: { Cookie: sessionCookie1 },
+      });
+      expect(firstCall.status).toBe(200);
+      expect(infra.sessionDbLookups).toBe(1);
+      expect(infra.sessionCacheEntries.size).toBe(1);
+
+      // Second authenticated call hits SessionCache -> 0 additional PG lookups
+      const secondCall = await ctx.app.request("/api/v1/inventory", {
+        headers: { Cookie: sessionCookie1 },
+      });
+      expect(secondCall.status).toBe(200);
+      expect(infra.sessionDbLookups).toBe(1);
+
+      // Populate cache for second device as well
+      const device2Call = await ctx.app.request("/api/v1/inventory", {
+        headers: { Cookie: sessionCookie2 },
+      });
+      expect(device2Call.status).toBe(200);
+      expect(infra.sessionCacheEntries.size).toBe(2);
+
+      // Redis cache failure falls back safely to PostgreSQL without failing auth
+      infra.failSessionCache = true;
+      const lookupsBeforeError = infra.sessionDbLookups;
+      const fallbackCall = await ctx.app.request("/api/v1/inventory", {
+        headers: { Cookie: sessionCookie1 },
+      });
+      expect(fallbackCall.status).toBe(200);
+      expect(infra.sessionDbLookups).toBe(lookupsBeforeError + 1);
+      infra.failSessionCache = false;
+
+      // Logout immediately evicts session 1 from cache -> 401
+      const logoutRes = await ctx.app.request("/api/v1/auth/logout", {
+        method: "POST",
+        headers: { Cookie: sessionCookie1 },
+      });
+      expect(logoutRes.status).toBe(200);
+      const afterLogout = await ctx.app.request("/api/v1/inventory", {
+        headers: { Cookie: sessionCookie1 },
+      });
+      expect(afterLogout.status).toBe(401);
+
+      // Session 2 is still cached and valid until admin disables user
+      const device2StillValid = await ctx.app.request("/api/v1/inventory", {
+        headers: { Cookie: sessionCookie2 },
+      });
+      expect(device2StillValid.status).toBe(200);
+
+      // Admin disables user -> immediately evicts all cached sessions for user
+      const disableRes = await ctx.app.request(
+        `/api/v1/admin/users/${user.id}`,
+        {
+          method: "PATCH",
+          headers: {
+            Cookie: adminCookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ status: "disabled" }),
+        },
+      );
+      expect(disableRes.status).toBe(200);
+      const afterDisable = await ctx.app.request("/api/v1/inventory", {
+        headers: { Cookie: sessionCookie2 },
+      });
+      expect(afterDisable.status).toBe(401);
+    } finally {
+      await ctx.close();
+    }
+  });
 });
