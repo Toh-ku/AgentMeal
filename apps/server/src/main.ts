@@ -1,17 +1,37 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { redact } from "@agent-meal/core";
+import { StdoutJsonLogSink, redact } from "@agent-meal/core";
+import {
+  GatewayClient,
+  KafkaEventBus,
+  MinioObjectStorage,
+  PgControlRepository,
+  PgCreditRepository,
+  PgLlmUsageLedgerRepository,
+  PgOutboxRepository,
+  PgReceiptJobRepository,
+  PgSystemSecretStore,
+  PgTransactionManager,
+  RedisDistributedLock,
+  RedisIdempotencyStore,
+  RedisPubSub,
+  RedisSlidingWindowRateLimiter,
+  SecretEnvelopeCipher,
+  createPgPools,
+  createPgTenantRepositories,
+  createRedisClient,
+  pingRedis,
+  runPgMigrations,
+} from "@agent-meal/adapters";
 import { createServerApp } from "./app.js";
 import { resolveBindHost } from "./bind-host.js";
+import { createRedisConversationRunStore } from "./conversation-coordinator.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultWebDistDir = path.resolve(currentDir, "../../web/dist");
 
-const dataDir =
-  process.env.AGENTMEAL_DATA_DIR ?? path.join(os.homedir(), ".agent-meal");
 const port = Number(process.env.PORT ?? "3000");
 const hostname = resolveBindHost(process.env.HOST);
 
@@ -24,15 +44,89 @@ const configuredWebDistDir =
 const adminUsername = process.env.AGENTMEAL_ADMIN_USERNAME?.trim();
 const adminPassword = process.env.AGENTMEAL_ADMIN_PASSWORD;
 
+const logSink = new StdoutJsonLogSink({ defaultService: "server" });
+const pgPools = createPgPools();
+const txManager = new PgTransactionManager(pgPools);
+
+if (process.env.RUN_MIGRATIONS === "1") {
+  await runPgMigrations(pgPools.systemPool);
+}
+
+const secretCipher = new SecretEnvelopeCipher();
+const controlRepo = new PgControlRepository(txManager);
+const creditRepo = new PgCreditRepository(txManager);
+const outboxRepo = new PgOutboxRepository(txManager);
+const receiptJobRepo = new PgReceiptJobRepository(txManager);
+const llmUsageRepo = new PgLlmUsageLedgerRepository(txManager);
+const systemSecretStore = new PgSystemSecretStore(txManager, secretCipher);
+
+const redis = createRedisClient();
+const pubSub = new RedisPubSub();
+const distributedLock = new RedisDistributedLock(redis);
+const rateLimiter = new RedisSlidingWindowRateLimiter(redis);
+const idempotencyStore = new RedisIdempotencyStore(redis);
+const conversationRunStore = createRedisConversationRunStore(redis);
+
+const objectStorage = new MinioObjectStorage();
+const eventBus = new KafkaEventBus({
+  clientId: process.env.KAFKA_CLIENT_ID ?? "agentmeal-server",
+});
+const gatewayClient = new GatewayClient({
+  gatewayUrl: process.env.LLM_GATEWAY_URL ?? "http://localhost:4000",
+  internalToken: process.env.LLM_GATEWAY_INTERNAL_TOKEN ?? "",
+});
+
+if (process.env.INIT_INFRA === "1") {
+  await objectStorage.ensureBucket();
+  await eventBus.ensureTopics();
+}
+
 const server = createServerApp({
-  dataDir,
   webDistDir: configuredWebDistDir,
   trustProxy: process.env.AGENTMEAL_TRUST_PROXY === "1",
-  quotaTimeZone: process.env.AGENTMEAL_TIMEZONE,
   bootstrapAdmin:
     adminUsername && adminPassword
       ? { username: adminUsername, password: adminPassword }
       : undefined,
+  pgPools,
+  txManager,
+  controlRepo,
+  creditRepo,
+  outboxRepo,
+  receiptJobRepo,
+  llmUsageRepo,
+  systemSecretStore,
+  tenantReposFactory: (userId) =>
+    createPgTenantRepositories(txManager, userId, {
+      pubSub,
+      cipher: secretCipher,
+    }),
+  objectStorage,
+  eventBus,
+  distributedLock,
+  rateLimiter,
+  idempotencyStore,
+  pubSub,
+  conversationRunStore,
+  gatewayClient,
+  logSink,
+  checkPostgres: async () => {
+    try {
+      await pgPools.ping();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  checkRedis: () => pingRedis(redis),
+  checkKafka: () => eventBus.checkHealth(),
+  checkS3: () => objectStorage.checkHealth(),
+  onClose: async () => {
+    await pubSub.close().catch(() => {});
+    await redis.quit().catch(() => {});
+    await eventBus.close().catch(() => {});
+    await pgPools.close().catch(() => {});
+  },
 });
 
 await server.ready;
@@ -43,48 +137,28 @@ const httpServer = serve(
     hostname,
     port,
   },
-  (info) => {
-    const webNotice = configuredWebDistDir
-      ? `, webDistDir=${configuredWebDistDir}`
-      : "";
-    console.log(
-      `AgentMeal server listening on http://${hostname}:${info.port} (dataDir=${dataDir}${webNotice})`,
-    );
-    if (server.authService.isBootstrapRequired()) {
-      console.log(
-        "[首次启动] 尚未初始化管理员账号，请在浏览器打开首页完成管理员创建，或通过 AGENTMEAL_ADMIN_USERNAME / AGENTMEAL_ADMIN_PASSWORD 环境变量自动初始化。",
-      );
-    }
-    if (!server.hasSecretsMasterKey) {
-      console.warn(
-        "[安全提示] 未配置 AGENTMEAL_SECRETS_MASTER_KEY，写入管理员模型配置或用户 Webhook 凭据将被安全拒绝。请执行 `node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"` 生成 64 位十六进制主密钥并写入环境变量。",
-      );
-    }
+  async (info) => {
+    const bootstrapRequired = await server.authService
+      .isBootstrapRequired()
+      .catch(() => false);
+    await logSink.write({
+      level: "info",
+      code: "SERVER_STARTED",
+      message: `AgentMeal stateless Core API listening on http://${hostname}:${info.port}`,
+      webDistDir: configuredWebDistDir ?? null,
+      bootstrapRequired,
+      hasSecretsMasterKey: server.hasSecretsMasterKey,
+    });
   },
 );
-
-const MAINTENANCE_INTERVAL_MS = 5 * 60 * 1000;
-const maintenanceTimer = setInterval(() => {
-  void server.runMaintenanceSweep().catch((err) => {
-    server.logSink.write({
-      level: "error",
-      timestamp: new Date().toISOString(),
-      code: "MAINTENANCE_SWEEP_ERROR",
-      error: redact(err),
-    });
-  });
-}, MAINTENANCE_INTERVAL_MS);
-maintenanceTimer.unref();
 
 let shuttingDown = false;
 const gracefulShutdown = async (signal: string, exitCode = 0) => {
   if (shuttingDown) return;
   shuttingDown = true;
-  clearInterval(maintenanceTimer);
 
-  server.logSink.write({
+  await logSink.write({
     level: "info",
-    timestamp: new Date().toISOString(),
     code: "SERVER_SHUTDOWN_START",
     message: `收到退出信号 ${signal}，开始优雅排空在途请求`,
   });
@@ -104,17 +178,15 @@ process.on("SIGTERM", () => {
   void gracefulShutdown("SIGTERM", 0);
 });
 process.on("unhandledRejection", (reason) => {
-  server.logSink.write({
+  void logSink.write({
     level: "error",
-    timestamp: new Date().toISOString(),
     code: "UNHANDLED_REJECTION",
     error: redact(reason),
   });
 });
 process.on("uncaughtException", (err) => {
-  server.logSink.write({
+  void logSink.write({
     level: "error",
-    timestamp: new Date().toISOString(),
     code: "UNCAUGHT_EXCEPTION",
     error: redact(err),
   });

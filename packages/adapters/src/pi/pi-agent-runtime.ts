@@ -5,8 +5,10 @@ import {
   type StreamFn,
 } from "@earendil-works/pi-agent-core";
 import type {
+  Api,
   AssistantMessage,
   Message as PiMessage,
+  Model,
   UserMessage,
 } from "@earendil-works/pi-ai";
 import type {
@@ -26,11 +28,9 @@ import {
   type AuditRepository,
   type Clock,
   type IdGenerator,
-  type SecretStore,
 } from "@agent-meal/core";
 import {
-  createLivePiStreamFn,
-  resolvePiModelConfig,
+  createDefaultVirtualModel,
   resolveTimeoutMs,
 } from "./model-factory.js";
 import {
@@ -42,8 +42,8 @@ const MAX_TOOL_RESULT_CHARS = 8000;
 export const DEFAULT_CHAT_TIMEOUT_MS = 90_000;
 
 export interface PiAgentRuntimeOptions {
-  secretStore: SecretStore;
-  streamFn?: StreamFn;
+  streamFn: StreamFn;
+  model?: Model<Api>;
   chatTimeoutMs?: number;
   audit?: AuditRepository;
   clock?: Clock;
@@ -65,8 +65,8 @@ function toPiHistoryMessages(history: Message[]): AgentMessage[] {
         role: "assistant",
         content: [{ type: "text", text: redactString(msg.content) }],
         api: "openai-completions",
-        provider: "deepseek",
-        model: "deepseek-chat",
+        provider: "llm-gateway",
+        model: "gateway-chat",
         usage: {
           input: 0,
           output: 0,
@@ -95,9 +95,17 @@ export class PiAgentRuntime implements AgentRuntime {
   constructor(private readonly options: PiAgentRuntimeOptions) {}
 
   async runTurn(input: AgentTurnInput): Promise<AgentTurnOutput> {
-    const resolved = resolvePiModelConfig(this.options.secretStore, "chat");
-    const baseStreamFn =
-      this.options.streamFn ?? createLivePiStreamFn(this.options.secretStore);
+    if (!this.options.streamFn) {
+      throw new AppError({
+        code: "SERVICE_UNAVAILABLE",
+        message: "PiAgentRuntime 缺少注入的 StreamFn（必须经 LLM Gateway 调用模型）。",
+        statusCode: 503,
+        retryable: false,
+      });
+    }
+
+    const model = this.options.model ?? createDefaultVirtualModel("chat");
+    const baseStreamFn = this.options.streamFn;
     const chatTimeoutMs = resolveTimeoutMs(
       this.options.chatTimeoutMs,
       process.env.AGENTMEAL_CHAT_TIMEOUT_MS,
@@ -107,13 +115,13 @@ export class PiAgentRuntime implements AgentRuntime {
     const timeoutController = new AbortController();
     let timedOut = false;
 
-    const streamFn: StreamFn = (model, context, streamOptions) => {
+    const streamFn: StreamFn = (reqModel, context, streamOptions) => {
       const signals: AbortSignal[] = [timeoutController.signal];
       if (input.signal) signals.push(input.signal);
       if (streamOptions?.signal) signals.push(streamOptions.signal);
       const combinedSignal =
         signals.length === 1 ? signals[0] : AbortSignal.any(signals);
-      return baseStreamFn(model, context, {
+      return baseStreamFn(reqModel, context, {
         ...streamOptions,
         signal: combinedSignal,
       });
@@ -178,12 +186,11 @@ export class PiAgentRuntime implements AgentRuntime {
     const agent = new Agent({
       initialState: {
         systemPrompt: redactString(input.systemPrompt),
-        model: resolved.model,
+        model,
         tools: piTools,
         messages: toPiHistoryMessages(input.historyMessages),
       },
       streamFn,
-      getApiKey: () => resolved.apiKey,
       toolExecution: "sequential",
       transformContext: async (messages) => {
         if (messages.length <= 60) {
@@ -275,7 +282,7 @@ export class PiAgentRuntime implements AgentRuntime {
               .join("、");
             const reason = `安全拦截：提案命中用户过敏原（${matched}），严禁生成待确认动作。`;
             allergenBlockedReasons.push(reason);
-            this.options.audit?.append({
+            await this.options.audit?.append({
               id: this.options.ids?.nextId("aud") ?? `aud_${Date.now()}`,
               eventType: "allergen.blocked",
               actor: "system",
@@ -309,7 +316,7 @@ export class PiAgentRuntime implements AgentRuntime {
           isError: ctx.isError,
         });
 
-        this.options.audit?.append({
+        await this.options.audit?.append({
           id: this.options.ids?.nextId("aud") ?? `aud_${Date.now()}`,
           eventType: "agent.tool_executed",
           actor: "agent",
@@ -331,6 +338,7 @@ export class PiAgentRuntime implements AgentRuntime {
       },
     });
 
+    const initialMessageCount = agent.state.messages.length;
     const assistantTextParts: string[] = [];
     let runtimeError: string | null = null;
     let clientAborted = false;
@@ -446,7 +454,11 @@ export class PiAgentRuntime implements AgentRuntime {
 
     let finalText = assistantTextParts.join("").trim();
     if (!finalText) {
-      for (let i = agent.state.messages.length - 1; i >= 0; i -= 1) {
+      for (
+        let i = agent.state.messages.length - 1;
+        i >= initialMessageCount;
+        i -= 1
+      ) {
         const m = agent.state.messages[i];
         if (m && m.role === "assistant") {
           finalText = m.content

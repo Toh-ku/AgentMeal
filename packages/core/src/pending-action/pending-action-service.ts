@@ -47,12 +47,12 @@ export class PendingActionService {
     private readonly shoppingListService?: ShoppingListService,
   ) {}
 
-  propose(params: {
+  async propose(params: {
     conversationId: string;
     actionType: PendingActionType;
     title: string;
     payload: Record<string, unknown>;
-  }): PendingAction {
+  }): Promise<PendingAction> {
     const now = this.clock.now();
     const nowIso = now.toISOString();
 
@@ -62,7 +62,7 @@ export class PendingActionService {
       params.actionType === "meal_adopt" ||
       params.actionType === "shopping_list_add"
     ) {
-      this.assertAllergenSafe(
+      await this.assertAllergenSafe(
         params.actionType,
         params.title,
         params.payload,
@@ -85,9 +85,9 @@ export class PendingActionService {
       decidedAt: null,
     };
 
-    return this.tx.runInTransaction(() => {
-      const created = this.repo.create(action);
-      this.audit.append({
+    return this.tx.runInTransaction(async () => {
+      const created = await this.repo.create(action);
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "pending_action.created",
         actor: "agent",
@@ -104,8 +104,8 @@ export class PendingActionService {
     });
   }
 
-  getById(id: string): PendingAction {
-    const found = this.repo.findById(id);
+  async getById(id: string): Promise<PendingAction> {
+    const found = await this.repo.findById(id);
     if (!found) {
       throw new AppError({
         code: "NOT_FOUND",
@@ -116,19 +116,19 @@ export class PendingActionService {
     return found;
   }
 
-  decide(
+  async decide(
     id: string,
     rawInput: DecidePendingActionInput,
-  ): DecidePendingActionOutput {
+  ): Promise<DecidePendingActionOutput> {
     const input = DecidePendingActionInputSchema.parse(rawInput);
 
     // Return a discriminated outcome so expired status transitions and
     // allergen.blocked audit events commit atomically before throwing (ADR 0023).
-    const txOutcome = this.tx.runInTransaction<
+    const txOutcome = await this.tx.runInTransaction<
       | { kind: "ok"; output: DecidePendingActionOutput }
       | { kind: "throw"; error: AppError }
-    >(() => {
-      const existing = this.getById(id);
+    >(async () => {
+      const existing = await this.getById(id);
 
       if (existing.status === "approved" || existing.status === "rejected") {
         return {
@@ -149,12 +149,12 @@ export class PendingActionService {
         now.getTime() > Date.parse(existing.expiresAt)
       ) {
         if (existing.status !== "expired") {
-          this.repo.update({
+          await this.repo.update({
             ...existing,
             status: "expired",
             decidedAt: nowIso,
           });
-          this.audit.append({
+          await this.audit.append({
             id: this.ids.nextId("aud"),
             eventType: "pending_action.expired",
             actor: "system",
@@ -179,14 +179,14 @@ export class PendingActionService {
       }
 
       if (input.decision === "reject") {
-        const rejected = this.repo.update({
+        const rejected = await this.repo.update({
           ...existing,
           status: "rejected",
           result: { rejected: true },
           decidedAt: nowIso,
         });
 
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "pending_action.rejected",
           actor: "user",
@@ -207,7 +207,7 @@ export class PendingActionService {
               ? existing.payload.mealTitle
               : null;
         if (dishTitle) {
-          this.conversationService.patchWorkingContext(
+          await this.conversationService.patchWorkingContext(
             existing.conversationId,
             {
               addExclusions: [dishTitle],
@@ -235,7 +235,7 @@ export class PendingActionService {
         existing.actionType === "meal_adopt" ||
         existing.actionType === "shopping_list_add"
       ) {
-        const allergenError = this.checkAllergenSafeForCommit(
+        const allergenError = await this.checkAllergenSafeForCommit(
           existing.actionType,
           existing.title,
           effectivePayload,
@@ -249,12 +249,13 @@ export class PendingActionService {
       let appliedResult: Record<string, unknown>;
       if (existing.actionType === "inventory_add") {
         const parsed = InventoryProposeAddInputSchema.parse(effectivePayload);
-        const createdItems = parsed.items.map((entry) => {
+        const createdItems: Array<Record<string, unknown>> = [];
+        for (const entry of parsed.items) {
           const purchasedIso = entry.purchasedAt ?? nowIso;
           const expiresAt =
             entry.expiresAt ??
             computeExpiresAt(purchasedIso, entry.estimatedShelfLifeDays);
-          const created = this.inventoryService.create({
+          const created = await this.inventoryService.create({
             name: entry.name,
             category: entry.category,
             quantity: entry.quantity,
@@ -264,15 +265,15 @@ export class PendingActionService {
             expiresAt,
             notes: entry.notes ?? null,
           });
-          return {
+          createdItems.push({
             itemId: created.id,
             name: created.name,
             quantity: created.quantity,
             unit: created.unit,
             location: created.location,
             expiresAt: created.expiresAt,
-          };
-        });
+          });
+        }
         appliedResult = { createdItems };
       } else if (existing.actionType === "inventory_adjust") {
         const parsed = InventoryProposeAdjustInputSchema.parse(effectivePayload);
@@ -280,7 +281,7 @@ export class PendingActionService {
         const skippedItems: Array<{ itemId: string; reason: string }> = [];
 
         for (const entry of parsed.items) {
-          const target = this.inventoryRepo.findById(entry.itemId);
+          const target = await this.inventoryRepo.findById(entry.itemId);
           if (!target) {
             skippedItems.push({
               itemId: entry.itemId,
@@ -297,9 +298,13 @@ export class PendingActionService {
                 : target.quantity;
           const nextStatus =
             entry.status ??
-            (nextQuantity === 0 ? "consumed" : target.status === "consumed" || target.status === "discarded" ? "active" : target.status);
+            (nextQuantity === 0
+              ? "consumed"
+              : target.status === "consumed" || target.status === "discarded"
+                ? "active"
+                : target.status);
 
-          const updated = this.inventoryService.update(target.id, {
+          const updated = await this.inventoryService.update(target.id, {
             quantity: nextQuantity,
             status: nextStatus,
             ...(entry.notes !== undefined ? { notes: entry.notes } : {}),
@@ -316,24 +321,25 @@ export class PendingActionService {
       } else if (existing.actionType === "inventory_consume") {
         const parsed =
           InventoryProposeConsumeInputSchema.parse(effectivePayload);
-        const consumedItems = parsed.items.map((entry) => {
-          const outcome = this.inventoryService.consume({
+        const consumedItems: Array<Record<string, unknown>> = [];
+        for (const entry of parsed.items) {
+          const outcome = await this.inventoryService.consume({
             id: entry.itemId,
             deltaQty: entry.deltaQty,
             markConsumed: entry.markConsumed,
           });
-          return {
+          consumedItems.push({
             itemId: outcome.item.id,
             name: outcome.item.name,
             actualDelta: outcome.actualDelta,
             remainingQty: outcome.item.quantity,
             status: outcome.item.status,
-          };
-        });
+          });
+        }
         appliedResult = { consumedItems };
       } else if (existing.actionType === "meal_log_record") {
         const parsed = MealLogProposeRecordInputSchema.parse(effectivePayload);
-        const mealLog = this.mealLogService.create(
+        const mealLog = await this.mealLogService.create(
           {
             mealDate: parsed.mealDate,
             mealSlot: parsed.mealSlot,
@@ -346,7 +352,7 @@ export class PendingActionService {
         appliedResult = { mealLog };
       } else if (existing.actionType === "meal_adopt") {
         const parsed = MealProposeAdoptInputSchema.parse(effectivePayload);
-        const mealLog = this.mealLogService.create(
+        const mealLog = await this.mealLogService.create(
           {
             mealDate: parsed.mealDate,
             mealSlot: parsed.mealSlot,
@@ -361,7 +367,7 @@ export class PendingActionService {
         const skippedItems: Array<{ itemId: string; reason: string }> = [];
 
         for (const entry of parsed.consumeItems) {
-          const existingItem = this.inventoryRepo.findById(entry.itemId);
+          const existingItem = await this.inventoryRepo.findById(entry.itemId);
           if (!existingItem) {
             skippedItems.push({
               itemId: entry.itemId,
@@ -369,7 +375,7 @@ export class PendingActionService {
             });
             continue;
           }
-          const outcome = this.inventoryService.consume({
+          const outcome = await this.inventoryService.consume({
             id: entry.itemId,
             deltaQty: entry.deltaQty,
             markConsumed: entry.markConsumed,
@@ -383,16 +389,19 @@ export class PendingActionService {
           });
         }
 
-        const wc = this.conversationService.getWorkingContext(
+        const wc = await this.conversationService.getWorkingContext(
           existing.conversationId,
         );
         const matchedCandidate = wc.candidates.find(
           (c) => c.title === parsed.title,
         );
         if (matchedCandidate && matchedCandidate.status !== "selected") {
-          this.conversationService.patchWorkingContext(existing.conversationId, {
-            upsertCandidates: [{ ...matchedCandidate, status: "selected" }],
-          });
+          await this.conversationService.patchWorkingContext(
+            existing.conversationId,
+            {
+              upsertCandidates: [{ ...matchedCandidate, status: "selected" }],
+            },
+          );
         }
 
         appliedResult = { mealLog, consumedItems, skippedItems };
@@ -405,7 +414,7 @@ export class PendingActionService {
           });
         }
         const parsed = ShoppingListProposeAddInputSchema.parse(effectivePayload);
-        const results = this.shoppingListService.addMany(
+        const results = await this.shoppingListService.addMany(
           parsed.items,
           "agent_proposal",
           "user",
@@ -421,11 +430,11 @@ export class PendingActionService {
         };
       } else {
         const parsed = ProfileProposeUpdateInputSchema.parse(effectivePayload);
-        const profile = this.profileService.update(parsed.patch);
+        const profile = await this.profileService.update(parsed.patch);
         appliedResult = { profile };
       }
 
-      const approved = this.repo.update({
+      const approved = await this.repo.update({
         ...existing,
         status: "approved",
         payload: redact(effectivePayload),
@@ -433,7 +442,7 @@ export class PendingActionService {
         decidedAt: nowIso,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "pending_action.approved",
         actor: "user",
@@ -464,7 +473,7 @@ export class PendingActionService {
     return txOutcome.output;
   }
 
-  private assertAllergenSafe(
+  private async assertAllergenSafe(
     actionType:
       | "inventory_consume"
       | "meal_log_record"
@@ -473,8 +482,8 @@ export class PendingActionService {
     title: string,
     payload: Record<string, unknown>,
     conversationId: string,
-  ): void {
-    const err = this.checkAllergenSafeForCommit(
+  ): Promise<void> {
+    const err = await this.checkAllergenSafeForCommit(
       actionType,
       title,
       payload,
@@ -485,7 +494,7 @@ export class PendingActionService {
     }
   }
 
-  private checkAllergenSafeForCommit(
+  private async checkAllergenSafeForCommit(
     actionType:
       | "inventory_consume"
       | "meal_log_record"
@@ -494,8 +503,8 @@ export class PendingActionService {
     title: string,
     payload: Record<string, unknown>,
     conversationId: string,
-  ): AppError | null {
-    const profile = this.profileService.get();
+  ): Promise<AppError | null> {
+    const profile = await this.profileService.get();
     if (profile.allergens.length === 0) return null;
 
     const resolvedNames: string[] = [];
@@ -514,7 +523,7 @@ export class PendingActionService {
           typeof entry === "object" &&
           typeof (entry as { itemId?: unknown }).itemId === "string"
         ) {
-          const item = this.inventoryRepo.findById(
+          const item = await this.inventoryRepo.findById(
             (entry as { itemId: string }).itemId,
           );
           if (item) {
@@ -533,7 +542,7 @@ export class PendingActionService {
       const matchedSummary = check.matches
         .map((m) => `${m.allergen}(命中:${m.matchedTerm})`)
         .join("、");
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "allergen.blocked",
         actor: "system",

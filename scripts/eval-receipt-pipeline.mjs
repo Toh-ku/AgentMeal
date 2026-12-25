@@ -3,10 +3,8 @@ import {
   createDefaultReceiptPipeline,
   normalizeIngredientName,
 } from "../packages/core/src/index.ts";
-import {
-  RECEIPT_GOLDEN_DATASET,
-  SAMPLE_JPEG_BYTES,
-} from "../packages/fakes/src/index.ts";
+import { RECEIPT_GOLDEN_DATASET } from "../tests/fixtures/receipt-golden-dataset.ts";
+import { SAMPLE_JPEG_BYTES } from "../tests/fixtures/receipt-fixtures.ts";
 
 const THRESHOLDS = {
   minCases: 25,

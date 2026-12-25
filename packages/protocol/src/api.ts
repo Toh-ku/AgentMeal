@@ -1,14 +1,20 @@
 import { z } from "zod";
 import {
+  CreditAccountSchema,
+  CreditLedgerEntrySchema,
   IntakeDraftItemSchema,
   IntakeDraftSchema,
   InventoryItemSchema,
   InventoryStatusSchema,
   InviteCodeSchema,
+  IsoDateStringSchema,
   MealLogUsedItemSchema,
   MealSlotSchema,
   PantryStapleSchema,
   PendingActionSchema,
+  ReceiptJobSchema,
+  ReceiptJobStatusSchema,
+  ReceiptPipelineStageSchema,
   ReceiptSourceTypeSchema,
   ReminderChannelSchema,
   ReminderDeliveryStatusSchema,
@@ -91,12 +97,94 @@ export const VlmReceiptExtractionSchema = z.object({
 export type VlmReceiptExtraction = z.infer<typeof VlmReceiptExtractionSchema>;
 
 export const MAX_RECEIPT_IMAGES_PER_DRAFT = 4;
+export const MAX_RECEIPT_IMAGE_BYTES = 10 * 1024 * 1024;
 
-export const CreateIntakeDraftFromImageMetaSchema = z.object({
+export const ReceiptUploadFileSpecSchema = z.object({
+  filename: z.string().trim().min(1).max(255),
+  contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+  sizeBytes: z.number().int().positive().max(MAX_RECEIPT_IMAGE_BYTES),
+});
+export type ReceiptUploadFileSpec = z.infer<typeof ReceiptUploadFileSpecSchema>;
+
+export const ReceiptUploadPresignRequestSchema = z.object({
+  files: z
+    .array(ReceiptUploadFileSpecSchema)
+    .min(1)
+    .max(MAX_RECEIPT_IMAGES_PER_DRAFT),
   sourceType: ReceiptSourceTypeSchema.default("receipt_photo"),
 });
-export type CreateIntakeDraftFromImageMeta = z.infer<
-  typeof CreateIntakeDraftFromImageMetaSchema
+export type ReceiptUploadPresignRequest = z.infer<
+  typeof ReceiptUploadPresignRequestSchema
+>;
+
+export const ReceiptUploadPresignTargetSchema = z.object({
+  objectKey: z.string().min(1),
+  uploadUrl: z.string().min(1),
+  method: z.literal("PUT"),
+  headers: z.record(z.string()),
+  expiresAt: IsoDateStringSchema,
+});
+export type ReceiptUploadPresignTarget = z.infer<
+  typeof ReceiptUploadPresignTargetSchema
+>;
+
+export const ReceiptUploadPresignResponseSchema = z.object({
+  targets: z.array(ReceiptUploadPresignTargetSchema),
+});
+export type ReceiptUploadPresignResponse = z.infer<
+  typeof ReceiptUploadPresignResponseSchema
+>;
+
+export const CreateReceiptJobInputSchema = z.object({
+  objectKeys: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(MAX_RECEIPT_IMAGES_PER_DRAFT),
+  sourceType: ReceiptSourceTypeSchema.default("receipt_photo"),
+});
+export type CreateReceiptJobInput = z.infer<typeof CreateReceiptJobInputSchema>;
+
+export const CreateReceiptJobResponseSchema = z.object({
+  jobId: z.string().min(1),
+  status: ReceiptJobStatusSchema,
+  job: ReceiptJobSchema,
+});
+export type CreateReceiptJobResponse = z.infer<
+  typeof CreateReceiptJobResponseSchema
+>;
+
+export const ReceiptJobProgressEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("job_status"),
+    jobId: z.string().min(1),
+    status: ReceiptJobStatusSchema,
+    stage: ReceiptPipelineStageSchema.nullable().optional(),
+    operator: z.string().min(1).nullable().optional(),
+  }),
+  z.object({
+    type: z.literal("operator_progress"),
+    jobId: z.string().min(1),
+    stage: ReceiptPipelineStageSchema,
+    operator: z.string().min(1),
+    status: z.enum(["running", "ok", "skipped", "degraded", "failed"]),
+    note: z.string().max(300).optional(),
+  }),
+  z.object({
+    type: z.literal("job_completed"),
+    jobId: z.string().min(1),
+    draftId: z.string().min(1),
+    cacheHit: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("job_failed"),
+    jobId: z.string().min(1),
+    code: z.string().min(1),
+    message: z.string().min(1),
+    retryable: z.boolean(),
+  }),
+]);
+export type ReceiptJobProgressEvent = z.infer<
+  typeof ReceiptJobProgressEventSchema
 >;
 
 export const ConfirmIntakeDraftItemInputSchema = IntakeDraftItemSchema.pick({
@@ -167,62 +255,24 @@ export type UpdateUserProfileInput = z.infer<
   typeof UpdateUserProfileInputSchema
 >;
 
-export const ProviderKindSchema = z.enum([
-  "deepseek",
-  "openai_compatible",
-  "gemini",
-  "anthropic",
-]);
-export type ProviderKind = z.infer<typeof ProviderKindSchema>;
-
-export const UpdateProviderSettingsInputSchema = z.object({
-  provider: ProviderKindSchema.default("deepseek"),
-  baseUrl: z.string().url().optional(),
-  chatModel: z.string().trim().min(1).max(120),
-  visionModel: z.string().trim().min(1).max(120),
-  apiKey: z.string().trim().min(1).max(500).optional(),
-  visionProvider: ProviderKindSchema.nullable().optional(),
-  visionBaseUrl: z.string().url().nullable().optional(),
-  visionApiKey: z.string().trim().min(1).max(500).nullable().optional(),
+export const CreditAccountViewSchema = z.object({
+  account: CreditAccountSchema,
+  recentLedger: z.array(CreditLedgerEntrySchema),
 });
-export type UpdateProviderSettingsInput = z.infer<
-  typeof UpdateProviderSettingsInputSchema
+export type CreditAccountView = z.infer<typeof CreditAccountViewSchema>;
+
+export const AdminAdjustCreditsInputSchema = z.object({
+  deltaCredits: z
+    .number()
+    .int()
+    .min(-100_000_000)
+    .max(100_000_000)
+    .refine((n) => n !== 0, { message: "调整额度不能为 0" }),
+  reason: z.string().trim().min(1).max(200),
+});
+export type AdminAdjustCreditsInput = z.infer<
+  typeof AdminAdjustCreditsInputSchema
 >;
-
-export const QuotaSourceSchema = z.enum(["shared_quota", "unconfigured"]);
-export type QuotaSource = z.infer<typeof QuotaSourceSchema>;
-
-export const QuotaStatusViewSchema = z.object({
-  source: QuotaSourceSchema,
-  dailyChatLimit: z.number().int().min(0),
-  dailyChatUsed: z.number().int().min(0),
-  dailyVisionLimit: z.number().int().min(0),
-  dailyVisionUsed: z.number().int().min(0),
-  resetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  timezone: z.string().min(1),
-});
-export type QuotaStatusView = z.infer<typeof QuotaStatusViewSchema>;
-
-export const UserModelStatusViewSchema = z.object({
-  configured: z.boolean(),
-  quota: QuotaStatusViewSchema,
-});
-export type UserModelStatusView = z.infer<typeof UserModelStatusViewSchema>;
-
-export const ProviderSettingsViewSchema = z.object({
-  provider: ProviderKindSchema,
-  baseUrl: z.string().url().nullable(),
-  chatModel: z.string().min(1),
-  visionModel: z.string().min(1),
-  apiKeyConfigured: z.boolean(),
-  apiKeyMasked: z.string().nullable(),
-  visionProvider: ProviderKindSchema.nullable(),
-  visionBaseUrl: z.string().url().nullable(),
-  visionApiKeyConfigured: z.boolean(),
-  visionApiKeyMasked: z.string().nullable(),
-  updatedAt: z.string().nullable(),
-});
-export type ProviderSettingsView = z.infer<typeof ProviderSettingsViewSchema>;
 
 export const AuthStatusViewSchema = z.object({
   authenticated: z.boolean(),
@@ -271,15 +321,13 @@ export type CreateInviteInput = z.infer<typeof CreateInviteInputSchema>;
 
 export const AdminUpdateUserInputSchema = z.object({
   status: UserStatusSchema.optional(),
-  dailyChatQuota: z.number().int().min(0).max(10_000).optional(),
-  dailyVisionQuota: z.number().int().min(0).max(1_000).optional(),
 });
 export type AdminUpdateUserInput = z.infer<typeof AdminUpdateUserInputSchema>;
 
 export const AdminUserSummarySchema = UserAccountSchema.extend({
   storageBytes: z.number().int().min(0),
-  todayChatUsed: z.number().int().min(0),
-  todayVisionUsed: z.number().int().min(0),
+  balanceCredits: z.number().int().min(0),
+  frozenCredits: z.number().int().min(0),
 });
 export type AdminUserSummary = z.infer<typeof AdminUserSummarySchema>;
 
@@ -288,9 +336,8 @@ export const AdminOverviewSchema = z.object({
   activeUsers: z.number().int().min(0),
   activeInvites: z.number().int().min(0),
   totalStorageBytes: z.number().int().min(0),
-  todaySharedChatUsed: z.number().int().min(0),
-  todaySharedVisionUsed: z.number().int().min(0),
-  sharedProviderConfigured: z.boolean(),
+  totalCreditsConsumed: z.number().int().min(0),
+  llmGatewayConfigured: z.boolean(),
 });
 export type AdminOverview = z.infer<typeof AdminOverviewSchema>;
 

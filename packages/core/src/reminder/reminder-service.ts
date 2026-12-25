@@ -213,11 +213,11 @@ export class ReminderService {
     };
   }
 
-  private getWithPersistedFlag(): {
+  private async getWithPersistedFlag(): Promise<{
     settings: ReminderSettings;
     persisted: boolean;
-  } {
-    const existing = this.repo.get();
+  }> {
+    const existing = await this.repo.get();
     if (existing) {
       return {
         persisted: true,
@@ -234,21 +234,22 @@ export class ReminderService {
     };
   }
 
-  private toView(
+  private async toView(
     settings: ReminderSettings,
     persisted: boolean,
-    summary: WebhookCredentialsSummary = this.webhookGateway.getSummary(),
-  ): ReminderSettingsView {
+    summary?: WebhookCredentialsSummary,
+  ): Promise<ReminderSettingsView> {
+    const resolvedSummary = summary ?? (await this.webhookGateway.getSummary());
     return {
       enabled: settings.enabled,
       channel: settings.channel,
       withinDays: settings.withinDays,
       remindHour: settings.remindHour,
       timezone: settings.timezone,
-      webhookUrlConfigured: summary.webhookUrlConfigured,
-      webhookUrlMasked: summary.webhookUrlMasked,
-      authSecretConfigured: summary.authSecretConfigured,
-      signingSecretConfigured: summary.signingSecretConfigured,
+      webhookUrlConfigured: resolvedSummary.webhookUrlConfigured,
+      webhookUrlMasked: resolvedSummary.webhookUrlMasked,
+      authSecretConfigured: resolvedSummary.authSecretConfigured,
+      signingSecretConfigured: resolvedSummary.signingSecretConfigured,
       lastSentLocalDate: settings.lastSentLocalDate,
       lastAttemptAt: settings.lastAttemptAt,
       lastStatus: settings.lastStatus,
@@ -257,8 +258,8 @@ export class ReminderService {
     };
   }
 
-  getSettingsView(): ReminderSettingsView {
-    const { settings, persisted } = this.getWithPersistedFlag();
+  async getSettingsView(): Promise<ReminderSettingsView> {
+    const { settings, persisted } = await this.getWithPersistedFlag();
     return this.toView(settings, persisted);
   }
 
@@ -266,8 +267,8 @@ export class ReminderService {
     rawInput: UpdateReminderSettingsInput,
   ): Promise<ReminderSettingsView> {
     const input = UpdateReminderSettingsInputSchema.parse(rawInput);
-    const { settings: existing } = this.getWithPersistedFlag();
-    const existingSummary = this.webhookGateway.getSummary();
+    const { settings: existing } = await this.getWithPersistedFlag();
+    const existingSummary = await this.webhookGateway.getSummary();
     const nowIso = this.clock.now().toISOString();
 
     const nextTimezone = input.timezone ?? existing.timezone;
@@ -313,9 +314,9 @@ export class ReminderService {
       nextAuthSecretPatch !== undefined ||
       nextSigningSecretPatch !== undefined;
 
-    const { saved, summary } = runInOptionalTx(this.tx, () => {
-      const { settings: latest } = this.getWithPersistedFlag();
-      const row = this.repo.save({
+    const { saved, summary } = await runInOptionalTx(this.tx, async () => {
+      const { settings: latest } = await this.getWithPersistedFlag();
+      const row = await this.repo.save({
         ...latest,
         enabled: nextEnabled,
         channel: input.channel ?? latest.channel,
@@ -329,7 +330,7 @@ export class ReminderService {
       });
 
       const nextSummary = shouldWriteSecrets
-        ? this.webhookGateway.updateCredentials({
+        ? await this.webhookGateway.updateCredentials({
             ...(nextWebhookUrlPatch !== undefined
               ? { webhookUrl: nextWebhookUrlPatch }
               : {}),
@@ -343,7 +344,7 @@ export class ReminderService {
           })
         : existingSummary;
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "reminder.settings_updated",
         actor: "user",
@@ -370,8 +371,8 @@ export class ReminderService {
   }
 
   async sendTestReminder(): Promise<TestReminderOutput> {
-    const { settings } = this.getWithPersistedFlag();
-    const summary = this.webhookGateway.getSummary();
+    const { settings } = await this.getWithPersistedFlag();
+    const summary = await this.webhookGateway.getSummary();
 
     if (!summary.webhookUrlConfigured) {
       throw new AppError({
@@ -382,19 +383,18 @@ export class ReminderService {
       });
     }
 
-    const expiring = this.inventoryService
-      .listExpiring({
-        withinDays: settings.withinDays,
-        includeExpired: true,
-        limit: 10,
-      })
-      .map((item) => ({
-        name: item.name,
-        quantity: item.quantity,
-        unit: item.unit,
-        daysRemaining: item.daysRemaining,
-        isExpired: item.isExpired,
-      }));
+    const expiringRaw = await this.inventoryService.listExpiring({
+      withinDays: settings.withinDays,
+      includeExpired: true,
+      limit: 10,
+    });
+    const expiring = expiringRaw.map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      unit: item.unit,
+      daysRemaining: item.daysRemaining,
+      isExpired: item.isExpired,
+    }));
 
     const { title, body } = formatReminderMessage({
       withinDays: settings.withinDays,
@@ -418,8 +418,8 @@ export class ReminderService {
             `Webhook 返回异常状态码${dispatch.statusCode ? ` (${dispatch.statusCode})` : ""}`,
         ).slice(0, 450);
 
-    const updated = runInOptionalTx(this.tx, () => {
-      const row = this.repo.recordDeliveryOutcome({
+    const updated = await runInOptionalTx(this.tx, async () => {
+      const row = await this.repo.recordDeliveryOutcome({
         lastAttemptAt: nowIso,
         lastStatus: dispatch.ok ? "sent" : "failed",
         lastError: safeError,
@@ -428,7 +428,7 @@ export class ReminderService {
         updatedAt: nowIso,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: dispatch.ok ? "reminder.test_sent" : "reminder.test_failed",
         actor: "user",
@@ -462,17 +462,17 @@ export class ReminderService {
         expiring.length > 0
           ? `测试提醒已发送，包含 ${expiring.length} 项临期食材摘要。`
           : "测试提醒已发送（当前暂无临期食材，已发送通道连通测试消息）。",
-      settings: this.toView(updated, true, summary),
+      settings: await this.toView(updated, true, summary),
     };
   }
 
   async runScheduledCheck(signal?: AbortSignal): Promise<ScheduledReminderResult> {
-    const existing = this.repo.get();
+    const existing = await this.repo.get();
     if (!existing || !existing.enabled) {
       return { action: "disabled", expiringCount: 0 };
     }
 
-    const summary = this.webhookGateway.getSummary();
+    const summary = await this.webhookGateway.getSummary();
     if (!summary.webhookUrlConfigured) {
       return { action: "no_webhook", expiringCount: 0 };
     }
@@ -522,23 +522,22 @@ export class ReminderService {
       };
     };
 
-    const expiring = this.inventoryService
-      .listExpiring({
-        withinDays: existing.withinDays,
-        includeExpired: true,
-        limit: 10,
-      })
-      .map((item) => ({
-        name: item.name,
-        quantity: item.quantity,
-        unit: item.unit,
-        daysRemaining: item.daysRemaining,
-        isExpired: item.isExpired,
-      }));
+    const expiringRaw = await this.inventoryService.listExpiring({
+      withinDays: existing.withinDays,
+      includeExpired: true,
+      limit: 10,
+    });
+    const expiring = expiringRaw.map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      unit: item.unit,
+      daysRemaining: item.daysRemaining,
+      isExpired: item.isExpired,
+    }));
 
     if (expiring.length === 0) {
       if (existing.lastStatus !== "skipped_empty") {
-        this.repo.recordDeliveryOutcome({
+        await this.repo.recordDeliveryOutcome({
           lastAttemptAt: nowIso,
           lastStatus: "skipped_empty",
           lastError: null,
@@ -572,8 +571,8 @@ export class ReminderService {
       ).slice(0, 450);
       const isSsrfBlocked = err instanceof AppError && err.code === "SSRF_BLOCKED";
       const backoff = computeFailureBackoff(currentDailyFails + 1);
-      runInOptionalTx(this.tx, () => {
-        this.repo.recordDeliveryOutcome({
+      await runInOptionalTx(this.tx, async () => {
+        await this.repo.recordDeliveryOutcome({
           lastAttemptAt: nowIso,
           lastStatus: "failed",
           lastError: safeError,
@@ -581,7 +580,7 @@ export class ReminderService {
           dailyFailCount: backoff.dailyFailCount,
           updatedAt: nowIso,
         });
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: isSsrfBlocked ? "webhook.ssrf_blocked" : "reminder.failed",
           actor: "system",
@@ -606,8 +605,8 @@ export class ReminderService {
     }
 
     if (dispatch.ok) {
-      runInOptionalTx(this.tx, () => {
-        this.repo.recordDeliveryOutcome({
+      await runInOptionalTx(this.tx, async () => {
+        await this.repo.recordDeliveryOutcome({
           lastSentLocalDate: localDate,
           lastAttemptAt: nowIso,
           lastStatus: "sent",
@@ -616,7 +615,7 @@ export class ReminderService {
           dailyFailCount: 0,
           updatedAt: nowIso,
         });
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "reminder.sent",
           actor: "system",
@@ -638,8 +637,8 @@ export class ReminderService {
         `Webhook 返回异常状态码${dispatch.statusCode ? ` (${dispatch.statusCode})` : ""}`,
     ).slice(0, 450);
     const backoff = computeFailureBackoff(currentDailyFails + 1);
-    runInOptionalTx(this.tx, () => {
-      this.repo.recordDeliveryOutcome({
+    await runInOptionalTx(this.tx, async () => {
+      await this.repo.recordDeliveryOutcome({
         lastAttemptAt: nowIso,
         lastStatus: "failed",
         lastError: safeError,
@@ -647,7 +646,7 @@ export class ReminderService {
         dailyFailCount: backoff.dailyFailCount,
         updatedAt: nowIso,
       });
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "reminder.failed",
         actor: "system",

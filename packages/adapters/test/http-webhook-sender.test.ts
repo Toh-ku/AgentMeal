@@ -162,8 +162,8 @@ describe("HttpWebhookSender DNS SSRF guard and redirect blocking", () => {
   it("StoredWebhookGateway encapsulates secret storage and returns only masked summaries", async () => {
     let stored: StoredWebhookSecrets | null = null;
     const secretStore: WebhookSecretStore = {
-      getWebhookSecrets: () => (stored ? { ...stored } : null),
-      saveWebhookSecrets: (next) => {
+      getWebhookSecrets: async () => (stored ? { ...stored } : null),
+      saveWebhookSecrets: async (next) => {
         stored = { ...next };
       },
     };
@@ -184,14 +184,14 @@ describe("HttpWebhookSender DNS SSRF guard and redirect blocking", () => {
     });
 
     const gateway = new StoredWebhookGateway(secretStore, sender);
-    expect(gateway.getSummary()).toEqual({
+    expect(await gateway.getSummary()).toEqual({
       webhookUrlConfigured: false,
       webhookUrlMasked: null,
       authSecretConfigured: false,
       signingSecretConfigured: false,
     });
 
-    const summary = gateway.updateCredentials({
+    const summary = await gateway.updateCredentials({
       webhookUrl: "https://hooks.example.com/secret-path-xyz",
       authSecret: "bearer-hidden-token",
       signingSecret: "feishu-hidden-signing-secret",

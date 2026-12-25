@@ -17,10 +17,10 @@ export class ReceiptCacheLookupOp
   readonly stage = "pre_process" as const;
   readonly version = "1.0.0";
 
-  execute(
+  async execute(
     images: PreProcessImage[],
     ctx: ReceiptPipelineContext,
-  ): OperatorExecutionOutput<PreProcessImage[]> {
+  ): Promise<OperatorExecutionOutput<PreProcessImage[]>> {
     if (!ctx.drafts || images.length === 0) {
       return {
         value: images,
@@ -34,7 +34,7 @@ export class ReceiptCacheLookupOp
     }
 
     const hashes = images.map((img) => img.sha256);
-    const reusable = ctx.drafts.findReusableDraftByImageHashes(hashes);
+    const reusable = await ctx.drafts.findReusableDraftByImageHashes(hashes);
 
     if (reusable) {
       ctx.cacheHit = true;
@@ -58,9 +58,9 @@ export class ReceiptCacheLookupOp
     if (!ctx.duplicateOfDraftId) {
       for (const hash of hashes) {
         if (!hash) continue;
-        const existingImg = ctx.drafts.findReceiptImageBySha256(hash);
+        const existingImg = await ctx.drafts.findReceiptImageBySha256(hash);
         if (!existingImg) continue;
-        const latestDraft = ctx.drafts.findLatestDraftByReceiptImageId(
+        const latestDraft = await ctx.drafts.findLatestDraftByReceiptImageId(
           existingImg.id,
         );
         if (latestDraft) {

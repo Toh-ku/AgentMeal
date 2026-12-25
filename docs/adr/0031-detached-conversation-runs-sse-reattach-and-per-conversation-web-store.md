@@ -1,8 +1,8 @@
 # ADR 0031: 对话后台解耦运行、SSE 断线续流与前端按会话流状态管理
 
-- 状态：Accepted
+- 状态：Superseded by 0037
 - 日期：2026-12-22
-- 影响规范：01, 02, 03, 04
+- 影响规范：—
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/01-product.md](../spec/01-product.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[docs/spec/04-delivery.md](../spec/04-delivery.md)、[ADR 0008](0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[ADR 0009](0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[ADR 0010](0010-quota-reservation-rollback-and-timezone-reset.md)
 
 ## 背景（Context）

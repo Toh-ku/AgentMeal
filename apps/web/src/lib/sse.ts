@@ -1,24 +1,37 @@
 import {
   AgentSseEventSchema,
+  ReceiptJobProgressEventSchema,
   type AgentSseEvent,
+  type ReceiptJobProgressEvent,
 } from "@agent-meal/protocol";
 
-export interface SseFrame {
-  id: number | null;
-  event: AgentSseEvent;
+export interface SseEventSchemaLike<T> {
+  safeParse(input: unknown):
+    | { success: true; data: T }
+    | { success: false; error: { issues: Array<{ message?: string }> } };
 }
 
-export interface SseParseResult {
-  events: AgentSseEvent[];
-  frames: SseFrame[];
+export interface TypedSseFrame<T> {
+  id: number | null;
+  event: T;
+}
+
+export interface TypedSseParseResult<T> {
+  events: T[];
+  frames: TypedSseFrame<T>[];
   errors: string[];
 }
 
-export class SseStreamParser {
+export type SseFrame = TypedSseFrame<AgentSseEvent>;
+export type SseParseResult = TypedSseParseResult<AgentSseEvent>;
+
+export class TypedSseStreamParser<T> {
   private readonly decoder = new TextDecoder("utf-8");
   private buffer = "";
 
-  push(chunk: Uint8Array | string): SseParseResult {
+  constructor(private readonly schema: SseEventSchemaLike<T>) {}
+
+  push(chunk: Uint8Array | string): TypedSseParseResult<T> {
     const text =
       typeof chunk === "string"
         ? chunk
@@ -27,7 +40,7 @@ export class SseStreamParser {
     return this.drain(false);
   }
 
-  flush(): SseParseResult {
+  flush(): TypedSseParseResult<T> {
     const tail = this.decoder.decode();
     if (tail.length > 0) {
       this.buffer += tail.replace(/\r\n/g, "\n");
@@ -35,9 +48,9 @@ export class SseStreamParser {
     return this.drain(true);
   }
 
-  private drain(flushTail: boolean): SseParseResult {
-    const events: AgentSseEvent[] = [];
-    const frames: SseFrame[] = [];
+  private drain(flushTail: boolean): TypedSseParseResult<T> {
+    const events: T[] = [];
+    const frames: TypedSseFrame<T>[] = [];
     const errors: string[] = [];
 
     let delimiterIndex = this.buffer.indexOf("\n\n");
@@ -59,8 +72,8 @@ export class SseStreamParser {
 
   private parseBlock(
     rawBlock: string,
-    events: AgentSseEvent[],
-    frames: SseFrame[],
+    events: T[],
+    frames: TypedSseFrame<T>[],
     errors: string[],
   ): void {
     const lines = rawBlock.split("\n");
@@ -102,7 +115,7 @@ export class SseStreamParser {
       return;
     }
 
-    const checked = AgentSseEventSchema.safeParse(parsedJson);
+    const checked = this.schema.safeParse(parsedJson);
     if (!checked.success) {
       errors.push(
         `SSE 事件格式校验失败: ${checked.error.issues[0]?.message ?? "unknown"}`,
@@ -112,5 +125,17 @@ export class SseStreamParser {
 
     events.push(checked.data);
     frames.push({ id: frameId, event: checked.data });
+  }
+}
+
+export class SseStreamParser extends TypedSseStreamParser<AgentSseEvent> {
+  constructor() {
+    super(AgentSseEventSchema);
+  }
+}
+
+export class ReceiptJobSseParser extends TypedSseStreamParser<ReceiptJobProgressEvent> {
+  constructor() {
+    super(ReceiptJobProgressEventSchema);
   }
 }

@@ -28,10 +28,10 @@ export class MealLogService {
     private readonly tx?: TransactionManager,
   ) {}
 
-  create(
+  async create(
     rawInput: CreateMealLogInput,
     actor: "user" | "agent" = "user",
-  ): MealLog {
+  ): Promise<MealLog> {
     const input = CreateMealLogInputSchema.parse(rawInput);
     const now = this.clock.now();
     const nowIso = now.toISOString();
@@ -45,9 +45,9 @@ export class MealLogService {
       notes: input.notes ?? null,
       createdAt: nowIso,
     };
-    return runInOptionalTx(this.tx, () => {
-      const created = this.repo.create(log);
-      this.audit.append({
+    return runInOptionalTx(this.tx, async () => {
+      const created = await this.repo.create(log);
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "meal_log.created",
         actor,
@@ -64,7 +64,9 @@ export class MealLogService {
     });
   }
 
-  listRecent(params: { days?: number; limit?: number } = {}): MealLog[] {
+  async listRecent(
+    params: { days?: number; limit?: number } = {},
+  ): Promise<MealLog[]> {
     const limit = params.limit ?? 20;
     const sinceIso =
       params.days !== undefined
@@ -75,9 +77,9 @@ export class MealLogService {
     return this.repo.listRecent({ sinceIso, limit });
   }
 
-  delete(id: string): void {
-    runInOptionalTx(this.tx, () => {
-      const existing = this.repo.findById(id);
+  async delete(id: string): Promise<void> {
+    await runInOptionalTx(this.tx, async () => {
+      const existing = await this.repo.findById(id);
       if (!existing) {
         throw new AppError({
           code: "NOT_FOUND",
@@ -85,8 +87,8 @@ export class MealLogService {
           statusCode: 404,
         });
       }
-      this.repo.delete(id);
-      this.audit.append({
+      await this.repo.delete(id);
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "meal_log.deleted",
         actor: "user",

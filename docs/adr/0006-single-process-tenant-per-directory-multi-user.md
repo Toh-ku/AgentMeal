@@ -1,6 +1,6 @@
 # ADR 0006: 统一为单进程多用户物理分目录隔离架构（移除单机与 `--lan` 模式）
 
-- 状态：Accepted
+- 状态：Superseded by 0037
 - 日期：2026-12-06
 - 关联：[00-baseline.md](../spec/00-baseline.md)、[ADR 0002](0002-local-first-web-and-ts-monorepo.md)（已取代）、[01-product.md](../spec/01-product.md)、[02-architecture.md](../spec/02-architecture.md)、[03-security.md](../spec/03-security.md)、[04-delivery.md](../spec/04-delivery.md)
 

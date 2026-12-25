@@ -19,6 +19,7 @@ import type {
 } from "@agent-meal/protocol";
 import type { ToolActivityTrace } from "../components/ToolActivityBar";
 import { api, ApiClientError } from "./api";
+import { formatErrorWithCode } from "./credits";
 
 export interface ConversationDetailCache {
   messages: Message[];
@@ -317,9 +318,7 @@ export function ChatRunProvider({
             terminalKind = "error";
             setConversationError(
               conversationId,
-              ev.code === "MODEL_TIMEOUT"
-                ? "模型响应超时，请稍后重试（本次未扣减共享配额）。"
-                : ev.message,
+              formatErrorWithCode(ev.code, ev.message),
             );
             break;
         }
@@ -336,22 +335,13 @@ export function ChatRunProvider({
               controller.signal,
             );
           } catch (err) {
-            // Immediate HTTP error (409 CONVERSATION_BUSY, 429 RATE_LIMITED, 400, etc.)
+            // Immediate HTTP error (402 INSUFFICIENT_CREDITS, 409 CONVERSATION_BUSY, 429 RATE_LIMITED, 400, etc.)
             if (err instanceof ApiClientError && err.status !== 0) {
               initialSendFailed = true;
-              if (err.code === "CONVERSATION_BUSY") {
-                setConversationError(
-                  conversationId,
-                  "当前会话仍在生成回复，请稍候完成后再发送。",
-                );
-              } else if (err.code === "MODEL_TIMEOUT") {
-                setConversationError(
-                  conversationId,
-                  "模型响应超时，请稍后重试。",
-                );
-              } else {
-                setConversationError(conversationId, err.message);
-              }
+              setConversationError(
+                conversationId,
+                formatErrorWithCode(err.code, err.message),
+              );
             } else if (
               !(err instanceof DOMException && err.name === "AbortError")
             ) {

@@ -42,7 +42,7 @@ export const ReceiptImageSchema = z.object({
   sourceType: ReceiptSourceTypeSchema,
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   sizeBytes: z.number().int().positive(),
-  relativePath: z.string().min(1),
+  objectKey: z.string().min(1),
   createdAt: IsoDateStringSchema,
   purgedAt: IsoDateStringSchema.nullable(),
 });
@@ -325,12 +325,101 @@ export const UserAccountSchema = z.object({
   username: z.string().regex(/^[a-zA-Z0-9_]{3,32}$/),
   role: UserRoleSchema,
   status: UserStatusSchema,
-  dailyChatQuota: z.number().int().min(0).max(10_000),
-  dailyVisionQuota: z.number().int().min(0).max(1_000),
   createdAt: IsoDateStringSchema,
   updatedAt: IsoDateStringSchema,
 });
 export type UserAccount = z.infer<typeof UserAccountSchema>;
+
+export const ReceiptJobStatusSchema = z.enum([
+  "queued",
+  "processing",
+  "succeeded",
+  "failed",
+]);
+export type ReceiptJobStatus = z.infer<typeof ReceiptJobStatusSchema>;
+
+export const ReceiptJobSchema = z.object({
+  id: z.string().min(1),
+  userId: z.string().min(1),
+  sourceType: ReceiptSourceTypeSchema,
+  objectKeys: z.array(z.string().min(1)).min(1),
+  status: ReceiptJobStatusSchema,
+  draftId: z.string().min(1).nullable(),
+  currentStage: ReceiptPipelineStageSchema.nullable(),
+  currentOperator: z.string().min(1).nullable(),
+  errorCode: z.string().min(1).nullable(),
+  errorMessage: z.string().nullable(),
+  creditReservationId: z.string().min(1).nullable(),
+  createdAt: IsoDateStringSchema,
+  updatedAt: IsoDateStringSchema,
+  completedAt: IsoDateStringSchema.nullable(),
+});
+export type ReceiptJob = z.infer<typeof ReceiptJobSchema>;
+
+export const CreditAccountSchema = z.object({
+  userId: z.string().min(1),
+  balanceCredits: z.number().int().min(0),
+  frozenCredits: z.number().int().min(0),
+  totalGrantedCredits: z.number().int().min(0),
+  totalConsumedCredits: z.number().int().min(0),
+  updatedAt: IsoDateStringSchema,
+});
+export type CreditAccount = z.infer<typeof CreditAccountSchema>;
+
+export const CreditLedgerTypeSchema = z.enum([
+  "initial_grant",
+  "freeze",
+  "settle",
+  "refund",
+  "admin_adjust",
+]);
+export type CreditLedgerType = z.infer<typeof CreditLedgerTypeSchema>;
+
+export const CreditLedgerEntrySchema = z.object({
+  id: z.string().min(1),
+  userId: z.string().min(1),
+  type: CreditLedgerTypeSchema,
+  amountCredits: z.number().int(),
+  balanceAfter: z.number().int(),
+  frozenAfter: z.number().int(),
+  referenceType: z.string().min(1).nullable(),
+  referenceId: z.string().min(1).nullable(),
+  reason: z.string().max(300).nullable(),
+  createdByUserId: z.string().min(1).nullable(),
+  createdAt: IsoDateStringSchema,
+});
+export type CreditLedgerEntry = z.infer<typeof CreditLedgerEntrySchema>;
+
+export const LlmUsageOperationSchema = z.enum([
+  "chat",
+  "vision",
+  "summarize",
+  "embedding",
+]);
+export type LlmUsageOperation = z.infer<typeof LlmUsageOperationSchema>;
+
+export const LlmUsageLedgerSchema = z.object({
+  id: z.string().min(1),
+  requestId: z.string().min(1),
+  correlationId: z.string().min(1).nullable(),
+  traceId: z.string().min(1),
+  userId: z.string().min(1),
+  operation: LlmUsageOperationSchema,
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  fallbackUsed: z.boolean(),
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  cacheReadTokens: z.number().int().min(0),
+  ttftMs: z.number().int().min(0).nullable(),
+  durationMs: z.number().int().min(0),
+  costUsd: z.number().min(0),
+  creditsCharged: z.number().int().min(0),
+  status: z.enum(["ok", "error"]),
+  errorCode: z.string().min(1).nullable(),
+  createdAt: IsoDateStringSchema,
+});
+export type LlmUsageLedger = z.infer<typeof LlmUsageLedgerSchema>;
 
 export const InviteCodeSchema = z.object({
   id: z.string().min(1),

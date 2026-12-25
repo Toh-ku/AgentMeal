@@ -1,0 +1,19 @@
+# External managed S3-compatible endpoint Service for production Ingress (/s3).
+# Replace externalName with your managed S3/MinIO internal hostname, or remove the
+# agentmeal-s3 Ingress if clients upload directly to a public S3/CDN domain.
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  labels:
+    app.kubernetes.io/name: minio
+    app.kubernetes.io/part-of: agentmeal
+    app.kubernetes.io/component: storage
+spec:
+  type: ExternalName
+  externalName: s3.internal.example.com
+  ports:
+    - name: https
+      port: 443
+      protocol: TCP
+      targetPort: 443

@@ -25,8 +25,10 @@ test.describe("Web UI Browser E2E", () => {
         buffer: SAMPLE_JPEG_BUFFER,
       });
 
-      // Wait for VLM draft review rows (鸡蛋, 西红柿, 购物袋)
-      await expect(page.getByText("确认入库（2 项）")).toBeVisible();
+      // Wait for async VLM draft review rows (鸡蛋, 西红柿, 购物袋)
+      await expect(page.getByText("确认入库（2 项）")).toBeVisible({
+        timeout: 15_000,
+      });
       await expect(page.getByText("非食品（默认不入库）")).toBeVisible();
 
       // Adjust 鸡蛋 quantity from 12 to 10

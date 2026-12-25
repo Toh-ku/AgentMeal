@@ -26,12 +26,12 @@ export class DraftAllergenFlagOp
   readonly stage = "post_process" as const;
   readonly version = "1.0.0";
 
-  execute(
+  async execute(
     input: WorkingDraftItem[],
     ctx: ReceiptPipelineContext,
-  ): OperatorExecutionOutput<WorkingDraftItem[]> {
+  ): Promise<OperatorExecutionOutput<WorkingDraftItem[]>> {
     const rawAllergens =
-      ctx.allergensOverride ?? ctx.profileRepo?.get()?.allergens ?? [];
+      ctx.allergensOverride ?? (await ctx.profileRepo?.get())?.allergens ?? [];
     const allergens = rawAllergens
       .map((a) => a.trim())
       .filter((a) => a.length > 0);

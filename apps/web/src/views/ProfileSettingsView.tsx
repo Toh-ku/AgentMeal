@@ -3,7 +3,7 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
-  KeyRound,
+  Coins,
   Loader2,
   Plus,
   Save,
@@ -15,21 +15,29 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CreditAccountView,
   MealLog,
   MealSlot,
   ReceiptStorageStats,
   ReminderChannel,
   ReminderSettingsView,
-  UserModelStatusView,
   UserProfile,
 } from "@agent-meal/protocol";
 import { MobileSectionNav } from "../components/MobileSectionNav";
 import { api } from "../lib/api";
 import {
+  CREDIT_LEDGER_TYPE_LABELS,
+  formatCreditDelta,
+  formatCredits,
+  getAvailableCredits,
+  getCreditLedgerBadgeClass,
+} from "../lib/credits";
+import {
   COMMON_APPLIANCES,
   COMMON_STAPLES,
   formatBytes,
   formatDateShort,
+  formatTimeShort,
   MEAL_SLOT_LABELS,
   REMINDER_CHANNEL_LABELS,
   togglePantryStaple,
@@ -149,9 +157,8 @@ export function ProfileSettingsView({
   const [mealNotes, setMealNotes] = useState("");
   const [addingMeal, setAddingMeal] = useState(false);
 
-  // Read-only AI service availability & daily quota status (ADR 0025)
-  const [modelStatus, setModelStatus] =
-    useState<UserModelStatusView | null>(null);
+  // Account token credits state
+  const [creditView, setCreditView] = useState<CreditAccountView | null>(null);
 
   // Privacy / receipt storage state
   const [receiptStats, setReceiptStats] = useState<ReceiptStorageStats | null>(
@@ -180,16 +187,16 @@ export function ProfileSettingsView({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [p, logs, settings, stats, reminders] = await Promise.all([
+      const [p, logs, credits, stats, reminders] = await Promise.all([
         api.getProfile(),
         api.listMealLogs(14, 50),
-        api.getProviderSettings(),
+        api.getCredits(),
         api.getReceiptStorageStats(),
         api.getReminderSettings(),
       ]);
       setProfile(p);
       setMealLogs(logs);
-      setModelStatus(settings);
+      setCreditView(credits);
       setReceiptStats(stats);
       setReminderView(reminders);
       setReminderEnabled(reminders.enabled);
@@ -410,7 +417,7 @@ export function ProfileSettingsView({
           items={[
             { id: "section-profile", label: "饮食画像" },
             { id: "section-meals", label: "餐食记录" },
-            { id: "section-provider", label: "今日额度" },
+            { id: "section-credits", label: "账号额度" },
             { id: "section-reminders", label: "临期提醒" },
             { id: "section-privacy", label: "原图清理" },
           ]}
@@ -716,98 +723,119 @@ export function ProfileSettingsView({
             )}
           </section>
 
-          {/* Section 3: Read-only AI Service Status & Daily Quota (ADR 0025) */}
-          <section id="section-provider" className="card card-pad scroll-mt-14 space-y-4">
+          {/* Section 3: Account Token Credits & Recent Ledger */}
+          <section
+            id="section-credits"
+            data-testid="profile-credits-section"
+            className="card card-pad scroll-mt-14 space-y-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-ink-3" strokeWidth={1.75} />
-                <h3 className="section-title">AI 服务状态与今日额度</h3>
+                <Coins className="h-4 w-4 text-ink-3" strokeWidth={1.75} />
+                <h3 className="section-title">账号 Token 额度与消费流水</h3>
               </div>
-              <span
-                className={`badge ${
-                  modelStatus?.quota.source === "shared_quota"
-                    ? "badge-accent"
-                    : ""
-                }`}
-              >
-                {modelStatus?.quota.source === "shared_quota"
-                  ? "系统共享配额"
-                  : "管理员暂未配置"}
-              </span>
+              {creditView ? (
+                <span className="badge badge-accent tabular-nums">
+                  可用 {formatCredits(getAvailableCredits(creditView.account))}{" "}
+                  Credits
+                </span>
+              ) : null}
             </div>
 
-            {modelStatus?.quota ? (
-              <div className="rounded-lg border border-line bg-subtle p-3.5 text-xs text-ink">
-                {modelStatus.quota.source === "shared_quota" ? (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-ink">
-                        正在使用系统共享配额（免填 API Key 即可直接使用）
-                      </span>
-                      <span className="text-[11px] text-ink-3 tabular-nums">
-                        每日 00:00（{modelStatus.quota.timezone}）重置 ·{" "}
-                        {modelStatus.quota.resetDate}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="rounded-md border border-line bg-canvas px-3 py-2.5">
-                        <div className="flex items-center justify-between text-[11px] text-ink-2">
-                          <span>今日对话额度</span>
-                          <span className="font-semibold text-ink tabular-nums">
-                            {modelStatus.quota.dailyChatUsed} /{" "}
-                            {modelStatus.quota.dailyChatLimit}
-                          </span>
-                        </div>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                          <div
-                            className="h-full rounded-full bg-accent transition-all"
-                            style={{
-                              width: `${Math.min(
-                                100,
-                                modelStatus.quota.dailyChatLimit > 0
-                                  ? (modelStatus.quota.dailyChatUsed /
-                                      modelStatus.quota.dailyChatLimit) *
-                                      100
-                                  : 100,
-                              )}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                      <div className="rounded-md border border-line bg-canvas px-3 py-2.5">
-                        <div className="flex items-center justify-between text-[11px] text-ink-2">
-                          <span>今日小票识别额度</span>
-                          <span className="font-semibold text-ink tabular-nums">
-                            {modelStatus.quota.dailyVisionUsed} /{" "}
-                            {modelStatus.quota.dailyVisionLimit}
-                          </span>
-                        </div>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                          <div
-                            className="h-full rounded-full bg-accent transition-all"
-                            style={{
-                              width: `${Math.min(
-                                100,
-                                modelStatus.quota.dailyVisionLimit > 0
-                                  ? (modelStatus.quota.dailyVisionUsed /
-                                      modelStatus.quota.dailyVisionLimit) *
-                                      100
-                                  : 100,
-                              )}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-ink-3">
-                      AI 模型与密钥由管理员统一托管维护；若需调整每日额度，请联系管理员。
+            {creditView ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-lg border border-line bg-subtle px-3.5 py-2.5">
+                    <p className="text-[11px] text-ink-3">可用余额</p>
+                    <p
+                      data-testid="credits-available"
+                      className="mt-1 text-base font-semibold text-ink tabular-nums"
+                    >
+                      {formatCredits(getAvailableCredits(creditView.account))}
                     </p>
                   </div>
-                ) : (
-                  <p className="text-ink-2">
-                    管理员尚未配置共享模型服务，请联系管理员在管理后台完成配置；本地库存、餐史、采购清单与画像功能可正常使用。
-                  </p>
-                )}
+                  <div className="rounded-lg border border-line bg-subtle px-3.5 py-2.5">
+                    <p className="text-[11px] text-ink-3">当前冻结中</p>
+                    <p
+                      data-testid="credits-frozen"
+                      className="mt-1 text-base font-semibold text-warn tabular-nums"
+                    >
+                      {formatCredits(creditView.account.frozenCredits)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-line bg-subtle px-3.5 py-2.5">
+                    <p className="text-[11px] text-ink-3">累计已消耗</p>
+                    <p
+                      data-testid="credits-consumed"
+                      className="mt-1 text-base font-semibold text-ink tabular-nums"
+                    >
+                      {formatCredits(creditView.account.totalConsumedCredits)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-line bg-subtle px-3.5 py-2.5">
+                    <p className="text-[11px] text-ink-3">账户总额度</p>
+                    <p
+                      data-testid="credits-balance"
+                      className="mt-1 text-base font-semibold text-ink tabular-nums"
+                    >
+                      {formatCredits(creditView.account.balanceCredits)}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-ink-3">
+                  每次发起对话或小票识别会先预冻结少量额度，任务完成后按真实 LLM Token 成本多退少补；失败、取消或缓存命中将全额退还冻结额度。
+                </p>
+
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-ink-2">
+                    近期额度流水
+                  </h4>
+                  {creditView.recentLedger.length === 0 ? (
+                    <p className="rounded-lg border border-line bg-subtle py-4 text-center text-xs text-ink-3">
+                      暂无额度变动记录
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-line rounded-lg border border-line">
+                      {creditView.recentLedger.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`badge ${getCreditLedgerBadgeClass(entry.type)}`}
+                              >
+                                {CREDIT_LEDGER_TYPE_LABELS[entry.type]}
+                              </span>
+                              <span className="font-medium text-ink">
+                                {entry.reason || "系统额度变更"}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-ink-3 tabular-nums">
+                              {formatDateShort(entry.createdAt)}{" "}
+                              {formatTimeShort(entry.createdAt)} · 变动后余额{" "}
+                              {formatCredits(entry.balanceAfter)}（冻结{" "}
+                              {formatCredits(entry.frozenAfter)}）
+                            </p>
+                          </div>
+                          <span
+                            className={`font-mono font-semibold tabular-nums ${
+                              entry.amountCredits > 0
+                                ? "text-ok"
+                                : entry.amountCredits < 0
+                                  ? "text-ink"
+                                  : "text-ink-3"
+                            }`}
+                          >
+                            {formatCreditDelta(entry.amountCredits)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : null}
           </section>

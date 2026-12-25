@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentmeal-config
+data:
+  S3_PUBLIC_ENDPOINT: "http://localhost/s3"
+  AGENTMEAL_TRUST_PROXY: "1"

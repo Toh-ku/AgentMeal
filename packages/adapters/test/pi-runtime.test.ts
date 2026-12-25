@@ -1,39 +1,60 @@
 import { describe, expect, it } from "vitest";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import type { AgentSseEvent } from "@agent-meal/protocol";
-import { AppError } from "@agent-meal/core";
+import type { AgentSseEvent, AuditEvent } from "@agent-meal/protocol";
 import {
-  InMemoryAuditRepository,
-  InMemoryDatabase,
-  InMemorySecretStore,
-  SequentialIdGenerator,
-  FakeClock,
-} from "@agent-meal/fakes";
+  AppError,
+  type AuditRepository,
+  type Clock,
+  type IdGenerator,
+} from "@agent-meal/core";
 import {
   AGENT_TOOL_JSON_SCHEMAS,
   PiAgentRuntime,
-  createFakePiStreamFn,
+  createDefaultVirtualModel,
   extractJsonObject,
-  resolvePiModelConfig,
 } from "../src/index.js";
+import { createFakePiStreamFn } from "./helpers/fake-stream.js";
+
+function createTestAudit(): {
+  audit: AuditRepository;
+  events: AuditEvent[];
+} {
+  const events: AuditEvent[] = [];
+  const audit: AuditRepository = {
+    append: async (event) => {
+      events.push(event);
+      return event;
+    },
+    listRecent: async (limit = 50) => events.slice(-limit).reverse(),
+  };
+  return { audit, events };
+}
+
+function createTestClock(): Clock {
+  return { now: () => new Date("2026-12-06T08:00:00.000Z") };
+}
+
+function createTestIds(): IdGenerator {
+  let seq = 0;
+  return { nextId: (prefix = "id") => `${prefix}_${++seq}` };
+}
 
 describe("PiAgentRuntime (real pi-agent-core loop)", () => {
-  it("generates valid JSON Schemas for all 13 tools and resolves DeepSeek chat/vision models", () => {
+  it("generates valid JSON Schemas for all 13 tools and builds gateway virtual chat/vision models without vendor keys", () => {
     expect(Object.keys(AGENT_TOOL_JSON_SCHEMAS)).toHaveLength(13);
     expect(AGENT_TOOL_JSON_SCHEMAS.inventory_search.type).toBe("object");
 
-    const secrets = new InMemorySecretStore();
-    const chat = resolvePiModelConfig(secrets, "chat");
-    const vision = resolvePiModelConfig(secrets, "vision");
-    expect(chat.model.provider).toBe("deepseek");
-    expect(chat.model.id).toBe("deepseek-chat");
-    expect(chat.model.input).toEqual(["text"]);
-    expect(vision.model.id).toBe("deepseek-flash");
-    expect(vision.model.input).toEqual(["text", "image"]);
+    const chat = createDefaultVirtualModel("chat");
+    const vision = createDefaultVirtualModel("vision");
+    expect(chat.provider).toBe("llm-gateway");
+    expect(chat.id).toBe("gateway-chat");
+    expect(chat.input).toEqual(["text"]);
+    expect(vision.id).toBe("gateway-vision");
+    expect(vision.input).toEqual(["text", "image"]);
   });
 
   it("enforces maxToolRounds cap and terminates runaway tool loops", async () => {
-    const db = new InMemoryDatabase();
+    const { audit } = createTestAudit();
     const { streamFn } = createFakePiStreamFn((_, idx) => ({
       toolCalls: [
         {
@@ -45,11 +66,10 @@ describe("PiAgentRuntime (real pi-agent-core loop)", () => {
     }));
 
     const runtime = new PiAgentRuntime({
-      secretStore: new InMemorySecretStore(),
       streamFn,
-      audit: new InMemoryAuditRepository(db),
-      clock: new FakeClock(),
-      ids: new SequentialIdGenerator(),
+      audit,
+      clock: createTestClock(),
+      ids: createTestIds(),
     });
 
     let executedCount = 0;
@@ -81,7 +101,9 @@ describe("PiAgentRuntime (real pi-agent-core loop)", () => {
       ],
       maxToolRounds: 2,
       allergens: [],
-      onEvent: (e) => events.push(e),
+      onEvent: (e) => {
+        events.push(e);
+      },
     });
 
     expect(executedCount).toBe(2);
@@ -114,10 +136,7 @@ describe("PiAgentRuntime (real pi-agent-core loop)", () => {
       },
     ]);
 
-    const runtime = new PiAgentRuntime({
-      secretStore: new InMemorySecretStore(),
-      streamFn,
-    });
+    const runtime = new PiAgentRuntime({ streamFn });
 
     let executedCount = 0;
     const deltas: string[] = [];
@@ -159,8 +178,7 @@ describe("PiAgentRuntime (real pi-agent-core loop)", () => {
   });
 
   it("blocks allergen proposals in beforeToolCall before tool execute ever runs", async () => {
-    const db = new InMemoryDatabase();
-    const audit = new InMemoryAuditRepository(db);
+    const { audit, events } = createTestAudit();
     const { streamFn } = createFakePiStreamFn([
       {
         toolCalls: [
@@ -184,11 +202,10 @@ describe("PiAgentRuntime (real pi-agent-core loop)", () => {
     ]);
 
     const runtime = new PiAgentRuntime({
-      secretStore: new InMemorySecretStore(),
       streamFn,
       audit,
-      clock: new FakeClock(),
-      ids: new SequentialIdGenerator(),
+      clock: createTestClock(),
+      ids: createTestIds(),
     });
 
     let toolExecuted = false;
@@ -224,9 +241,7 @@ describe("PiAgentRuntime (real pi-agent-core loop)", () => {
     expect(toolExecuted).toBe(false);
     expect(result.createdPendingActions).toHaveLength(0);
     expect(result.allergenBlockedReasons).toHaveLength(1);
-    expect(
-      audit.listRecent(5).some((e) => e.eventType === "allergen.blocked"),
-    ).toBe(true);
+    expect(events.some((e) => e.eventType === "allergen.blocked")).toBe(true);
   });
 
   it("extracts JSON safely from fenced, prose-wrapped, missing-comma, or trailing-comma vision responses", () => {
@@ -244,7 +259,6 @@ describe("PiAgentRuntime (real pi-agent-core loop)", () => {
     const hangingStreamFn = () => createAssistantMessageEventStream();
 
     const runtime = new PiAgentRuntime({
-      secretStore: new InMemorySecretStore(),
       streamFn: hangingStreamFn,
       chatTimeoutMs: 40,
     });

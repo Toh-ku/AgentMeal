@@ -1,4 +1,4 @@
-import { normalizeContext } from "@earendil-works/pi-ai";
+import { normalizeContext, type Api, type Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
   ContextCompactionResultSchema,
@@ -8,12 +8,12 @@ import {
   type WorkingContext,
 } from "@agent-meal/protocol";
 import {
+  AppError,
   redactString,
   type ContextSummarizer,
-  type SecretStore,
 } from "@agent-meal/core";
 import {
-  resolvePiModelConfig,
+  createDefaultVirtualModel,
   resolveTimeoutMs,
   runSinglePiStream,
 } from "./model-factory.js";
@@ -22,7 +22,7 @@ import { extractJsonObject } from "./pi-vision-provider.js";
 export const DEFAULT_SUMMARIZER_TIMEOUT_MS = 25_000;
 export const DEFAULT_SUMMARIZER_MAX_TOKENS = 2_048;
 
-const SUMMARIZER_SYSTEM_PROMPT = [
+export const SUMMARIZER_SYSTEM_PROMPT = [
   "你是一名饮食决策对话的滚动上下文摘要压缩助手。",
   "请根据上一版摘要、当前工作记忆和待压缩的历史消息，提炼简洁、准确的结构化 JSON 摘要。",
   "必须仅输出严格合法的 JSON 对象（不要输出任何额外说明或 Markdown 以外的文字），格式如下：",
@@ -34,11 +34,12 @@ const SUMMARIZER_SYSTEM_PROMPT = [
 ].join("\n");
 
 export interface PiContextSummarizerOptions {
-  streamFn?: StreamFn;
+  streamFn: StreamFn;
+  model?: Model<Api>;
   timeoutMs?: number;
 }
 
-function buildSummarizerUserPrompt(input: {
+export function buildSummarizerUserPrompt(input: {
   previousSummary: ContextSummary | null;
   messagesToCompact: Message[];
   workingContext: WorkingContext;
@@ -85,16 +86,15 @@ function buildSummarizerUserPrompt(input: {
 
 export class PiContextSummarizer implements ContextSummarizer {
   private readonly timeoutMs: number;
+  private readonly model: Model<Api>;
 
-  constructor(
-    private readonly secretStore: SecretStore,
-    private readonly options: PiContextSummarizerOptions = {},
-  ) {
+  constructor(private readonly options: PiContextSummarizerOptions) {
     this.timeoutMs = resolveTimeoutMs(
       options.timeoutMs,
       process.env.AGENTMEAL_SUMMARIZER_TIMEOUT_MS,
       DEFAULT_SUMMARIZER_TIMEOUT_MS,
     );
+    this.model = options.model ?? createDefaultVirtualModel("chat");
   }
 
   async summarize(input: {
@@ -102,9 +102,13 @@ export class PiContextSummarizer implements ContextSummarizer {
     messagesToCompact: Message[];
     workingContext: WorkingContext;
   }): Promise<ContextCompactionResult> {
-    const { model, apiKey } = resolvePiModelConfig(this.secretStore, "chat");
-    if (!this.options.streamFn && !apiKey) {
-      throw new Error("未配置模型 API Key，跳过 LLM 摘要压缩");
+    if (!this.options.streamFn) {
+      throw new AppError({
+        code: "SERVICE_UNAVAILABLE",
+        message: "PiContextSummarizer 缺少注入的 StreamFn。",
+        statusCode: 503,
+        retryable: false,
+      });
     }
 
     const context = normalizeContext({
@@ -119,14 +123,14 @@ export class PiContextSummarizer implements ContextSummarizer {
     });
 
     const samplingParams =
-      model.api === "openai-completions"
+      this.model.api === "openai-completions"
         ? { response_format: { type: "json_object" } }
         : undefined;
 
     const rawText = await runSinglePiStream({
-      model,
+      model: this.model,
       context,
-      apiKey,
+      streamFn: this.options.streamFn,
       temperature: 0.1,
       maxTokens: DEFAULT_SUMMARIZER_MAX_TOKENS,
       samplingParams,
@@ -134,7 +138,6 @@ export class PiContextSummarizer implements ContextSummarizer {
       timeoutMessage: "上下文摘要压缩超时 (timeout)",
       failureMessage: "上下文摘要模型调用失败",
       emptyTextMessage: () => "上下文摘要模型返回空文本",
-      streamFn: this.options.streamFn,
     });
 
     const parsedJson = extractJsonObject(rawText);

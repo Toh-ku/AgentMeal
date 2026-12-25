@@ -25,7 +25,7 @@ M0–M2 已完成全部核心功能、安全红线、DeepSeek 真机联调、Web
 ## 当前状态
 
 - `main`（`ff75774`，PR #3）已合并 M0–M2 全部产出：22 个 Vitest 测试文件（55 条用例）与 2 条 Playwright 浏览器 E2E 全绿，4 个未决问题（`Q01–Q04`）全部 `Closed`。
-- [local-image-store.ts](../../packages/adapters/src/storage/local-image-store.ts) 已实现 `purgeImage(relativePath)`，数据库表 `receipt_images` 已有 `purged_at` 列，但核心服务、HTTP API 与 Web 设置页尚未接通原图统计与清理闭环。
+- `packages/adapters/src/storage/local-image-store.ts`（已于 v1.0.0 移除）已实现 `purgeImage(relativePath)`，数据库表 `receipt_images` 已有 `purged_at` 列，但核心服务、HTTP API 与 Web 设置页尚未接通原图统计与清理闭环。
 - [apps/server/src/app.ts](../../apps/server/src/app.ts) 当前的 `FileAndConsoleLogSink` 仅使用 `fs.appendFileSync`，尚未实现 10MB × 5 份轮转。
 - [README.md](../../README.md) 仍停留在 M0 阶段描述，缺少安装、构建、启动、`--lan` 模式、备份恢复与原图清理操作指南。
 
@@ -61,7 +61,7 @@ node scripts/typecheck-all.mjs
 ### Step 1: 打通小票原图统计与一键/策略隐私清理闭环
 
 1. 在 [packages/protocol/src/api.ts](../../packages/protocol/src/api.ts) 新增 `ReceiptStorageStatsSchema`（`{ unpurgedCount, unpurgedBytes, purgedCount }`）、`PurgeReceiptsInputSchema`（`{ olderThanDays?: number, includeFailed?: boolean }`）与 `PurgeReceiptsOutputSchema`（`{ purgedCount, freedBytes, remainingCount }`）。
-2. 扩展 `IntakeDraftRepository` 端口（[packages/core/src/ports/index.ts](../../packages/core/src/ports/index.ts)）、SQLite 实现（`packages/adapters/src/sqlite/`）与内存 Fake（[packages/fakes/src/index.ts](../../packages/fakes/src/index.ts)）：新增 `listReceiptImages()` 与 `markReceiptImagePurged(id, purgedAt)`，并同步更新 `packages/adapters/test/repository-contract.test.ts`。
+2. 扩展 `IntakeDraftRepository` 端口（[packages/core/src/ports/index.ts](../../packages/core/src/ports/index.ts)）、SQLite 实现（`packages/adapters/src/sqlite/`）与内存 Fake（`packages/fakes/src/index.ts`，已于 v1.0.0 移除）：新增 `listReceiptImages()` 与 `markReceiptImagePurged(id, purgedAt)`，并同步更新 `packages/adapters/test/repository-contract.test.ts`。
 3. 在 [IntakeService](../../packages/core/src/intake/intake-service.ts) 新增 `getReceiptStorageStats()` 与 `purgeReceiptImages(input)`：仅清理关联草稿已 `confirmed`（及可选 `failed` / `cancelled`）的原图，**绝不误删仍处于 `pending_review` 的草稿原图**；调用 `imageStore.purgeImage` 删除本地磁盘文件后更新 `purged_at` 并写入 `receipt_images.purged` 脱敏审计事件。
 4. 在 [apps/server/src/app.ts](../../apps/server/src/app.ts) 暴露 `GET /api/v1/privacy/receipts` 与 `POST /api/v1/privacy/receipts/purge`（受 `--lan` 鉴权中间件保护）；在 [apps/web/src/lib/api.ts](../../apps/web/src/lib/api.ts) 与 [ProfileSettingsView.tsx](../../apps/web/src/views/ProfileSettingsView.tsx) 增加「隐私与原图清理」卡片与一键清理按钮。
 5. 在 `tests/e2e/intake-draft.test.ts` 补充 `E2E-RECEIPT-PURGE` 端到端测试（验证未确认草稿原图受保护、已确认草稿原图文件被真实删除且重复清理幂等）。

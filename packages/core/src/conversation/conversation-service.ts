@@ -54,40 +54,42 @@ export class ConversationService {
     private readonly ids: IdGenerator,
   ) {}
 
-  createConversation(rawInput: CreateConversationInput = {}): {
+  async createConversation(rawInput: CreateConversationInput = {}): Promise<{
     conversation: Conversation;
     workingContext: WorkingContext;
-  } {
+  }> {
     const input = CreateConversationInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
     const id = this.ids.nextId("conv");
 
-    return this.tx.runInTransaction(() => {
-      const conversation = this.conversations.createConversation({
+    return this.tx.runInTransaction(async () => {
+      const conversation = await this.conversations.createConversation({
         id,
         title: input.title ? redactString(input.title) : DEFAULT_CONVERSATION_TITLE,
         archivedAt: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
-      const workingContext = this.conversations.saveWorkingContext(
+      const workingContext = await this.conversations.saveWorkingContext(
         createEmptyWorkingContext(id, nowIso),
       );
       return { conversation, workingContext };
     });
   }
 
-  listConversations(options: ListConversationsQuery = {}): Conversation[] {
+  async listConversations(
+    options: ListConversationsQuery = {},
+  ): Promise<Conversation[]> {
     const query = ListConversationsQuerySchema.parse(options);
     return this.conversations.listConversations(query);
   }
 
-  updateConversation(
+  async updateConversation(
     id: string,
     rawInput: UpdateConversationInput,
-  ): Conversation {
+  ): Promise<Conversation> {
     const input = UpdateConversationInputSchema.parse(rawInput);
-    const existing = this.conversations.findConversationById(id);
+    const existing = await this.conversations.findConversationById(id);
     if (!existing) {
       throw new AppError({
         code: "NOT_FOUND",
@@ -114,8 +116,8 @@ export class ConversationService {
     return this.conversations.updateConversation(updated);
   }
 
-  deleteConversation(id: string): void {
-    const deleted = this.conversations.deleteConversation(id);
+  async deleteConversation(id: string): Promise<void> {
+    const deleted = await this.conversations.deleteConversation(id);
     if (!deleted) {
       throw new AppError({
         code: "NOT_FOUND",
@@ -125,14 +127,14 @@ export class ConversationService {
     }
   }
 
-  getConversationDetail(id: string): {
+  async getConversationDetail(id: string): Promise<{
     conversation: Conversation;
     messages: Message[];
     workingContext: WorkingContext;
     latestSummary: ContextSummary | null;
     pendingActions: PendingAction[];
-  } {
-    const conversation = this.conversations.findConversationById(id);
+  }> {
+    const conversation = await this.conversations.findConversationById(id);
     if (!conversation) {
       throw new AppError({
         code: "NOT_FOUND",
@@ -142,21 +144,27 @@ export class ConversationService {
     }
     const nowIso = this.clock.now().toISOString();
     const workingContext =
-      this.conversations.getWorkingContext(id) ??
-      this.conversations.saveWorkingContext(
+      (await this.conversations.getWorkingContext(id)) ??
+      (await this.conversations.saveWorkingContext(
         createEmptyWorkingContext(id, nowIso),
-      );
+      ));
+    const [messages, latestSummary, pendingActions] = await Promise.all([
+      this.conversations.listMessages(id),
+      this.conversations.getLatestContextSummary(id),
+      this.pendingActions.listByConversation(id),
+    ]);
     return {
       conversation,
-      messages: this.conversations.listMessages(id),
+      messages,
       workingContext,
-      latestSummary: this.conversations.getLatestContextSummary(id),
-      pendingActions: this.pendingActions.listByConversation(id),
+      latestSummary,
+      pendingActions,
     };
   }
 
-  getWorkingContext(conversationId: string): WorkingContext {
-    const conversation = this.conversations.findConversationById(conversationId);
+  async getWorkingContext(conversationId: string): Promise<WorkingContext> {
+    const conversation =
+      await this.conversations.findConversationById(conversationId);
     if (!conversation) {
       throw new AppError({
         code: "NOT_FOUND",
@@ -165,19 +173,22 @@ export class ConversationService {
       });
     }
     return (
-      this.conversations.getWorkingContext(conversationId) ??
-      this.conversations.saveWorkingContext(
-        createEmptyWorkingContext(conversationId, this.clock.now().toISOString()),
-      )
+      (await this.conversations.getWorkingContext(conversationId)) ??
+      (await this.conversations.saveWorkingContext(
+        createEmptyWorkingContext(
+          conversationId,
+          this.clock.now().toISOString(),
+        ),
+      ))
     );
   }
 
-  patchWorkingContext(
+  async patchWorkingContext(
     conversationId: string,
     rawPatch: PatchWorkingContextInput,
-  ): WorkingContext {
+  ): Promise<WorkingContext> {
     const patch = PatchWorkingContextInputSchema.parse(rawPatch);
-    const existing = this.getWorkingContext(conversationId);
+    const existing = await this.getWorkingContext(conversationId);
     const nowIso = this.clock.now().toISOString();
 
     if (patch.clearAll) {

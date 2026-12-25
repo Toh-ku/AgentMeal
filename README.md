@@ -4,23 +4,23 @@
 
 **拍小票管库存，聊两句定三餐——懂你冰箱和口味的饮食决策 Agent。**
 
-[![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-339933)](package.json) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)](package.json) [![SQLite](https://img.shields.io/badge/storage-node%3Asqlite-003b57)](docs/spec/02-architecture.md) [![PWA](https://img.shields.io/badge/client-Web%20%2F%20PWA-111)](docs/spec/02-architecture.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
-[![Version: v0.5.5](https://img.shields.io/badge/version-v0.5.5-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Model: DeepSeek](https://img.shields.io/badge/model-DeepSeek-444)](docs/spec/02-architecture.md)
+[![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-339933)](package.json) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)](package.json) [![PostgreSQL 16 + RLS](https://img.shields.io/badge/storage-PostgreSQL%2016%20%2B%20RLS-336791)](docs/spec/08-database-schema.md) [![MinIO + Kafka + Redis](https://img.shields.io/badge/infra-MinIO%20%7C%20Kafka%20%7C%20Redis-222)](docs/spec/02-architecture.md) [![PWA](https://img.shields.io/badge/client-Web%20%2F%20PWA-111)](docs/spec/02-architecture.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
+[![Version: v1.0.0](https://img.shields.io/badge/version-v1.0.0-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Deploy: Docker & Kustomize](https://img.shields.io/badge/deploy-Docker%20%26%20K8s%20Kustomize-326ce5)](docs/spec/02-architecture.md)
 <img src="assets/agentmeal-promo-loop.gif" alt="AgentMeal 30s Demo" width="100%">
 
-[一个例子](#一个例子) · [能做什么](#能做什么) · [模型与配额](#模型与配额) · [开始使用](#开始使用) · [文档](#文档)
+[一个例子](#一个例子) · [能做什么](#能做什么) · [云原生架构](#云原生架构) · [快速启动](#快速启动) · [文档](#文档)
 
 </div>
 
-> **状态：** `v0.5.5`（M0–M11 及后续体验优化已完成，自托管可用）
+> **状态：** `v1.0.0`（已完成 M12 云原生无状态分布式架构迁移，支持 Docker Compose 多副本与 Kubernetes Kustomize + HPA 部署）
 
-AgentMeal 是一个可部署在个人服务器上的自托管食材管理与饮食决策 Agent。亲友打开手机或电脑浏览器，凭邀请码注册登录即可使用，无需在本地安装任何环境。
+AgentMeal 是一个云原生分布式食材管理与饮食决策 Agent 应用。亲友打开手机或电脑浏览器，凭邀请码注册登录即可使用，无需在本地安装任何环境。
 
-买菜回来拍一张小票或订单截图，确认一下就入库；想吃饭时聊两句，它先查你冰箱里实际有什么、哪些快过期、最近吃过什么、家里有什么厨具和过敏原，再给你出主意。扣库存、记餐史、改画像之前，都会先弹卡片问你。
+买菜回来拍一张小票或订单截图，浏览器预压缩并直传对象存储，实时看到识别进度条后确认入库；想吃饭时聊两句，独立 Agent Worker 先查你冰箱里实际有什么、哪些快过期、最近吃过什么、家里有什么厨具和过敏原，再给你出主意。扣库存、记餐史、改画像之前，都会先弹卡片问你。
 
 ## 一个例子
 
-1. 买完菜，你把超市小票或买菜 App 订单截图发给它；识别成一张待核对草稿，勾掉不需要的塑料袋，点「确认入库」。
+1. 买完菜，你把超市小票或买菜 App 订单截图发给它；图片直传 MinIO 并由异步管线识别成一张待核对草稿，勾掉不需要的塑料袋，点「确认入库」。
 2. 晚上打开对话问：「今晚只有 20 分钟，不想吃辣，吃什么？」
 3. Agent 自动查出快过期的番茄和鸡蛋、最近三天没吃过面食，结合你的过敏原与厨具，推荐「番茄鸡蛋打卤面」，并在对话里贴出一张「就做这道菜」确认卡片。
 4. 你微调一下用量、点一次确认：餐史记下这一顿，对应库存也在同一事务里准确扣掉；以后再聊，它自然避开刚吃过的菜。
@@ -29,166 +29,124 @@ AgentMeal 是一个可部署在个人服务器上的自托管食材管理与饮�
 
 ### 拍小票、聊两句，库存随时对得上
 
-- **拍照/截图草稿入库（支持预压缩与超长小票多图合并）。** 上传超市小票或生鲜 App 订单截图，手机端自动本地预压缩提速，超长小票可一次多选或逐张续拍最多 4 张合并去重识别为同一份草稿；你勾一勾、改一改再入库，按采购批次独立记录，方便优先消耗临期食材。
+- **预签名直传与异步小票管线（支持预压缩与最多 4 图合并）。** 手机端自动本地预压缩提速，浏览器直接 `PUT` 上传至同域 `/s3/`（MinIO 对象存储，大二进制流不穿透 Core API），后台 `worker-receipt` 运行三段式 10 算子管线并经 SSE 实时回传算子进度，生成待核对草稿后确认按批次（FEFO）入库。
 - **没小票也能直接说。** 对话里随口说「刚买了两斤排骨放冷冻」或「半盒牛奶坏了扔了」，Agent 会生成待确认的加菜/盘点卡片，点一下就落库。
 - **库存页一键快核销。** 冰箱里顺手用掉或扔掉的食材，在库存页直接点 `-1`、「用完」或「扔了」，5 秒内随时可撤销。
 - **采购待买清单与小票自动核销。** 支持从缺货/低库存食材一键加入「待买清单」，或在对话中由 Agent 生成加购待确认卡片（同受过敏原拦截）；买菜回来拍小票确认入库时，同一次数据库事务自动按名称归一化划掉已买清单项（支持一键恢复待买）。
-- **临期食材可选 Webhook 轻提醒。** 设置页支持按需配置飞书、企业微信、Bark、ntfy 或通用 JSON Webhook，仅在存在临期食材时每日主动提醒 1 次（零后台模型消耗，URL/Secret 静态隔离加密存储并启用严格出站 SSRF 防护）。
-- **原图隐私可控。** 设置页支持一键物理清理已确认小票的原图文件，也可按留存天数自动清理，已入库的食材与审计记录完整保留。
+- **临期食材可选 Webhook 轻提醒。** 设置页支持按需配置飞书、企业微信、Bark、ntfy 或通用 JSON Webhook，由 `apps/cron reminders-sweep` + `outbox_events` + `apps/worker-async` 在存在临期食材时每日主动提醒 1 次（零后台模型消耗，URL/Secret 经 `AES-256-GCM` 密文存储并启用严格出站 SSRF 防护）。
+- **原图隐私可控。** 设置页支持一键清理 MinIO 已确认原图，也可按留存天数与 24 小时宽限期自动清理孤儿对象，已入库的食材与审计记录完整保留。
 
 ### 懂你冰箱和口味的饮食 Agent
 
 - **首次使用 3 步引导。** 新用户首次登录自动展示非阻塞新手引导，30 秒快速配置过敏原红线、忌口、用餐人数、厨具与常备调料，完成可直接拍小票或开始对话（支持随时跳过与在设置页重看）。
-- **基于真实状态推荐。** Agent 通过工具查证你的真实库存、临期食材、近几日餐史与常备调料，不凭空编造家里没有的材料；缺配料会明确标出「需额外准备或可替代」。
-- **四层上下文记忆。** 跨会话记住你的过敏原、忌口、口味、厨具与用餐人数；单次对话里实时维护当餐约束标签（比如「15 分钟」「不要辣」「已拒绝某道菜」），点标签可随时移除；长对话自动触发 LLM 滚动摘要压缩，聊久了也不丢约束。
-- **采纳一步闭环。** 决定吃某道菜时，不必分别点「记餐史」和「扣库存」；单张 `meal_adopt` 复合卡片在同一数据库事务里一次完成，多张待确认卡片也支持批量确认。
+- **基于真实状态推荐。** Agent 通过 Tool 查证你的真实库存、临期食材、近几日餐史与常备调料，不凭空编造家里没有的材料；缺配料会明确标出「需额外准备或可替代」。
+- **四层上下文记忆 + Outbox 异步压缩。** 跨会话记住你的过敏原、忌口、口味、厨具与用餐人数；单次对话里实时维护当餐约束标签（可随时点击移除）；长对话通过事务 `outbox_events` 委托 `worker-async` 异步滚动压缩（系统承担压缩开销，不扣用户额度），并受乐观锁保护防并发覆盖。
+- **跨副本断线续流与采纳一步闭环。** 对话推理与客户端连接解耦，哪怕正在请求的 API 副本重启，客户端也能无缝切换另一副本按 `afterSeq` 续接流式输出；采纳菜品时生成单张 `meal_adopt` 复合卡片，在单次 PostgreSQL 事务内原子写入餐史与扣减库存。
 
 ### 先问你再动数据，过敏原硬拦截
 
-- **写前确认门禁。** 外部模型输出一律视为不可信数据。小票识别先落为「入库草稿」，Agent 发起的库存增减、盘点、餐史记录、采纳扣减与长期画像修改全部先落为「待确认动作卡片」，未经你点击确认绝不静默写入。
-- **过敏原确定性拦截。** 后端核心层对用户画像中的已知过敏原做代码级硬校验，哪怕模型出错生成了含过敏原的提案也会直接拦截；回复文本层同时具备否定语境消歧（「已为您避开花生油」不误报，正向推荐含过敏原则追加安全警告）。
-- **生产级并发与数据保护。** 内置同会话并发锁、上游超时控制、SSE 保活、异常自动回滚共享配额、强制 `AES-256-GCM` 密文密钥入库（含 AAD 防跨户篡改与主密钥轮换）、单用户原图配额与 24 小时宽限期孤儿清理。
+- **写前确认门禁。** 外部模型输出一律视为不可信数据。小票识别先落为「入库草稿」，Agent 发起的库存增减、盘点、餐史记录、采纳扣减、加购与长期画像修改全部先落为 `PendingAction` 卡片，未经点击确认绝不静默写入。
+- **过敏原确定性拦截。** 核心层对已知过敏原做代码级零豁免拦截，回复文本层同时具备分句级否定语境消歧，并在小票草稿阶段提前标红预警。
+- **PostgreSQL `FORCE RLS` 双角色强隔离 + 账号 Token 额度账本。** 全部 17 张租户表启用行级安全策略，`agentmeal_tenant` 角色仅能读写当前 `SET LOCAL app.current_user_id` 对应行；平台通过 `llm-gateway` 统一托管多厂商模型池与熔断降级，用户按注册获赠的 Token Credits（预冻结 + 按真实用量结算 + 失败/取消/缓存命中全额退还）开箱即用。
 
-### 一台服务器，亲友免部署共用
+## 云原生架构
 
-- **单一 SQLite 库 + 复合外键多租户隔离。** 全站统一落盘在单一 `<DATA_DIR>/agentmeal.db`（共 23 张表：控制面 5 表 + `user_id` 租户业务 15 表 + 密文凭据 2 表 + 迁移元表 1 表）与扁平 `<DATA_DIR>/receipts/<yyyy-mm>/` 目录，通过作用域仓储与 SQLite 复合外键从结构层杜绝跨账号串户。
-- **邀请码准入 + 管理员统一托管模型。** 管理员在 Web 后台统一配置共享模型 Key、一键生成注册链接（`?invite=INV-...`），随时查看全站与单用户磁盘占用、调整单人每日配额或即时禁用账号；亲友无需懂 API Key，凭邀请码注册登录即可直接使用。
-- **手机像 App 一样打开。** 响应式移动端优先设计，接入自有域名与 Cloudflare Tunnel 后，iOS / Android 浏览器「添加到主屏幕」即可全屏使用。
-
-## 模型与配额
-
-| 角色 | 默认模型 | 说明 |
+| 服务 / 组件 | 职责 | 交付形态 |
 | --- | --- | --- |
-| 对话与 Tool Calling | DeepSeek `deepseek-chat` | 通过 Pi SDK（`pi-agent-core` + `pi-ai`）驱动，支持多厂商 OpenAI / Anthropic 兼容接口 |
-| 小票与订单截图识别 | DeepSeek `deepseek-flash` | 独立配置视觉模型，结构化输出 JSON 并经 Zod 严格校验 |
-| 额度模式 | 管理员统一共享模型 + 每日配额 | 管理员在后台统一配置共享模型 Key；普通用户免填且无需了解 API Key，凭每日对话与视觉配额开箱即用，超限时可联系管理员调整配额 |
+| `apps/server` | 无状态 Core API（鉴权、Redis 限流/幂等、MinIO 预签名、Credit 预冻结、SSE 订阅） | 多副本 `Deployment` + `HPA` |
+| `apps/llm-gateway` | 无状态 LLM 网关（多厂商池、滑动窗口熔断降级、Token 限流、`llm_usage_ledger`） | 多副本 `Deployment` + `HPA` |
+| `apps/worker-agent` | 消费 Kafka `conversation.commands`，执行 Pi SDK Agent Loop 与实时发布有序流帧 | 消费者组 `Deployment` + `HPA` |
+| `apps/worker-receipt` | 消费 Kafka `receipt.jobs`，零信任魔数校验、运行 `ReceiptPipeline` 与结算视觉额度 | 消费者组 `Deployment` + `HPA` |
+| `apps/worker-async` | Relay PG `outbox_events` 至 Kafka `outbox.events`，异步上下文压缩与 Webhook 投递 | 无状态中继 `Deployment` |
+| `apps/cron` | 定时 CLI：`reminders-sweep`、`cleanup-expired`、`cleanup-orphan-objects` | K8s `CronJob`（Redis 锁防重入） |
+| `apps/web` + Nginx/Ingress | 响应式 SPA/PWA、负载均衡、SSE 禁用缓冲（`proxy_buffering off`）与 `/s3/` 同域反代 | 静态镜像 + Ingress |
 
-普通用户对管理员共享 Key 零可见性；日志与接口响应全部经过统一脱敏处理。
+底层基础设施：**PostgreSQL 16（`pgvector` + `FORCE RLS`）** · **Redis 7（锁/限流/幂等/PubSub/Run缓冲）** · **Kafka 3.9（KRaft 无 Zookeeper）** · **MinIO（S3 兼容对象存储）**。
 
-## 开始使用
+## 快速启动
 
-### 方式一：Docker 一键部署（推荐）
+### 方式一：Docker Compose 一键启动完整多副本分布式栈（推荐）
 
 ```bash
 cp .env.example .env
+# 在 .env 中填入：
+# - AGENTMEAL_SECRETS_MASTER_KEY（64 位 Hex）
+# - LLM_GATEWAY_INTERNAL_TOKEN（内部网关令牌）
+# - LLM_GATEWAY_PROVIDERS_JSON（上游模型厂商池 JSON）
 docker compose up -d --build
 ```
 
-默认仅映射宿主机回环 `http://127.0.0.1:3000`（数据持久化在 `agentmeal_data` 卷的 `/data` 目录，内置健康检查与优雅停机）。若已在 `.env` 填入 `CLOUDFLARE_TUNNEL_TOKEN` 并将 `AGENTMEAL_TRUST_PROXY=1`，可直接一行连同 Cloudflare Tunnel 一并启动：
+启动后访问 `http://127.0.0.1:8080`（Nginx 统一入口，前端 + 负载均衡 `api-1`/`api-2` + `/s3/` MinIO 同域直传反代）。首次打开页面创建首位管理员账号，登录后可在「管理后台」检查 `LLM Gateway` 就绪状态、签发邀请码与调整用户 Token 额度。
+
+### 方式二：本地开发与测试仅启动四大基础设施容器
 
 ```bash
-docker compose --profile tunnel up -d --build
-```
+# 1. 拉起 PG16(pgvector)、Redis、Kafka KRaft、MinIO 与 Nginx /s3/ 反代
+docker compose -f docker-compose.infra.yml up -d
 
-### 方式二：Node.js 本地直接启动
-
-```bash
+# 2. 安装依赖、执行静态检查、纯单测、容器集成与分布式 E2E
 pnpm install
-pnpm start
+pnpm check:docs
+pnpm check:deps
+pnpm typecheck
+pnpm eval:receipt-pipeline
+pnpm test
+
+# 3. 构建前端并运行多副本 Playwright 浏览器 E2E
+pnpm build
+pnpm test:e2e:web
+
+# 或直接针对 docker compose up -d 全栈执行 Playwright E2E：
+# AGENTMEAL_E2E_BASE_URL=http://127.0.0.1:8080 pnpm test:e2e:web
 ```
 
-`pnpm start` 会在缺失时自动构建前端静态资源，随后单进程监听本机回环 `http://127.0.0.1:3000`。
+### 方式三：Kubernetes Kustomize + HPA 部署
 
-首次打开页面会引导你创建首位管理员账号；登录后进入「管理后台」填入共享模型 API Key 并生成邀请码，把注册链接发给亲友即可开始使用。
+```bash
+# 校验本地与生产 Kustomize 清单渲染
+kubectl kustomize k8s/overlays/local
+kubectl kustomize k8s/overlays/prod
+
+# 部署至本地 kind / k3d / Docker Desktop Kubernetes 集群
+kubectl apply -k k8s/overlays/local
+kubectl get pods,svc,ingress,cronjob,hpa
+```
 
 <details>
-<summary>生产部署（Cloudflare Tunnel / systemd）、环境变量、备份与开发命令</summary>
+<summary>常用运维、密钥轮换与验证命令</summary>
 
-### 生产环境变量
+### 常用环境变量
 
-| 环境变量 | 是否必填 | 说明 |
-| --- | --- | --- |
-| `PORT` | 可选 | 监听端口，默认 `3000`（裸机默认仅绑定 `127.0.0.1`；Docker 容器内通过 `HOST=0.0.0.0` 配合宿主机 `127.0.0.1:3000:3000` 端口映射） |
-| `HOST` | 可选 | 进程绑定地址，默认 `127.0.0.1`（容器镜像内置设为 `0.0.0.0`；仅接受本地回环或通配地址白名单） |
-| `AGENTMEAL_DATA_DIR` | 可选 | 数据根目录，默认 `~/.agent-meal`（建议指向独立持久化目录） |
-| `AGENTMEAL_TRUST_PROXY` | 接入 Tunnel 必填 | 设为 `1`，识别 `X-Forwarded-Proto: https`（下发 `Secure` Cookie）与 `CF-Connecting-IP`（防爆破限流） |
-| `AGENTMEAL_ADMIN_USERNAME` / `AGENTMEAL_ADMIN_PASSWORD` | 可选 | 首次启动自动创建首位管理员（密码 >= 8 位）；留空则由首次网页表单初始化 |
-| `AGENTMEAL_MODEL_API_KEY` | 可选 | 管理员共享模型 Key 初始回退值；也可登录后在「管理后台」直接保存 |
-| `AGENTMEAL_TIMEZONE` | 可选 | 每日共享配额切日时区（IANA），默认 `Asia/Shanghai` |
-| `AGENTMEAL_CHAT_TIMEOUT_MS` | 可选 | 对话单回合上游硬超时（毫秒），默认 `90000` |
-| `AGENTMEAL_VISION_TIMEOUT_MS` | 可选 | 视觉识别上游硬超时（毫秒），默认 `60000` |
-| `AGENTMEAL_SUMMARIZER_TIMEOUT_MS` | 可选 | LLM 滚动摘要硬超时（毫秒），默认 `25000`（超时自动降级确定性摘要） |
-| `AGENTMEAL_SECRETS_MASTER_KEY` | 保存凭据必填 | 32 字节（64 位 Hex 或 Base64）静态加密主密钥；保存管理员模型 Key 或用户 Webhook 凭据时强制启用 `AES-256-GCM` 加密落库，缺失则安全拒绝写入（可用 `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` 生成） |
-| `AGENTMEAL_SECRETS_PREVIOUS_MASTER_KEYS` | 轮换期可选 | 主密钥轮换窗口期使用的逗号分隔历史主密钥列表，运行 `pnpm secrets:rotate` 后可安全移除 |
-| `AGENTMEAL_RECEIPT_RETENTION_DAYS` | 可选 | 小票原图自动留存天数（如 `30`）；启用后仅清理超期的已确认/已取消原图，绝不删待核对与失败原图 |
-| `AGENTMEAL_MAX_USER_RECEIPT_BYTES` | 可选 | 单用户未清理小票原图体积配额上限（字节），默认 `209715200`（`200MB`） |
-| `AGENTMEAL_AUDIT_RETENTION_DAYS` | 可选 | 审计事件与历史配额表保留天数，默认 `180` 天（设为 `0` 表示永久保留） |
+| 环境变量 | 说明 |
+| --- | --- |
+| `DATABASE_SYSTEM_URL` / `DATABASE_TENANT_URL` | PostgreSQL 双角色连接串（`agentmeal_system` 与 `agentmeal_tenant`） |
+| `REDIS_URL` | Redis 连接串（默认 `redis://localhost:6379`） |
+| `KAFKA_BROKERS` | Kafka KRaft Broker 列表（默认 `localhost:9094`） |
+| `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | MinIO 服务端地址、浏览器同域直传入口（如 `http://127.0.0.1:8080/s3`）与凭据 |
+| `LLM_GATEWAY_URL` / `LLM_GATEWAY_INTERNAL_TOKEN` / `LLM_GATEWAY_PROVIDERS_JSON` | 无状态网关地址、内部鉴权令牌与多厂商 JSON 配置池 |
+| `AGENTMEAL_SECRETS_MASTER_KEY` / `AGENTMEAL_SECRETS_PREVIOUS_MASTER_KEYS` | 32 字节（64 位 Hex/Base64）`AES-256-GCM` 主密钥及轮换期历史主密钥 |
+| `AGENTMEAL_INITIAL_CREDITS` | 新用户注册默认获赠 Token Credits（默认 `10000`） |
+| `AGENTMEAL_MAX_USER_RECEIPT_BYTES` / `AGENTMEAL_RECEIPT_RETENTION_DAYS` | 单用户未清理原图上限（默认 `200MB`）与自动清理留存天数 |
+| `AGENTMEAL_AUDIT_RETENTION_DAYS` / `RECEIPT_JOB_STALE_TIMEOUT_MS` | 审计留存天数（默认 `180`）与僵死识图任务超时回收阈值（默认 `5m`） |
 
-### 通过 Cloudflare Tunnel 接入公网域名
-
-1. 在 Cloudflare Zero Trust 创建 Tunnel 并在服务器上运行 `cloudflared`。
-2. 在 **Public Hostname** 中添加路由：Hostname 填自有域名（如 `meal.yourdomain.com`），Service 指向 `http://127.0.0.1:3000`。
-3. 配合 `AGENTMEAL_TRUST_PROXY=1` 启动服务。Linux `systemd` 常驻示例（`/etc/systemd/system/agentmeal.service`）：
-
-```ini
-[Unit]
-Description=AgentMeal Multi-User Server
-After=network.target
-
-[Service]
-Type=simple
-WorkingDirectory=/opt/AgentMeal
-Environment=PORT=3000
-Environment=AGENTMEAL_DATA_DIR=/var/lib/agentmeal
-Environment=AGENTMEAL_TRUST_PROXY=1
-ExecStart=/usr/bin/node /opt/AgentMeal/scripts/start-local.mjs
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### 数据目录与零停机热备 / 恢复
-
-数据默认存放在 `~/.agent-meal`（可用 `AGENTMEAL_DATA_DIR` 指定）：
-
-- `<DATA_DIR>/agentmeal.db`：全站唯一 SQLite 数据库（共 23 张表：含控制面 5 表、按 `user_id` 隔离的 15 张业务表、`AES-256-GCM` 密文存储的 `system_secrets` / `user_secrets` 与迁移元表 `schema_migrations`）。
-- `<DATA_DIR>/receipts/<yyyy-mm>/<id>.<ext>`：扁平化小票原图存储目录。
-- `<DATA_DIR>/logs/server.log*`：脱敏 JSONL 运行日志（10MB × 5 份轮转）。
-- `<DATA_DIR>/backups/<YYYYMMDDTHHMMSSZ>/`：一致性热备目录（默认按 `--keep-last 7` 自动轮转旧备份）。
-
-> **安全提醒：** 备份包中的 `agentmeal.db` 含密文凭据表，但不包含 `AGENTMEAL_SECRETS_MASTER_KEY`。请将主密钥与备份包分开安全保管，否则无法在新环境解密已保存的模型 Key 与 Webhook 凭据。
-
-在线热备、离线恢复、主密钥轮换与 v0.4 遗留数据清理均提供内置脚本（请勿在运行期间直接 `cp` 活跃 `.db` 文件）：
-
-```bash
-# 1. 零停机一致热备（单次 VACUUM INTO + 原图归档 + SHA-256 清单 + 默认保留最近 7 份）
-pnpm backup
-# 跳过原图或自定义目录 / 保留份数：
-node scripts/backup-data.mjs --data-dir /var/lib/agentmeal --keep-last 7 --without-receipts
-# Docker 容器内零停机热备示例：
-docker compose exec agentmeal node scripts/backup-data.mjs --data-dir /data
-
-# 2. 停服校验恢复（恢复前先验 manifest + DB integrity_check + 全量原图 SHA-256，覆盖前自动生成 .pre-restore-* 回退目录）
-pnpm restore -- --from /var/lib/agentmeal/backups/20261213T120000Z --data-dir /var/lib/agentmeal --force
-
-# 3. 主密钥轮换（先设置新 AGENTMEAL_SECRETS_MASTER_KEY 与旧 AGENTMEAL_SECRETS_PREVIOUS_MASTER_KEYS）
-pnpm secrets:rotate -- --data-dir /var/lib/agentmeal
-```
-
-### 开发与验证命令
+### 密钥轮换与全量验收命令
 
 | 命令 | 说明 |
 | --- | --- |
-| `pnpm dev:server` / `pnpm dev:web` | 前后端分离开发热重载（Vite 自动将 `/api` 代理至 `127.0.0.1:3000`） |
-| `pnpm build` | 生产构建前端静态资源与 PWA 清单至 `apps/web/dist` |
-| `pnpm start` | 一键构建（如未构建）并单进程启动（支持 `--rebuild` 强制重编） |
-| `pnpm backup` | 零停机单库 WAL 一致性热备（含原图与 `--keep-last` 轮转） |
-| `pnpm restore` | 停服校验并原子恢复热备包（支持前置 SHA-256 校验与安全回退副本） |
-| `pnpm secrets:rotate` | 将密文凭据表事务重加密至最新主密钥 |
+| `pnpm secrets:rotate` | 将 PostgreSQL `system_secrets` / `user_secrets` 事务重加密至最新主密钥 |
 | `pnpm check:docs` | 校验 ADR/计划索引、E2E 路径、文档相对链接与 `.github/` 治理文件 |
-| `pnpm check:deps` | 校验 Monorepo 分层与适配器依赖边界 |
-| `pnpm typecheck` | 全工作区严格 TypeScript 类型检查 |
-| `pnpm test` | 运行全部单元、契约与后端/离线夹具 E2E 测试（Vitest） |
-| `pnpm test:e2e:web` | 运行 Playwright 浏览器自动化 E2E 测试 |
-| `pnpm verify:all` | 串行执行文档治理、依赖检查、类型检查、Vitest、前端构建与 Playwright E2E |
+| `pnpm check:deps` | 校验 Monorepo 包与各服务/Worker 边界（禁止 `@agent-meal/fakes` 与跨层依赖） |
+| `pnpm typecheck` | 全工作区严格 TypeScript 类型检查（含全部 `apps/*`、`packages/*` 与测试集） |
+| `pnpm eval:receipt-pipeline` | 运行 ≥ 25 组脱敏黄金小票评测集并强制校验质量门禁 |
+| `pnpm test` | 运行纯函数单测、PG/MinIO/Redis/Kafka 容器集成测试与分布式多副本 E2E |
+| `pnpm test:e2e:web` | 运行 Playwright 浏览器端到端 E2E 测试 |
+| `pnpm verify:all` | 串行执行 `check`（文档、依赖、类型、Vitest）、`build` 与 Playwright E2E |
 
 </details>
 
 ## 文档
 
-[基线 (0.5.5)](docs/spec/00-baseline.md) · [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [安全](docs/spec/03-security.md) · [交付与验收](docs/spec/04-delivery.md) · [Agent 与上下文](docs/spec/05-agent-context.md) · [Webhook 推送](docs/spec/06-webhook-reminders.md) · [VLM 小票识别](docs/spec/07-vlm-receipt-intake.md) · [数据库结构](docs/spec/08-database-schema.md) · [术语表](docs/spec/glossary.md) · [ADR](docs/adr/README.md) · [实施计划](docs/plans/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
+[基线 (1.0.0)](docs/spec/00-baseline.md) · [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [安全](docs/spec/03-security.md) · [交付与验收](docs/spec/04-delivery.md) · [Agent 与上下文](docs/spec/05-agent-context.md) · [Webhook 推送](docs/spec/06-webhook-reminders.md) · [VLM 小票识别](docs/spec/07-vlm-receipt-intake.md) · [数据库结构](docs/spec/08-database-schema.md) · [术语表](docs/spec/glossary.md) · [ADR](docs/adr/README.md) · [实施计划](docs/plans/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
 
 ## 许可证
 

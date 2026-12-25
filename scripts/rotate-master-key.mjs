@@ -1,37 +1,42 @@
 #!/usr/bin/env node
 /**
  * Re-encrypts all AES-256-GCM rows in `system_secrets` and `user_secrets`
- * inside `<DATA_DIR>/agentmeal.db` using the current `AGENTMEAL_SECRETS_MASTER_KEY`.
+ * inside PostgreSQL using the current `AGENTMEAL_SECRETS_MASTER_KEY`.
  *
  * Usage:
+ *   DATABASE_SYSTEM_URL=postgresql://agentmeal_system:agentmeal_system_dev@localhost:5432/agentmeal \
  *   AGENTMEAL_SECRETS_MASTER_KEY=<NEW_KEY> \
  *   AGENTMEAL_SECRETS_PREVIOUS_MASTER_KEYS=<OLD_KEY> \
- *   node scripts/rotate-master-key.mjs [--data-dir <dir>]
+ *   node scripts/rotate-master-key.mjs [--database-url <url>]
  */
 import crypto from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
+
+const requireFromAdapters = createRequire(
+  new URL("../packages/adapters/package.json", import.meta.url),
+);
+const { Pool } = requireFromAdapters("pg");
 
 const SECRET_ENVELOPE_FORMAT = "v1:aes-256-gcm";
 
 function parseArgs(argv) {
-  let dataDir =
-    process.env.AGENTMEAL_DATA_DIR || path.join(os.homedir(), ".agent-meal");
+  let databaseUrl =
+    process.env.DATABASE_SYSTEM_URL ||
+    process.env.DATABASE_URL ||
+    "postgresql://agentmeal_system:agentmeal_system_dev@localhost:5432/agentmeal";
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--data-dir" && argv[i + 1]) {
-      dataDir = argv[i + 1];
+    if (arg === "--database-url" && argv[i + 1]) {
+      databaseUrl = argv[i + 1];
       i += 1;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: node scripts/rotate-master-key.mjs [--data-dir <dir>]",
+        "Usage: node scripts/rotate-master-key.mjs [--database-url <postgres-url>]",
       );
       process.exit(0);
     }
   }
-  return { dataDir: path.resolve(dataDir) };
+  return { databaseUrl };
 }
 
 function parseMasterKey(raw, label) {
@@ -115,8 +120,8 @@ function decryptEnvelope(ring, row, aad) {
   );
 }
 
-function main() {
-  const { dataDir } = parseArgs(process.argv.slice(2));
+async function main() {
+  const { databaseUrl } = parseArgs(process.argv.slice(2));
   const currentBuf = parseMasterKey(
     process.env.AGENTMEAL_SECRETS_MASTER_KEY,
     "AGENTMEAL_SECRETS_MASTER_KEY",
@@ -141,33 +146,22 @@ function main() {
   }
   const ring = [...byId.values()];
 
-  const dbPath = path.join(dataDir, "agentmeal.db");
-  if (!fs.existsSync(dbPath)) {
-    throw new Error(`未找到数据库文件：${dbPath}`);
-  }
+  const pool = new Pool({ connectionString: databaseUrl });
+  const client = await pool.connect();
 
-  const db = new DatabaseSync(dbPath);
   try {
-    db.exec("PRAGMA busy_timeout = 5000;");
-    db.exec("PRAGMA foreign_keys = ON;");
-
     const nowIso = new Date().toISOString();
     let rotatedSystem = 0;
     let rotatedUsers = 0;
     let skippedSystem = 0;
     let skippedUsers = 0;
 
-    db.exec("BEGIN IMMEDIATE");
+    await client.query("BEGIN");
     try {
-      const systemRows = db
-        .prepare("SELECT id, key_id, format, iv, tag, ciphertext FROM system_secrets")
-        .all();
-      const updateSystem = db.prepare(
-        `UPDATE system_secrets
-         SET key_id = ?, format = ?, iv = ?, tag = ?, ciphertext = ?, updated_at = ?
-         WHERE id = ?`,
+      const systemRes = await client.query(
+        "SELECT id, key_id, format, iv, tag, ciphertext FROM system_secrets FOR UPDATE",
       );
-      for (const row of systemRows) {
+      for (const row of systemRes.rows) {
         const aad = buildAad("system_secrets", row.id);
         const { plaintext, usedKeyId } = decryptEnvelope(ring, row, aad);
         if (usedKeyId === current.keyId && row.key_id === current.keyId) {
@@ -175,29 +169,27 @@ function main() {
           continue;
         }
         const next = encryptEnvelope(current, plaintext, aad);
-        updateSystem.run(
-          next.keyId,
-          next.format,
-          next.iv,
-          next.tag,
-          next.ciphertext,
-          nowIso,
-          row.id,
+        await client.query(
+          `UPDATE system_secrets
+           SET key_id = $1, format = $2, iv = $3, tag = $4, ciphertext = $5, updated_at = $6
+           WHERE id = $7`,
+          [
+            next.keyId,
+            next.format,
+            next.iv,
+            next.tag,
+            next.ciphertext,
+            nowIso,
+            row.id,
+          ],
         );
         rotatedSystem += 1;
       }
 
-      const userRows = db
-        .prepare(
-          "SELECT user_id, key_id, format, iv, tag, ciphertext FROM user_secrets",
-        )
-        .all();
-      const updateUser = db.prepare(
-        `UPDATE user_secrets
-         SET key_id = ?, format = ?, iv = ?, tag = ?, ciphertext = ?, updated_at = ?
-         WHERE user_id = ?`,
+      const userRes = await client.query(
+        "SELECT user_id, key_id, format, iv, tag, ciphertext FROM user_secrets FOR UPDATE",
       );
-      for (const row of userRows) {
+      for (const row of userRes.rows) {
         const aad = buildAad("user_secrets", row.user_id);
         const { plaintext, usedKeyId } = decryptEnvelope(ring, row, aad);
         if (usedKeyId === current.keyId && row.key_id === current.keyId) {
@@ -205,28 +197,32 @@ function main() {
           continue;
         }
         const next = encryptEnvelope(current, plaintext, aad);
-        updateUser.run(
-          next.keyId,
-          next.format,
-          next.iv,
-          next.tag,
-          next.ciphertext,
-          nowIso,
-          row.user_id,
+        await client.query(
+          `UPDATE user_secrets
+           SET key_id = $1, format = $2, iv = $3, tag = $4, ciphertext = $5, updated_at = $6
+           WHERE user_id = $7`,
+          [
+            next.keyId,
+            next.format,
+            next.iv,
+            next.tag,
+            next.ciphertext,
+            nowIso,
+            row.user_id,
+          ],
         );
         rotatedUsers += 1;
       }
 
-      db.exec("COMMIT");
+      await client.query("COMMIT");
     } catch (err) {
-      db.exec("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
       throw err;
     }
 
     console.log(
       JSON.stringify({
         ok: true,
-        dbPath,
         targetKeyId: current.keyId,
         rotatedSystem,
         rotatedUsers,
@@ -235,15 +231,14 @@ function main() {
       }),
     );
   } finally {
-    db.close();
+    client.release();
+    await pool.end();
   }
 }
 
-try {
-  main();
-} catch (err) {
+main().catch((err) => {
   console.error(
     `[secrets:rotate] Failed: ${err instanceof Error ? err.message : String(err)}`,
   );
   process.exit(1);
-}
+});

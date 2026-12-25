@@ -13,8 +13,12 @@ const configs = [
   "packages/protocol/tsconfig.json",
   "packages/core/tsconfig.json",
   "packages/adapters/tsconfig.json",
-  "packages/fakes/tsconfig.json",
+  "apps/llm-gateway/tsconfig.json",
   "apps/server/tsconfig.json",
+  "apps/worker-agent/tsconfig.json",
+  "apps/worker-receipt/tsconfig.json",
+  "apps/worker-async/tsconfig.json",
+  "apps/cron/tsconfig.json",
   "apps/web/tsconfig.json",
   "tsconfig.tests.json",
 ];

@@ -30,6 +30,15 @@ describe("WebhookUrlGuard SSRF protection and URL masking", () => {
       "https://[fc00::1]/hook",
       "https://[::ffff:127.0.0.1]/hook",
       "https://[::ffff:169.254.169.254]/hook",
+      "https://0.0.0.0/hook",
+      "https://[::]/hook",
+      "https://224.0.0.1/hook",
+      "https://198.18.0.1/hook",
+      "https://service.internal/hook",
+      "https://nas.home.arpa/hook",
+      "https://router.lan/hook",
+      "https://2130706433/hook",
+      "https://0x7f.0.0.1/hook",
     ];
 
     for (const url of blockedUrls) {
@@ -42,6 +51,12 @@ describe("WebhookUrlGuard SSRF protection and URL masking", () => {
       expect(caught, `expected SSRF_BLOCKED for ${url}`).toBeInstanceOf(AppError);
       expect((caught as AppError).code, `wrong code for ${url}`).toBe("SSRF_BLOCKED");
     }
+
+    expect(isPrivateOrReservedIp("0.0.0.0")).toBe(true);
+    expect(isPrivateOrReservedIp("::")).toBe(true);
+    expect(isPrivateOrReservedIp("224.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("198.18.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("fe80::1%eth0")).toBe(true);
   });
 
   it("allows valid public HTTPS webhook URLs and identifies private vs public IPs", () => {

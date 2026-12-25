@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  quality-and-tests:
-    name: Docs, Deps, Typecheck, Tests & Build
+  static-and-unit:
+    name: Static Checks, Pure Unit Tests & Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -46,24 +46,38 @@ jobs:
       - name: Run strict TypeScript typecheck
         run: pnpm typecheck
 
-      - name: Run Vitest unit, contract, and backend E2E suite
-        run: pnpm test
+      - name: Run receipt pipeline golden eval (32 cases)
+        run: pnpm eval:receipt-pipeline
+
+      - name: Run zero-dependency pure unit tests
+        run: pnpm exec vitest run packages/protocol/test packages/core/test packages/adapters/test/*.test.ts apps/server/test apps/web/test
 
       - name: Build web frontend and PWA bundle
         run: pnpm build
 
-      - name: Upload built web assets for Playwright E2E
+      - name: Upload built web assets for E2E
         uses: actions/upload-artifact@v4
         with:
           name: web-dist
           path: apps/web/dist
           retention-days: 1
 
-  web-e2e:
-    name: Playwright Web E2E
-    needs: quality-and-tests
+  container-integration-and-e2e:
+    name: Container Integration, Distributed & Playwright E2E
+    needs: static-and-unit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      DATABASE_SYSTEM_URL: postgresql://agentmeal_system:agentmeal_system_dev@127.0.0.1:5432/agentmeal
+      DATABASE_TENANT_URL: postgresql://agentmeal_tenant:agentmeal_tenant_dev@127.0.0.1:5432/agentmeal
+      REDIS_URL: redis://127.0.0.1:6379
+      KAFKA_BROKERS: 127.0.0.1:9094
+      S3_ENDPOINT: http://127.0.0.1:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:8080/s3
+      S3_REGION: us-east-1
+      S3_BUCKET: agentmeal-receipts
+      S3_ACCESS_KEY: agentmeal
+      S3_SECRET_KEY: agentmeal_minio_dev
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -88,6 +102,15 @@ jobs:
           name: web-dist
           path: apps/web/dist
 
+      - name: Start real infrastructure containers (PG, Redis, Kafka, MinIO, Nginx)
+        run: docker compose -f docker-compose.infra.yml up -d --wait postgres redis kafka minio nginx-infra
+
+      - name: Run container integration tests (PG RLS, Redis, Kafka, MinIO, Gateway)
+        run: pnpm exec vitest run packages/adapters/test/integration apps/llm-gateway/test
+
+      - name: Run distributed multi-replica backend E2E suite
+        run: pnpm exec vitest run tests/e2e/distributed
+
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
@@ -103,11 +126,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  docker-smoke:
-    name: Docker Build & Smoke Test
-    needs: quality-and-tests
+      - name: Tear down infrastructure containers
+        if: always()
+        run: docker compose -f docker-compose.infra.yml down -v
+
+  docker-and-kustomize-smoke:
+    name: Docker Compose, Multi-Target Build & Kustomize Smoke
+    needs: static-and-unit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -115,44 +142,42 @@ jobs:
       - name: Validate docker-compose.yml syntax
         run: |
           docker compose --env-file .env.example config --quiet
-          CLOUDFLARE_TUNNEL_TOKEN=ci-dummy-token docker compose --env-file .env.example --profile tunnel config --quiet
+          CLOUDFLARE_TUNNEL_TOKEN=ci-dummy-token docker compose --env-file .env.example --profile cron --profile tunnel config --quiet
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          push: false
-          tags: agentmeal:ci-smoke
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Start container and verify health, auth status, and web UI
+      - name: Build all 7 Dockerfile runtime targets
         run: |
-          docker run -d --name agentmeal-smoke --init -p 127.0.0.1:3000:3000 agentmeal:ci-smoke
+          for target in api llm-gateway worker-agent worker-receipt worker-async cron web; do
+            echo "Building Dockerfile target: ${target}"
+            docker buildx build --target "${target}" -t "agentmeal-${target}:ci" --load .
+          done
+
+      - name: Validate web target nginx static container smoke
+        run: |
+          docker run -d --name agentmeal-web-smoke -p 127.0.0.1:18080:8080 agentmeal-web:ci
           ready=0
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3000/api/v1/health | grep -q '"status":"ok"'; then
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/healthz | grep -q 'ok'; then
               ready=1
               break
             fi
             sleep 1
           done
           if [ "$ready" -ne 1 ]; then
-            echo "Container failed health check."
+            echo "Web container failed healthz check."
+            docker logs agentmeal-web-smoke || true
             exit 1
           fi
-          curl -fsS http://127.0.0.1:3000/api/v1/auth/status | grep -q '"bootstrapRequired":true'
-          curl -fsS http://127.0.0.1:3000/ | grep -q 'AgentMeal'
-          docker stop --time 15 agentmeal-smoke
-
-      - name: Print container logs on failure
-        if: failure()
-        run: docker logs agentmeal-smoke || true
+          curl -fsS http://127.0.0.1:18080/ | grep -q 'AgentMeal'
+          docker rm -f agentmeal-web-smoke
 
       - name: Cleanup smoke container
         if: always()
-        run: docker rm -f agentmeal-smoke || true
+        run: docker rm -f agentmeal-web-smoke || true
+
+      - name: Validate Kustomize local and prod overlays
+        run: |
+          kubectl kustomize k8s/overlays/local >/dev/null
+          kubectl kustomize k8s/overlays/prod >/dev/null

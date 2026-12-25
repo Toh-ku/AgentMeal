@@ -65,9 +65,9 @@ export class InventoryService {
     private readonly tx?: TransactionManager,
   ) {}
 
-  list(rawQuery?: ListInventoryQuery): InventoryItem[] {
+  async list(rawQuery?: ListInventoryQuery): Promise<InventoryItem[]> {
     const query = rawQuery ? ListInventoryQuerySchema.parse(rawQuery) : {};
-    const items = this.repo.list(query);
+    const items = await this.repo.list(query);
     if (query.expiringWithinDays === undefined) {
       return items;
     }
@@ -81,11 +81,11 @@ export class InventoryService {
     });
   }
 
-  listExpiring(params: {
+  async listExpiring(params: {
     withinDays: number;
     includeExpired?: boolean;
     limit?: number;
-  }): ExpiringInventoryItem[] {
+  }): Promise<ExpiringInventoryItem[]> {
     const now = this.clock.now();
     const includeExpired = params.includeExpired ?? true;
     const limit = params.limit ?? 20;
@@ -103,7 +103,7 @@ export class InventoryService {
       ? undefined
       : new Date(startOfTodayMs).toISOString();
 
-    const candidates = this.repo.listExpiring({
+    const candidates = await this.repo.listExpiring({
       maxExpiresAtIso,
       includeExpired,
       minExpiresAtIso,
@@ -127,8 +127,8 @@ export class InventoryService {
     return matched.slice(0, limit);
   }
 
-  getById(id: string): InventoryItem {
-    const item = this.repo.findById(id);
+  async getById(id: string): Promise<InventoryItem> {
+    const item = await this.repo.findById(id);
     if (!item) {
       throw new AppError({
         code: "NOT_FOUND",
@@ -139,7 +139,7 @@ export class InventoryService {
     return item;
   }
 
-  create(rawInput: CreateInventoryItemInput): InventoryItem {
+  async create(rawInput: CreateInventoryItemInput): Promise<InventoryItem> {
     const input = CreateInventoryItemInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
     const qty = clampQuantity(input.quantity);
@@ -159,9 +159,9 @@ export class InventoryService {
       updatedAt: nowIso,
     };
 
-    return runInOptionalTx(this.tx, () => {
-      const created = this.repo.create(item);
-      this.audit.append({
+    return runInOptionalTx(this.tx, async () => {
+      const created = await this.repo.create(item);
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "inventory.created",
         actor: "user",
@@ -178,12 +178,15 @@ export class InventoryService {
     });
   }
 
-  update(id: string, rawInput: UpdateInventoryItemInput): InventoryItem {
+  async update(
+    id: string,
+    rawInput: UpdateInventoryItemInput,
+  ): Promise<InventoryItem> {
     const input = UpdateInventoryItemInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
 
-    return runInOptionalTx(this.tx, () => {
-      const existing = this.getById(id);
+    return runInOptionalTx(this.tx, async () => {
+      const existing = await this.getById(id);
       const nextQty =
         input.quantity !== undefined
           ? clampQuantity(input.quantity)
@@ -191,7 +194,7 @@ export class InventoryService {
       const nextStatus =
         input.status ?? (nextQty === 0 ? "consumed" : existing.status);
 
-      const updated = this.repo.update({
+      const updated = await this.repo.update({
         ...existing,
         name: input.name ?? existing.name,
         category: input.category ?? existing.category,
@@ -207,7 +210,7 @@ export class InventoryService {
         updatedAt: nowIso,
       });
 
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "inventory.updated",
         actor: "user",
@@ -224,12 +227,12 @@ export class InventoryService {
     });
   }
 
-  consume(params: {
+  async consume(params: {
     id: string;
     deltaQty?: number;
     markConsumed?: boolean;
-  }): { item: InventoryItem; actualDelta: number } {
-    const existing = this.getById(params.id);
+  }): Promise<{ item: InventoryItem; actualDelta: number }> {
+    const existing = await this.getById(params.id);
     const nowIso = this.clock.now().toISOString();
     let nextQty = existing.quantity;
     if (params.markConsumed) {
@@ -240,7 +243,7 @@ export class InventoryService {
     const actualDelta = clampQuantity(existing.quantity - nextQty);
     const nextStatus = nextQty === 0 ? "consumed" : existing.status;
 
-    const updated = this.repo.update({
+    const updated = await this.repo.update({
       ...existing,
       quantity: nextQty,
       status: nextStatus,
@@ -250,10 +253,10 @@ export class InventoryService {
     return { item: updated, actualDelta };
   }
 
-  delete(id: string): void {
-    runInOptionalTx(this.tx, () => {
-      const existing = this.getById(id);
-      const deleted = this.repo.delete(id);
+  async delete(id: string): Promise<void> {
+    await runInOptionalTx(this.tx, async () => {
+      const existing = await this.getById(id);
+      const deleted = await this.repo.delete(id);
       if (!deleted) {
         throw new AppError({
           code: "NOT_FOUND",
@@ -261,7 +264,7 @@ export class InventoryService {
           statusCode: 404,
         });
       }
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "inventory.deleted",
         actor: "user",

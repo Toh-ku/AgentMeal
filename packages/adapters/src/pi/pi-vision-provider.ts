@@ -1,19 +1,19 @@
-import { normalizeContext } from "@earendil-works/pi-ai";
+import { normalizeContext, type Api, type Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { ReceiptSourceType } from "@agent-meal/protocol";
-import type {
-  SecretStore,
-  VisionIntakeProvider,
-  VisionReceiptImageInput,
+import {
+  AppError,
+  type VisionIntakeProvider,
+  type VisionReceiptImageInput,
 } from "@agent-meal/core";
 import {
+  createDefaultVirtualModel,
   DEFAULT_VISION_MAX_TOKENS,
-  resolvePiModelConfig,
   resolveTimeoutMs,
   runSinglePiStream,
 } from "./model-factory.js";
 
-const RECEIPT_EXTRACTION_SYSTEM_PROMPT = [
+export const RECEIPT_EXTRACTION_SYSTEM_PROMPT = [
   "你是一名食材小票与生鲜订单截图结构化提取助手。",
   "请仅输出严格合法的 JSON 对象（不要输出任何解释或多余文本，字符串值内不要出现英文双引号，用中文引号或省略），格式如下：",
   '{"purchasedAt":"YYYY-MM-DD 或 null","items":[{"rawText":"原文行","name":"标准食材名","category":"vegetable|meat|seafood|egg_dairy|fruit|grain|condiment|snack|non_food|other","quantity":1,"unit":"个|g|kg|盒|袋|瓶|L|份","location":"fridge|freezer|pantry","estimatedShelfLifeDays":7,"confidence":0.9,"isFood":true}]}',
@@ -81,24 +81,24 @@ export function extractJsonObject(rawText: string): unknown {
 export const DEFAULT_VISION_TIMEOUT_MS = 60_000;
 
 export interface PiVisionIntakeProviderOptions {
+  streamFn: StreamFn;
+  model?: Model<Api>;
   visionTimeoutMs?: number;
-  streamFn?: StreamFn;
 }
 
 export class PiVisionIntakeProvider implements VisionIntakeProvider {
   private readonly visionTimeoutMs: number;
-  private readonly streamFn?: StreamFn;
+  private readonly streamFn: StreamFn;
+  private readonly model: Model<Api>;
 
-  constructor(
-    private readonly secretStore: SecretStore,
-    options?: PiVisionIntakeProviderOptions,
-  ) {
+  constructor(options: PiVisionIntakeProviderOptions) {
     this.visionTimeoutMs = resolveTimeoutMs(
-      options?.visionTimeoutMs,
+      options.visionTimeoutMs,
       process.env.AGENTMEAL_VISION_TIMEOUT_MS,
       DEFAULT_VISION_TIMEOUT_MS,
     );
-    this.streamFn = options?.streamFn;
+    this.streamFn = options.streamFn;
+    this.model = options.model ?? createDefaultVirtualModel("vision");
   }
 
   async extractReceipt(input: {
@@ -108,11 +108,13 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
     sourceType: ReceiptSourceType;
     signal?: AbortSignal;
   }): Promise<unknown> {
-    const { model, apiKey } = resolvePiModelConfig(this.secretStore, "vision");
-    if (!this.streamFn && !apiKey) {
-      throw new Error(
-        "未配置模型 API Key，请先在设置中配置 DeepSeek 或兼容 Provider 密钥。",
-      );
+    if (!this.streamFn) {
+      throw new AppError({
+        code: "SERVICE_UNAVAILABLE",
+        message: "PiVisionIntakeProvider 缺少注入的 StreamFn。",
+        statusCode: 503,
+        retryable: false,
+      });
     }
 
     const imageList: VisionReceiptImageInput[] =
@@ -151,7 +153,7 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
     });
 
     const samplingParams =
-      model.api === "openai-completions"
+      this.model.api === "openai-completions"
         ? {
             response_format: { type: "json_object" },
             reasoning_effort: "low",
@@ -159,9 +161,9 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
         : undefined;
 
     const rawText = await runSinglePiStream({
-      model,
+      model: this.model,
       context,
-      apiKey,
+      streamFn: this.streamFn,
       temperature: 0.1,
       maxTokens: DEFAULT_VISION_MAX_TOKENS,
       reasoning: "low",
@@ -172,7 +174,6 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
       emptyTextMessage: (stopReason, blockTypes) =>
         `视觉模型返回空文本 (stopReason=${stopReason}, blocks=${blockTypes})`,
       signal: input.signal,
-      streamFn: this.streamFn,
     });
 
     return extractJsonObject(rawText);

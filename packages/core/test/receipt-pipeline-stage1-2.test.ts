@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  ReceiptJobProgressEventSchema,
   ReceiptPipelineSummarySchema,
   type IntakeDraft,
+  type ReceiptJobProgressEvent,
 } from "@agent-meal/protocol";
 import { AppError } from "../src/errors.js";
 import type {
@@ -50,22 +52,23 @@ function makeMockDraftRepo(
 ): IntakeDraftRepository {
   return {
     createReceiptImage: vi.fn(),
-    findReceiptImageBySha256: vi.fn().mockReturnValue(null),
-    findLatestDraftByReceiptImageId: vi.fn().mockReturnValue(null),
-    findReusableDraftByImageHashes: vi.fn().mockReturnValue(null),
-    deleteReceiptImage: vi.fn().mockReturnValue(true),
-    listOrphanReceiptImages: vi.fn().mockReturnValue([]),
+    findReceiptImageBySha256: vi.fn().mockResolvedValue(null),
+    findReceiptImageByObjectKey: vi.fn().mockResolvedValue(null),
+    findLatestDraftByReceiptImageId: vi.fn().mockResolvedValue(null),
+    findReusableDraftByImageHashes: vi.fn().mockResolvedValue(null),
+    deleteReceiptImage: vi.fn().mockResolvedValue(true),
+    listOrphanReceiptImages: vi.fn().mockResolvedValue([]),
     markReceiptImagePurged: vi.fn(),
-    getReceiptStorageStats: vi.fn().mockReturnValue({
+    getReceiptStorageStats: vi.fn().mockResolvedValue({
       unpurgedCount: 0,
       unpurgedBytes: 0,
       purgeableCount: 0,
       purgeableBytes: 0,
       purgedCount: 0,
     }),
-    listPurgeableReceiptImages: vi.fn().mockReturnValue([]),
+    listPurgeableReceiptImages: vi.fn().mockResolvedValue([]),
     createDraft: vi.fn(),
-    findDraftById: vi.fn().mockReturnValue(null),
+    findDraftById: vi.fn().mockResolvedValue(null),
     updateDraft: vi.fn(),
     ...overrides,
   };
@@ -231,7 +234,7 @@ describe("ReceiptPipeline Stage 1-2 operators and runner", () => {
     };
 
     const draftsRepo = makeMockDraftRepo({
-      findReusableDraftByImageHashes: vi.fn().mockReturnValue(reusedDraft),
+      findReusableDraftByImageHashes: vi.fn().mockResolvedValue(reusedDraft),
     });
     const visionProvider: VisionIntakeProvider = {
       extractReceipt: vi.fn(),
@@ -309,18 +312,18 @@ describe("ReceiptPipeline Stage 1-2 operators and runner", () => {
 
   it("ReceiptCacheLookupOp preserves single-image duplicateOfDraftId hint on cache miss", async () => {
     const draftsRepo = makeMockDraftRepo({
-      findReusableDraftByImageHashes: vi.fn().mockReturnValue(null),
-      findReceiptImageBySha256: vi.fn().mockReturnValue({
+      findReusableDraftByImageHashes: vi.fn().mockResolvedValue(null),
+      findReceiptImageBySha256: vi.fn().mockResolvedValue({
         id: "img_prev",
         sha256: "abc",
         sourceType: "receipt_photo",
         mimeType: "image/png",
         sizeBytes: 28,
-        relativePath: "2026-12/img_prev.png",
+        objectKey: "receipts/usr_1/2026-12/img_prev.png",
         createdAt: "2026-12-24T00:00:00.000Z",
         purgedAt: null,
       }),
-      findLatestDraftByReceiptImageId: vi.fn().mockReturnValue({
+      findLatestDraftByReceiptImageId: vi.fn().mockResolvedValue({
         id: "draft_failed_prev",
       }),
     });
@@ -618,5 +621,88 @@ describe("ReceiptPipeline Stage 1-2 operators and runner", () => {
     expect(() =>
       ReceiptPipelineSummarySchema.parse(postResult.summary),
     ).not.toThrow();
+  });
+
+  it("emits operator_progress events via onProgress across pipeline stages", async () => {
+    const events: ReceiptJobProgressEvent[] = [];
+    const visionProvider: VisionIntakeProvider = {
+      extractReceipt: vi.fn().mockResolvedValue({
+        purchasedAt: "2026-12-25T08:00:00.000Z",
+        items: [
+          {
+            rawText: "番茄 500g",
+            name: "番茄",
+            category: "vegetable",
+            quantity: 500,
+            unit: "g",
+            location: "fridge",
+            estimatedShelfLifeDays: 5,
+            confidence: 0.95,
+            isFood: true,
+          },
+        ],
+      }),
+    };
+
+    const runner = new ReceiptPipelineRunner({
+      preProcessOperators: [new BatchSelfDedupOp(), new ImageQualityGateOp()],
+      extractOperator: new VlmExtractAndRepairOp(),
+      postProcessOperators: [],
+    });
+
+    await runner.run({
+      jobId: "rjob_progress_1",
+      images: [{ bytes: makePng(320, 240, 1) }],
+      sourceType: "receipt_photo",
+      visionProvider,
+      onProgress: async (event) => {
+        events.push(ReceiptJobProgressEventSchema.parse(event));
+      },
+    });
+
+    expect(events).toEqual([
+      {
+        type: "operator_progress",
+        jobId: "rjob_progress_1",
+        stage: "pre_process",
+        operator: "BatchSelfDedupOp",
+        status: "running",
+      },
+      {
+        type: "operator_progress",
+        jobId: "rjob_progress_1",
+        stage: "pre_process",
+        operator: "BatchSelfDedupOp",
+        status: "ok",
+      },
+      {
+        type: "operator_progress",
+        jobId: "rjob_progress_1",
+        stage: "pre_process",
+        operator: "ImageQualityGateOp",
+        status: "running",
+      },
+      {
+        type: "operator_progress",
+        jobId: "rjob_progress_1",
+        stage: "pre_process",
+        operator: "ImageQualityGateOp",
+        status: "ok",
+      },
+      {
+        type: "operator_progress",
+        jobId: "rjob_progress_1",
+        stage: "extract",
+        operator: "VlmExtractAndRepairOp",
+        status: "running",
+      },
+      {
+        type: "operator_progress",
+        jobId: "rjob_progress_1",
+        stage: "extract",
+        operator: "VlmExtractAndRepairOp",
+        status: "ok",
+      },
+    ]);
   });
 });

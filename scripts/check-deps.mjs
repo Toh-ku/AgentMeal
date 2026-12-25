@@ -23,6 +23,55 @@ function listTsFiles(dirRel) {
   return results;
 }
 
+function listWorkspacePackageDirs() {
+  const dirs = [];
+  for (const parent of ["packages", "apps"]) {
+    const parentFull = path.join(rootDir, parent);
+    if (!fs.existsSync(parentFull)) continue;
+    for (const entry of fs.readdirSync(parentFull, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const pkgRel = path.join(parent, entry.name);
+      if (fs.existsSync(path.join(rootDir, pkgRel, "package.json"))) {
+        dirs.push(pkgRel);
+      }
+    }
+  }
+  return dirs;
+}
+
+if (fs.existsSync(path.join(rootDir, "packages/fakes"))) {
+  errors.push("packages/fakes must be completely removed (ADR 0041)");
+}
+
+for (const pkgDir of listWorkspacePackageDirs()) {
+  const pkg = readJson(path.join(pkgDir, "package.json"));
+  const allDeps = Object.keys({
+    ...pkg.dependencies,
+    ...pkg.peerDependencies,
+    ...pkg.devDependencies,
+  });
+  if (allDeps.includes("@agent-meal/fakes")) {
+    errors.push(`${pkgDir}/package.json must not depend on @agent-meal/fakes`);
+  }
+  for (const sub of ["src"]) {
+    for (const file of listTsFiles(path.join(pkgDir, sub))) {
+      const content = fs.readFileSync(path.join(rootDir, file), "utf8");
+      if (content.includes('"@agent-meal/fakes"') || content.includes("'@agent-meal/fakes'")) {
+        errors.push(`${file} must not import "@agent-meal/fakes"`);
+      }
+    }
+  }
+}
+
+for (const testDir of ["packages/protocol/test", "packages/core/test"]) {
+  for (const file of listTsFiles(testDir)) {
+    const content = fs.readFileSync(path.join(rootDir, file), "utf8");
+    if (content.includes('"@agent-meal/fakes"') || content.includes("'@agent-meal/fakes'")) {
+      errors.push(`${file} must not import "@agent-meal/fakes"`);
+    }
+  }
+}
+
 const protocolPkg = readJson("packages/protocol/package.json");
 const protocolDeps = Object.keys({
   ...protocolPkg.dependencies,
@@ -40,11 +89,17 @@ const forbiddenCoreDeps = [
   "@hono/node-server",
   "react",
   "better-sqlite3",
+  "pg",
+  "ioredis",
+  "kafkajs",
+  "@aws-sdk/client-s3",
+  "@aws-sdk/s3-request-presigner",
   "@earendil-works/pi-agent-core",
   "@earendil-works/pi-ai",
   "@agent-meal/adapters",
   "@agent-meal/server",
   "@agent-meal/web",
+  "@agent-meal/fakes",
 ];
 const coreDeps = Object.keys({
   ...corePkg.dependencies,
@@ -58,7 +113,21 @@ for (const dep of coreDeps) {
 
 for (const file of listTsFiles("packages/core/src")) {
   const content = fs.readFileSync(path.join(rootDir, file), "utf8");
-  const forbiddenImports = ["node:sqlite", "hono", "react", "@agent-meal/adapters", "@agent-meal/server"];
+  const forbiddenImports = [
+    "node:sqlite",
+    "pg",
+    "ioredis",
+    "kafkajs",
+    "@aws-sdk/client-s3",
+    "@aws-sdk/s3-request-presigner",
+    "hono",
+    "react",
+    "@earendil-works/pi-agent-core",
+    "@earendil-works/pi-ai",
+    "@agent-meal/adapters",
+    "@agent-meal/server",
+    "@agent-meal/fakes",
+  ];
   for (const imp of forbiddenImports) {
     if (content.includes(`"${imp}"`) || content.includes(`'${imp}'`)) {
       errors.push(`${file} must not import "${imp}"`);
@@ -66,7 +135,16 @@ for (const file of listTsFiles("packages/core/src")) {
   }
 }
 
-const adapterPeers = ["sqlite", "storage", "security", "pi", "webhook"];
+const adapterPeers = [
+  "postgres",
+  "redis",
+  "kafka",
+  "s3",
+  "security",
+  "pi",
+  "webhook",
+  "llm-gateway-client",
+];
 for (const peer of adapterPeers) {
   for (const file of listTsFiles(path.join("packages/adapters/src", peer))) {
     const content = fs.readFileSync(path.join(rootDir, file), "utf8");
@@ -118,6 +196,88 @@ if (fs.existsSync(path.join(rootDir, "apps/web/package.json"))) {
       }
     }
   }
+}
+
+function checkAppBoundaries({ appDir, forbiddenPackages, forbiddenSymbols = [] }) {
+  const pkgJsonPath = path.join(appDir, "package.json");
+  if (!fs.existsSync(path.join(rootDir, pkgJsonPath))) return;
+
+  const pkg = readJson(pkgJsonPath);
+  const allDeps = Object.keys({
+    ...pkg.dependencies,
+    ...pkg.peerDependencies,
+    ...pkg.devDependencies,
+  });
+  for (const dep of allDeps) {
+    if (forbiddenPackages.includes(dep)) {
+      errors.push(`${pkgJsonPath} must not depend on forbidden package: ${dep}`);
+    }
+  }
+
+  for (const file of listTsFiles(path.join(appDir, "src"))) {
+    const content = fs.readFileSync(path.join(rootDir, file), "utf8");
+    for (const imp of forbiddenPackages) {
+      if (content.includes(`"${imp}"`) || content.includes(`'${imp}'`)) {
+        errors.push(`${file} must not import "${imp}"`);
+      }
+    }
+    for (const sym of forbiddenSymbols) {
+      const symRe = new RegExp(`\\b${sym}\\b`);
+      if (symRe.test(content)) {
+        errors.push(`${file} must not reference business service "${sym}"`);
+      }
+    }
+  }
+}
+
+checkAppBoundaries({
+  appDir: "apps/server",
+  forbiddenPackages: [
+    "@earendil-works/pi-agent-core",
+    "@earendil-works/pi-ai",
+    "node:sqlite",
+    "@agent-meal/fakes",
+  ],
+});
+
+checkAppBoundaries({
+  appDir: "apps/llm-gateway",
+  forbiddenPackages: [
+    "@agent-meal/server",
+    "@earendil-works/pi-agent-core",
+    "node:sqlite",
+    "@agent-meal/fakes",
+  ],
+  forbiddenSymbols: [
+    "InventoryService",
+    "AgentService",
+    "IntakeService",
+    "MealLogService",
+    "PendingActionService",
+    "ProfileService",
+    "ReminderService",
+    "ShoppingListService",
+    "ConversationService",
+    "AuthService",
+    "AdminService",
+    "CreditService",
+  ],
+});
+
+for (const workerDir of [
+  "apps/worker-agent",
+  "apps/worker-receipt",
+  "apps/worker-async",
+  "apps/cron",
+]) {
+  checkAppBoundaries({
+    appDir: workerDir,
+    forbiddenPackages: [
+      "node:sqlite",
+      "@agent-meal/fakes",
+      "@agent-meal/server",
+    ],
+  });
 }
 
 if (errors.length > 0) {

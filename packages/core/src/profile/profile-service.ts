@@ -24,8 +24,8 @@ export class ProfileService {
     private readonly tx?: TransactionManager,
   ) {}
 
-  get(): UserProfile {
-    const existing = this.repo.get();
+  async get(): Promise<UserProfile> {
+    const existing = await this.repo.get();
     if (existing) {
       return existing;
     }
@@ -45,12 +45,12 @@ export class ProfileService {
     return this.repo.save(initial);
   }
 
-  update(rawInput: UpdateUserProfileInput): UserProfile {
+  async update(rawInput: UpdateUserProfileInput): Promise<UserProfile> {
     const input = UpdateUserProfileInputSchema.parse(rawInput);
     const nowIso = this.clock.now().toISOString();
 
-    return runInOptionalTx(this.tx, () => {
-      const existing = this.get();
+    return runInOptionalTx(this.tx, async () => {
+      const existing = await this.get();
 
       let nextOnboardingCompletedAt = existing.onboardingCompletedAt ?? null;
       if (input.completeOnboarding === true) {
@@ -75,7 +75,7 @@ export class ProfileService {
         updatedAt: nowIso,
       };
 
-      const saved = this.repo.save(next);
+      const saved = await this.repo.save(next);
 
       const allergensChanged =
         JSON.stringify(existing.allergens) !== JSON.stringify(saved.allergens);
@@ -83,7 +83,7 @@ export class ProfileService {
         JSON.stringify(existing.dislikes) !== JSON.stringify(saved.dislikes);
 
       if (allergensChanged || dislikesChanged) {
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "profile.safety_constraints_updated",
           actor: "user",
@@ -103,7 +103,7 @@ export class ProfileService {
         (existing.onboardingCompletedAt ?? null) === null &&
         saved.onboardingCompletedAt !== null;
       if (onboardingJustCompleted) {
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "profile.onboarding_completed",
           actor: "user",

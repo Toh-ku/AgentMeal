@@ -1,8 +1,8 @@
 # ADR 0021: 合并为单一 SQLite 数据库与扁平化附件目录
 
-- 状态：Accepted
+- 状态：Superseded by 0034
 - 日期：2026-12-13
-- 影响规范：02, 03, 04, 06, 07, 08
+- 影响规范：—
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[docs/spec/02-architecture.md](../spec/02-architecture.md)、[docs/spec/03-security.md](../spec/03-security.md)、[docs/spec/04-delivery.md](../spec/04-delivery.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)、[ADR 0008](0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[ADR 0022](0022-encrypted-secret-tables-with-key-rotation.md)、[ADR 0023](0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[ADR 0024](0024-consistent-backup-restore-and-receipt-storage-governance.md)
 
 ## 背景（Context）

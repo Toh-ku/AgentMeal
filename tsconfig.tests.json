@@ -7,13 +7,18 @@
       "@agent-meal/protocol": ["packages/protocol/src/index.ts"],
       "@agent-meal/core": ["packages/core/src/index.ts"],
       "@agent-meal/adapters": ["packages/adapters/src/index.ts"],
-      "@agent-meal/fakes": ["packages/fakes/src/index.ts"],
-      "@agent-meal/server": ["apps/server/src/index.ts"]
+      "@agent-meal/server": ["apps/server/src/index.ts"],
+      "@agent-meal/llm-gateway": ["apps/llm-gateway/src/index.ts"],
+      "@agent-meal/worker-agent": ["apps/worker-agent/src/index.ts"],
+      "@agent-meal/worker-receipt": ["apps/worker-receipt/src/index.ts"],
+      "@agent-meal/worker-async": ["apps/worker-async/src/index.ts"],
+      "@agent-meal/cron": ["apps/cron/src/index.ts"]
     }
   },
   "include": [
     "packages/*/test/**/*.ts",
     "apps/*/test/**/*.ts",
-    "tests/**/*.ts"
+    "tests/**/*.ts",
+    "test/**/*.ts"
   ]
 }

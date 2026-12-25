@@ -51,13 +51,23 @@ export class ContextCompactor {
   async maybeCompact(params: {
     conversationId: string;
     workingContext: WorkingContext;
+    expectedPreviousCoveredUntilMessageId?: string | null;
   }): Promise<{ compacted: boolean; summary: ContextSummary | null }> {
-    const previousSummary = this.conversations.getLatestContextSummary(
+    const previousSummary = await this.conversations.getLatestContextSummary(
       params.conversationId,
     );
-    const uncovered: Message[] = this.conversations.listMessagesAfter(
+    const currentCoveredUntilId =
+      previousSummary?.coveredUntilMessageId ?? null;
+    if (
+      params.expectedPreviousCoveredUntilMessageId !== undefined &&
+      currentCoveredUntilId !== params.expectedPreviousCoveredUntilMessageId
+    ) {
+      return { compacted: false, summary: previousSummary };
+    }
+
+    const uncovered: Message[] = await this.conversations.listMessagesAfter(
       params.conversationId,
-      previousSummary?.coveredUntilMessageId ?? null,
+      currentCoveredUntilId,
     );
 
     const tokenCount = estimateMessagesTokens(uncovered);
@@ -89,7 +99,7 @@ export class ContextCompactor {
 
       const parsed = ContextCompactionResultSchema.safeParse(rawResult);
       if (!parsed.success) {
-        this.audit.append({
+        await this.audit.append({
           id: this.ids.nextId("aud"),
           eventType: "context_compaction.failed",
           actor: "system",
@@ -125,13 +135,25 @@ export class ContextCompactor {
           ? "deterministic_fallback"
           : "llm");
 
-      const saved = this.conversations.saveContextSummary(nextSummary);
-      this.audit.append({
+      const saveResult = await this.conversations.saveContextSummary(
+        nextSummary,
+        {
+          expectedPreviousCoveredUntilMessageId:
+            params.expectedPreviousCoveredUntilMessageId !== undefined
+              ? params.expectedPreviousCoveredUntilMessageId
+              : currentCoveredUntilId,
+        },
+      );
+      if (!saveResult.saved) {
+        return { compacted: false, summary: saveResult.summary };
+      }
+
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "context_compaction.succeeded",
         actor: "system",
         entityType: "ContextSummary",
-        entityId: saved.id,
+        entityId: saveResult.summary.id,
         payload: redact({
           conversationId: params.conversationId,
           compactedCount: messagesToCompact.length,
@@ -145,9 +167,9 @@ export class ContextCompactor {
         createdAt: nowIso,
       });
 
-      return { compacted: true, summary: saved };
+      return { compacted: true, summary: saveResult.summary };
     } catch (err) {
-      this.audit.append({
+      await this.audit.append({
         id: this.ids.nextId("aud"),
         eventType: "context_compaction.failed",
         actor: "system",

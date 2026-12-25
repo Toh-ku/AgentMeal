@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  InMemorySecretStore,
   SAMPLE_JPEG_BYTES,
   SAMPLE_PNG_BYTES,
-} from "@agent-meal/fakes";
+} from "../../../tests/fixtures/receipt-fixtures.js";
 import {
-  createFakePiStreamFn,
   PiVisionIntakeProvider,
+  createDefaultVirtualModel,
 } from "../src/index.js";
+import { createFakePiStreamFn } from "./helpers/fake-stream.js";
 
 describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
   it("sends all segmented receipt images as ordered image blocks with deduplication prompt", async () => {
@@ -47,7 +47,7 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
       };
     });
 
-    const provider = new PiVisionIntakeProvider(new InMemorySecretStore(), {
+    const provider = new PiVisionIntakeProvider({
       streamFn,
       visionTimeoutMs: 5_000,
     });
@@ -65,7 +65,11 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
     expect(result.items.map((i) => i.name)).toEqual(["鸡蛋", "猪排骨"]);
 
     expect(Array.isArray(capturedContent)).toBe(true);
-    const blocks = capturedContent as Array<{ type: string; text?: string; mimeType?: string }>;
+    const blocks = capturedContent as Array<{
+      type: string;
+      text?: string;
+      mimeType?: string;
+    }>;
     expect(blocks).toHaveLength(3);
     expect(blocks[0]?.type).toBe("text");
     expect(blocks[0]?.text).toContain("共 2 张图片");
@@ -74,31 +78,10 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
     expect(blocks[2]).toMatchObject({ type: "image", mimeType: "image/png" });
   });
 
-  it("applies provider-agnostic low reasoning, concise prompt guidance, and 16384 maxTokens across providers (ADR 0027)", async () => {
+  it("applies low reasoning, concise prompt guidance, and 16384 maxTokens on virtual models", async () => {
     const validResponse = JSON.stringify({ purchasedAt: null, items: [] });
 
-    for (const providerKind of [
-      "openai_compatible",
-      "deepseek",
-      "gemini",
-      "anthropic",
-    ] as const) {
-      const secretStore = new InMemorySecretStore();
-      secretStore.saveProviderSettings({
-        provider: providerKind,
-        baseUrl:
-          providerKind === "openai_compatible"
-            ? "https://api.example.com/v1"
-            : null,
-        chatModel: "step-5",
-        visionModel: "step-5",
-        apiKey: "test-key",
-        visionProvider: null,
-        visionBaseUrl: null,
-        visionApiKey: null,
-        updatedAt: "2026-12-15T00:00:00.000Z",
-      });
-
+    for (const api of ["openai-completions", "anthropic-messages"] as const) {
       let capturedModelMaxTokens: number | undefined;
       let capturedOptions: Record<string, unknown> | undefined;
       let capturedSystemPrompt = "";
@@ -114,7 +97,8 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
         return { text: validResponse };
       });
 
-      const provider = new PiVisionIntakeProvider(secretStore, {
+      const provider = new PiVisionIntakeProvider({
+        model: createDefaultVirtualModel("vision", { api }),
         streamFn: (model, context, options) => {
           capturedModelMaxTokens = model.maxTokens;
           capturedOptions = options as Record<string, unknown> | undefined;
@@ -134,10 +118,7 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
       expect(capturedOptions?.reasoning).toBe("low");
       expect(capturedSystemPrompt).toContain("极简思考");
 
-      if (
-        providerKind === "openai_compatible" ||
-        providerKind === "deepseek"
-      ) {
+      if (api === "openai-completions") {
         expect(capturedOptions?.samplingParams).toEqual({
           response_format: { type: "json_object" },
           reasoning_effort: "low",

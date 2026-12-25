@@ -38,9 +38,9 @@ const channel = resolveLocalBrowserChannel();
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: /.*\.spec\.ts/,
-  timeout: 45_000,
+  timeout: 75_000,
   expect: {
-    timeout: 10_000,
+    timeout: 12_000,
   },
   fullyParallel: false,
   workers: 1,

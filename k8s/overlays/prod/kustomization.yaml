@@ -1,0 +1,52 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - s3-external-service.yaml
+
+images:
+  - name: agentmeal-api
+    newName: ghcr.io/agentmeal/agentmeal-api
+    newTag: v1.0.0
+  - name: agentmeal-llm-gateway
+    newName: ghcr.io/agentmeal/agentmeal-llm-gateway
+    newTag: v1.0.0
+  - name: agentmeal-worker-agent
+    newName: ghcr.io/agentmeal/agentmeal-worker-agent
+    newTag: v1.0.0
+  - name: agentmeal-worker-receipt
+    newName: ghcr.io/agentmeal/agentmeal-worker-receipt
+    newTag: v1.0.0
+  - name: agentmeal-worker-async
+    newName: ghcr.io/agentmeal/agentmeal-worker-async
+    newTag: v1.0.0
+  - name: agentmeal-cron
+    newName: ghcr.io/agentmeal/agentmeal-cron
+    newTag: v1.0.0
+  - name: agentmeal-web
+    newName: ghcr.io/agentmeal/agentmeal-web
+    newTag: v1.0.0
+
+patches:
+  - path: patches/configmap-prod.yaml
+  - path: patches/secret-prod.yaml
+  - path: patches/deployments-prod.yaml
+  - path: patches/hpa-prod.yaml
+  - path: patches/ingress-prod.yaml
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target:
+      group: batch
+      version: v1
+      kind: CronJob
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent

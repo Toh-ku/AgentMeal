@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SseStreamParser } from "../src/lib/sse.js";
+import { ReceiptJobSseParser, SseStreamParser } from "../src/lib/sse.js";
 
 describe("SseStreamParser", () => {
   it("reconstructs split JSON frames and multi-byte UTF-8 Chinese characters across chunks", () => {
@@ -144,6 +144,82 @@ describe("SseStreamParser", () => {
     expect(frames.map((f) => [f.id, f.event.type])).toEqual([
       [7, "text_delta"],
       [8, "cancelled"],
+    ]);
+  });
+});
+
+describe("ReceiptJobSseParser", () => {
+  it("parses job_status, operator_progress, job_completed and job_failed frames across split UTF-8 chunks", () => {
+    const parser = new ReceiptJobSseParser();
+    const encoder = new TextEncoder();
+
+    const payload = [
+      ": keepalive",
+      "",
+      "event: job_status",
+      'data: {"type":"job_status","jobId":"job_1","status":"processing","stage":"pre_process","operator":"ReceiptImageCheckOp"}',
+      "",
+      "event: operator_progress",
+      'data: {"type":"operator_progress","jobId":"job_1","stage":"extract","operator":"VisionExtractOp","status":"ok","note":"已提取 3 条明细"}',
+      "",
+      "event: job_completed",
+      'data: {"type":"job_completed","jobId":"job_1","draftId":"draft_1","cacheHit":false}',
+      "",
+    ].join("\n");
+
+    const bytes = encoder.encode(payload);
+    const mid = Math.floor(bytes.length / 2);
+    const r1 = parser.push(bytes.slice(0, mid));
+    const r2 = parser.push(bytes.slice(mid));
+    const r3 = parser.flush();
+
+    const events = [...r1.events, ...r2.events, ...r3.events];
+    expect([...r1.errors, ...r2.errors, ...r3.errors]).toEqual([]);
+    expect(events).toEqual([
+      {
+        type: "job_status",
+        jobId: "job_1",
+        status: "processing",
+        stage: "pre_process",
+        operator: "ReceiptImageCheckOp",
+      },
+      {
+        type: "operator_progress",
+        jobId: "job_1",
+        stage: "extract",
+        operator: "VisionExtractOp",
+        status: "ok",
+        note: "已提取 3 条明细",
+      },
+      {
+        type: "job_completed",
+        jobId: "job_1",
+        draftId: "draft_1",
+        cacheHit: false,
+      },
+    ]);
+  });
+
+  it("parses job_failed events and rejects malformed frames safely", () => {
+    const parser = new ReceiptJobSseParser();
+    const res = parser.push(
+      [
+        'data: {"type":"unknown"}',
+        "",
+        'data: {"type":"job_failed","jobId":"job_2","code":"INSUFFICIENT_CREDITS","message":"额度不足","retryable":false}',
+        "",
+        "",
+      ].join("\n"),
+    );
+    expect(res.errors).toHaveLength(1);
+    expect(res.events).toEqual([
+      {
+        type: "job_failed",
+        jobId: "job_2",
+        code: "INSUFFICIENT_CREDITS",
+        message: "额度不足",
+        retryable: false,
+      },
     ]);
   });
 });
