@@ -244,13 +244,19 @@ export function parseActiveConvValue(raw: string): {
         startedAt?: unknown;
       };
       if (typeof parsed.runId === "string" && parsed.runId.length > 0) {
-        const status =
+        let status: "running" | "done" | "cancelled" | "error" | undefined;
+        if (
           parsed.status === "running" ||
           parsed.status === "done" ||
           parsed.status === "cancelled" ||
           parsed.status === "error"
-            ? parsed.status
-            : undefined;
+        ) {
+          status = parsed.status;
+        } else if (parsed.status === "completed") {
+          status = "done";
+        } else if (parsed.status === "failed") {
+          status = "error";
+        }
         return {
           runId: parsed.runId,
           status,

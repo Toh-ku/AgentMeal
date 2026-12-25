@@ -180,15 +180,24 @@ export function checkAllergensInReplyText(
       const terms = expandAllergenTerms(allergen).sort(
         (a, b) => b.length - a.length,
       );
+      const coveredSpans: Array<{ start: number; end: number }> = [];
 
       for (const term of terms) {
         let searchFrom = 0;
-        let foundInClause = false;
         while (searchFrom < clauseLower.length) {
           const idx = clauseLower.indexOf(term, searchFrom);
           if (idx === -1) break;
-          foundInClause = true;
+          const end = idx + term.length;
 
+          const alreadyCovered = coveredSpans.some(
+            (span) => idx >= span.start && end <= span.end,
+          );
+          if (alreadyCovered) {
+            searchFrom = idx + 1;
+            continue;
+          }
+
+          coveredSpans.push({ start: idx, end });
           const safe = isOccurrenceSafelyNegated(clauseLower, idx, term.length);
           if (safe) {
             if (!negatedByAllergen.has(allergen)) {
@@ -201,10 +210,7 @@ export function checkAllergensInReplyText(
             matchedClauseIndexSet.add(clauseIdx);
           }
 
-          searchFrom = idx + term.length;
-        }
-        if (foundInClause) {
-          break;
+          searchFrom = end;
         }
       }
     }

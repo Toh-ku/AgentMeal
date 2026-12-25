@@ -99,4 +99,29 @@ describe("security/allergen-guard", () => {
       expect(res.matchedClauseIndexes.length).toBeGreaterThan(0);
     }
   });
+
+  it("blocks unnegated shorter alias even when a longer alias is negated in the same clause", () => {
+    const safeNegated = checkAllergensInReplyText(
+      ["花生"],
+      "已为您避开花生油",
+    );
+    expect(safeNegated.blocked).toBe(false);
+    expect(safeNegated.negatedMatches.length).toBeGreaterThan(0);
+
+    const mixedZh = checkAllergensInReplyText(
+      ["花生"],
+      "已避开花生油但推荐花生",
+    );
+    expect(mixedZh.blocked).toBe(true);
+    expect(mixedZh.matches[0]?.allergen).toBe("花生");
+    expect(mixedZh.matches[0]?.matchedTerm).toBe("花生");
+
+    const mixedEn = checkAllergensInReplyText(
+      ["peanut"],
+      "without peanuts but try peanut",
+    );
+    expect(mixedEn.blocked).toBe(true);
+    expect(mixedEn.matches[0]?.allergen).toBe("peanut");
+    expect(mixedEn.matches[0]?.matchedTerm).toBe("peanut");
+  });
 });

@@ -3,7 +3,7 @@ import { StdoutJsonLogSink, redact } from "@agent-meal/core";
 import { createWorkerReceipt } from "./worker.js";
 
 const port = Number(
-  process.env.PORT ?? process.env.WORKER_RECEIPT_PORT ?? "4102",
+  process.env.PORT ?? process.env.WORKER_RECEIPT_PORT ?? "4012",
 );
 const hostname = process.env.HOST?.trim() || "0.0.0.0";
 const logSink = new StdoutJsonLogSink({ defaultService: "worker-receipt" });

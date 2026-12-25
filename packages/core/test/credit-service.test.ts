@@ -277,4 +277,113 @@ describe("CreditService and token credit calculations", () => {
     expect(adjusted.account.balanceCredits).toBe(DEFAULT_INITIAL_CREDITS + 2_000);
     expect(controlRepo.appendAdminAudit).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects non-finite settlement/refund amounts, handles overage and negative clamping, and checks adminAdjust boundaries", async () => {
+    const { creditRepo, controlRepo, service } = makeDeps();
+    const adminUser: UserAccount = {
+      id: "usr_0000000000000001",
+      username: "admin_01",
+      role: "admin",
+      status: "active",
+      createdAt: "2026-12-25T00:00:00.000Z",
+      updatedAt: "2026-12-25T00:00:00.000Z",
+    };
+
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      await expect(
+        service.settleFromUsage({
+          userId: "usr_0123456789abcdef",
+          frozenCredits: 50,
+          actualCredits: bad,
+          referenceType: "conversation_run",
+          referenceId: "run_bad_actual",
+          reason: "无效实际消耗",
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR", statusCode: 400 });
+
+      await expect(
+        service.settleFromUsage({
+          userId: "usr_0123456789abcdef",
+          frozenCredits: bad,
+          actualCredits: 10,
+          referenceType: "conversation_run",
+          referenceId: "run_bad_frozen",
+          reason: "无效冻结金额",
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR", statusCode: 400 });
+
+      await expect(
+        service.refundOnFailureOrCacheHit({
+          userId: "usr_0123456789abcdef",
+          frozenCredits: bad,
+          referenceType: "receipt_job",
+          referenceId: "rjob_bad_refund",
+          reason: "无效退还金额",
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR", statusCode: 400 });
+    }
+
+    await service.settleFromUsage({
+      userId: "usr_0123456789abcdef",
+      frozenCredits: 50,
+      actualCredits: 120,
+      referenceType: "conversation_run",
+      referenceId: "run_overage",
+      reason: "超额扣减",
+    });
+    expect(creditRepo.settleCredits).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        frozenAmountCredits: 50,
+        actualAmountCredits: 120,
+      }),
+    );
+
+    await service.settleFromUsage({
+      userId: "usr_0123456789abcdef",
+      frozenCredits: -10,
+      actualCredits: -5,
+      referenceType: "conversation_run",
+      referenceId: "run_negative_clamp",
+      reason: "负数钳位",
+    });
+    expect(creditRepo.settleCredits).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        frozenAmountCredits: 0,
+        actualAmountCredits: 0,
+      }),
+    );
+
+    await expect(
+      service.adminAdjust({
+        actor: adminUser,
+        targetUserId: "usr_0123456789abcdef",
+        deltaCredits: 0,
+        reason: "零变更",
+      }),
+    ).rejects.toThrow();
+
+    vi.mocked(controlRepo.findUserById).mockResolvedValueOnce(null);
+    await expect(
+      service.adminAdjust({
+        actor: adminUser,
+        targetUserId: "usr_missing_00000001",
+        deltaCredits: 100,
+        reason: "用户不存在",
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND", statusCode: 404 });
+
+    // Exact balance - frozen boundary: 200 - 100 = 100 -> -100 is allowed
+    vi.mocked(creditRepo.getAccount).mockResolvedValueOnce(
+      makeAccount({ balanceCredits: 200, frozenCredits: 100 }),
+    );
+    await service.adminAdjust({
+      actor: adminUser,
+      targetUserId: "usr_0123456789abcdef",
+      deltaCredits: -100,
+      reason: "精确扣减至冻结下限",
+    });
+    expect(creditRepo.adjustCredits).toHaveBeenLastCalledWith(
+      expect.objectContaining({ deltaCredits: -100 }),
+    );
+  });
 });

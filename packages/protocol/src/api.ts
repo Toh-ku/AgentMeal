@@ -265,6 +265,8 @@ export const AdminAdjustCreditsInputSchema = z.object({
   deltaCredits: z
     .number()
     .int()
+    .min(-100_000_000)
+    .max(100_000_000)
     .refine((n) => n !== 0, { message: "调整额度不能为 0" }),
   reason: z.string().trim().min(1).max(200),
 });

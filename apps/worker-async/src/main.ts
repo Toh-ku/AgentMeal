@@ -3,7 +3,7 @@ import { StdoutJsonLogSink, redact } from "@agent-meal/core";
 import { createWorkerAsync } from "./worker.js";
 
 const port = Number(
-  process.env.PORT ?? process.env.WORKER_ASYNC_PORT ?? "4103",
+  process.env.PORT ?? process.env.WORKER_ASYNC_PORT ?? "4013",
 );
 const hostname = process.env.HOST?.trim() || "0.0.0.0";
 const logSink = new StdoutJsonLogSink({ defaultService: "worker-async" });

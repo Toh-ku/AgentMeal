@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { StdoutJsonLogSink, redact } from "@agent-meal/core";
 import { createWorkerAgent } from "./worker.js";
 
-const port = Number(process.env.PORT ?? process.env.WORKER_AGENT_PORT ?? "4101");
+const port = Number(process.env.PORT ?? process.env.WORKER_AGENT_PORT ?? "4011");
 const hostname = process.env.HOST?.trim() || "0.0.0.0";
 const logSink = new StdoutJsonLogSink({ defaultService: "worker-agent" });
 

@@ -7,7 +7,11 @@ import type {
   SequencedConversationEvent,
 } from "@agent-meal/protocol";
 import { StoredWebhookGateway } from "@agent-meal/adapters";
-import { createServerApp, SecretMemoryCache } from "../src/index.js";
+import {
+  createServerApp,
+  parseActiveConvValue,
+  SecretMemoryCache,
+} from "../src/index.js";
 import { createInMemoryServerDeps, SAMPLE_JPEG_BYTES } from "./helpers.js";
 
 function extractCookie(setCookie: string | null): string {
@@ -757,6 +761,20 @@ describe("apps/server stateless Core API routes", () => {
       expect(
         infra.setStore.get(`user:active_runs:${user.id}`)?.has("run_stale_expired"),
       ).toBe(false);
+
+      // Defensive normalization of legacy/new terminal statuses in conv:active JSON
+      expect(
+        parseActiveConvValue(JSON.stringify({ runId: "r1", status: "completed" })),
+      ).toEqual({ runId: "r1", status: "done", startedAt: undefined });
+      expect(
+        parseActiveConvValue(JSON.stringify({ runId: "r2", status: "failed" })),
+      ).toEqual({ runId: "r2", status: "error", startedAt: undefined });
+      expect(
+        parseActiveConvValue(JSON.stringify({ runId: "r3", status: "done" })),
+      ).toEqual({ runId: "r3", status: "done", startedAt: undefined });
+      expect(
+        parseActiveConvValue(JSON.stringify({ runId: "r4", status: "cancelled" })),
+      ).toEqual({ runId: "r4", status: "cancelled", startedAt: undefined });
     } finally {
       await ctx.close();
     }

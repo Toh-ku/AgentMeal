@@ -158,6 +158,17 @@ export class CreditService {
     referenceId: string;
     reason: string;
   }): Promise<{ account: CreditAccount; ledgerEntry: CreditLedgerEntry }> {
+    if (
+      !Number.isFinite(params.frozenCredits) ||
+      !Number.isFinite(params.actualCredits)
+    ) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "结算积分参数必须为有效有限数字。",
+        statusCode: 400,
+        retryable: false,
+      });
+    }
     const frozenAmountCredits = Math.max(0, Math.trunc(params.frozenCredits));
     const actualAmountCredits = Math.max(0, Math.trunc(params.actualCredits));
     const nowIso = this.clock.now().toISOString();
@@ -182,6 +193,14 @@ export class CreditService {
     referenceId: string;
     reason: string;
   }): Promise<{ account: CreditAccount; ledgerEntry: CreditLedgerEntry }> {
+    if (!Number.isFinite(params.frozenCredits)) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "退还冻结积分参数必须为有效有限数字。",
+        statusCode: 400,
+        retryable: false,
+      });
+    }
     const frozenAmountCredits = Math.max(0, Math.trunc(params.frozenCredits));
     const nowIso = this.clock.now().toISOString();
 

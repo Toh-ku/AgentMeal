@@ -573,4 +573,63 @@ describe("llm-gateway-client adapters against local mock gateway HTTP server", (
     expect((caught as AppError).code).toBe("MODEL_TIMEOUT");
     expect((caught as AppError).statusCode).toBe(504);
   });
+
+  it("resolves default timeouts from AGENTMEAL_*_TIMEOUT_MS env vars when config overrides are omitted", async () => {
+    const prevChat = process.env.AGENTMEAL_CHAT_TIMEOUT_MS;
+    const prevVision = process.env.AGENTMEAL_VISION_TIMEOUT_MS;
+    const prevSum = process.env.AGENTMEAL_SUMMARIZER_TIMEOUT_MS;
+
+    process.env.AGENTMEAL_CHAT_TIMEOUT_MS = "40";
+    process.env.AGENTMEAL_VISION_TIMEOUT_MS = "45";
+    process.env.AGENTMEAL_SUMMARIZER_TIMEOUT_MS = "50";
+
+    try {
+      const client = new GatewayClient({
+        gatewayUrl,
+        internalToken: INTERNAL_TOKEN,
+      });
+
+      nextChatHandler = () => {
+        // intentionally hang
+      };
+      nextVisionHandler = () => {
+        // intentionally hang
+      };
+      nextSummarizeHandler = () => {
+        // intentionally hang
+      };
+
+      const chatIter = client.streamChat({
+        messages: [{ role: "user", content: "hi" }],
+      });
+      await expect(chatIter.next()).rejects.toMatchObject({
+        code: "MODEL_TIMEOUT",
+        statusCode: 504,
+      });
+
+      await expect(
+        client.extractVision({
+          images: [{ data: "AA==", mimeType: "image/jpeg" }],
+          sourceType: "receipt_photo",
+        }),
+      ).rejects.toMatchObject({
+        code: "VLM_TIMEOUT",
+        statusCode: 504,
+      });
+
+      await expect(
+        client.summarize({ userPrompt: "hello" }),
+      ).rejects.toMatchObject({
+        code: "MODEL_TIMEOUT",
+        statusCode: 504,
+      });
+    } finally {
+      if (prevChat === undefined) delete process.env.AGENTMEAL_CHAT_TIMEOUT_MS;
+      else process.env.AGENTMEAL_CHAT_TIMEOUT_MS = prevChat;
+      if (prevVision === undefined) delete process.env.AGENTMEAL_VISION_TIMEOUT_MS;
+      else process.env.AGENTMEAL_VISION_TIMEOUT_MS = prevVision;
+      if (prevSum === undefined) delete process.env.AGENTMEAL_SUMMARIZER_TIMEOUT_MS;
+      else process.env.AGENTMEAL_SUMMARIZER_TIMEOUT_MS = prevSum;
+    }
+  });
 });

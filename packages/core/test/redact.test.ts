@@ -43,4 +43,33 @@ describe("security/redact", () => {
     expect(maskSecret("short")).toBe("***");
     expect(maskSecret(null)).toBeNull();
   });
+
+  it("handles circular references, Error instances, and Date serialization safely", () => {
+    const circular: Record<string, unknown> = {
+      safe: "鸡蛋",
+      apiKey: "sk-secret12345678",
+    };
+    circular.self = circular;
+
+    const err = new Error("request failed for Bearer my-secret-jwt-token");
+    const createdAt = new Date("2026-12-25T10:00:00.000Z");
+
+    const output = redact({
+      circular,
+      err,
+      createdAt,
+    }) as unknown as {
+      circular: { safe: string; apiKey: string; self: string };
+      err: { name: string; message: string };
+      createdAt: string;
+    };
+
+    expect(output.circular.safe).toBe("鸡蛋");
+    expect(output.circular.apiKey).toBe(REDACTED_PLACEHOLDER);
+    expect(output.circular.self).toBe("[Circular]");
+    expect(output.err.name).toBe("Error");
+    expect(output.err.message).not.toContain("my-secret-jwt-token");
+    expect(output.err.message).toContain(REDACTED_PLACEHOLDER);
+    expect(output.createdAt).toBe("2026-12-25T10:00:00.000Z");
+  });
 });

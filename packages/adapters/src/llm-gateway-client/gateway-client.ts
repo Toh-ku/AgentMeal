@@ -364,6 +364,21 @@ function parseSseEventBlock(
   }
 }
 
+function resolveTimeoutMs(
+  override: number | undefined,
+  envVar: string | undefined,
+  fallback: number,
+): number {
+  if (override !== undefined && Number.isFinite(override) && override > 0) {
+    return Math.floor(override);
+  }
+  const parsed = envVar ? Number(envVar.trim()) : Number.NaN;
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.floor(parsed);
+  }
+  return fallback;
+}
+
 export class GatewayClient {
   private readonly baseUrl: string;
   private readonly internalToken: string;
@@ -375,11 +390,21 @@ export class GatewayClient {
   constructor(config: GatewayClientConfig) {
     this.baseUrl = config.gatewayUrl.replace(/\/+$/, "");
     this.internalToken = config.internalToken;
-    this.defaultTimeoutMs = config.timeoutMs ?? DEFAULT_GATEWAY_TIMEOUT_MS;
-    this.visionTimeoutMs =
-      config.visionTimeoutMs ?? DEFAULT_GATEWAY_VISION_TIMEOUT_MS;
-    this.summarizeTimeoutMs =
-      config.summarizeTimeoutMs ?? DEFAULT_GATEWAY_SUMMARIZE_TIMEOUT_MS;
+    this.defaultTimeoutMs = resolveTimeoutMs(
+      config.timeoutMs,
+      process.env.AGENTMEAL_CHAT_TIMEOUT_MS,
+      DEFAULT_GATEWAY_TIMEOUT_MS,
+    );
+    this.visionTimeoutMs = resolveTimeoutMs(
+      config.visionTimeoutMs,
+      process.env.AGENTMEAL_VISION_TIMEOUT_MS,
+      DEFAULT_GATEWAY_VISION_TIMEOUT_MS,
+    );
+    this.summarizeTimeoutMs = resolveTimeoutMs(
+      config.summarizeTimeoutMs,
+      process.env.AGENTMEAL_SUMMARIZER_TIMEOUT_MS,
+      DEFAULT_GATEWAY_SUMMARIZE_TIMEOUT_MS,
+    );
     this.fetchFn = config.fetchFn ?? fetch;
   }
 

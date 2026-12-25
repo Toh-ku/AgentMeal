@@ -62,7 +62,7 @@ export interface ActiveRunStateRecord {
   runId: string;
   userId: string;
   conversationId: string;
-  status: "running" | "completed" | "failed" | "cancelled";
+  status: "running" | "done" | "cancelled" | "error";
   lastSeq: number;
   startedAt: string;
   updatedAt: string;
@@ -301,7 +301,7 @@ export function createWorkerAgent(
         let unsubscribeCancel: (() => Promise<void>) | null = null;
         let lastSeq = 0;
         let publishChain: Promise<void> = Promise.resolve();
-        let terminalStatus: "completed" | "failed" | "cancelled" = "completed";
+        let terminalStatus: "done" | "error" | "cancelled" = "done";
 
         const writeActiveState = async (
           status: ActiveRunStateRecord["status"],
@@ -538,7 +538,7 @@ export function createWorkerAgent(
               });
             }
           } else {
-            terminalStatus = "completed";
+            terminalStatus = "done";
             const actualCredits =
               await usageLedgerRepo.sumCreditsByCorrelationId(cmd.runId);
             await creditService.settleFromUsage({
@@ -551,7 +551,7 @@ export function createWorkerAgent(
             });
           }
         } catch (err) {
-          terminalStatus = "failed";
+          terminalStatus = "error";
           const appErr =
             err instanceof AppError
               ? err

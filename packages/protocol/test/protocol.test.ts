@@ -848,4 +848,22 @@ describe("@agent-meal/protocol schemas", () => {
     });
     expect(confirmOut.draft.cacheHit).toBe(true);
   });
+
+  it("enforces bounded integer limits on AdminAdjustCreditsInputSchema", () => {
+    for (const validDelta of [-100_000_000, -1, 1, 100_000_000]) {
+      const parsed = AdminAdjustCreditsInputSchema.safeParse({
+        deltaCredits: validDelta,
+        reason: "合理边界调整",
+      });
+      expect(parsed.success, `expected valid delta ${validDelta}`).toBe(true);
+    }
+
+    for (const invalidDelta of [0, 100_000_001, -100_000_001, 1e20]) {
+      const parsed = AdminAdjustCreditsInputSchema.safeParse({
+        deltaCredits: invalidDelta,
+        reason: "越界或无效调整",
+      });
+      expect(parsed.success, `expected invalid delta ${invalidDelta}`).toBe(false);
+    }
+  });
 });

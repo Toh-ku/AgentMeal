@@ -49,7 +49,7 @@ describe("CreditService + PgCreditRepository + PgLlmUsageLedgerRepository end-to
     creditService = new CreditService(
       creditRepo,
       controlRepo,
-      { now: () => new Date("2026-12-25T11:00:00.000Z") },
+      { now: () => new Date() },
       { nextId: (prefix = "id") => `${prefix}_${++seq}_${crypto.randomBytes(3).toString("hex")}` },
     );
   });
@@ -84,7 +84,7 @@ describe("CreditService + PgCreditRepository + PgLlmUsageLedgerRepository end-to
       TARGET_USER_ID,
     ]);
 
-    const now = "2026-12-25T11:00:00.000Z";
+    const now = new Date().toISOString();
     adminUser = await controlRepo.createUser({
       id: ADMIN_USER_ID,
       username: "credit_admin",
@@ -128,7 +128,7 @@ describe("CreditService + PgCreditRepository + PgLlmUsageLedgerRepository end-to
 
   it("prevents oversell under concurrent Promise.all freezeForChat and freezeForVision", async () => {
     // Configure tight balance of 130 credits
-    await creditRepo.ensureAccount(TARGET_USER_ID, 130, "2026-12-25T11:00:00.000Z");
+    await creditRepo.ensureAccount(TARGET_USER_ID, 130, new Date().toISOString());
 
     // 5 concurrent chat freezes (each 50 credits) -> at most 2 can succeed (100 frozen, 30 left)
     const chatResults = await Promise.allSettled(
@@ -162,7 +162,7 @@ describe("CreditService + PgCreditRepository + PgLlmUsageLedgerRepository end-to
 
   it("settles multi-round usage via sumCreditsByCorrelationId (refund surplus & charge overage)", async () => {
     await creditService.grantInitialCredits(TARGET_USER_ID);
-    const now = "2026-12-25T11:05:00.000Z";
+    const now = new Date().toISOString();
 
     // Case A: Multi-round run where actual < frozen (refund surplus)
     const runA = uid("run_surplus");
@@ -352,7 +352,7 @@ describe("CreditService + PgCreditRepository + PgLlmUsageLedgerRepository end-to
   });
 
   it("enforces adminAdjust permissions, frozen-floor 409 guard, and admin audit trail", async () => {
-    await creditRepo.ensureAccount(TARGET_USER_ID, 200, "2026-12-25T11:00:00.000Z");
+    await creditRepo.ensureAccount(TARGET_USER_ID, 200, new Date().toISOString());
     await creditService.freezeForVision(TARGET_USER_ID, uid("job_hold"));
 
     // Non-admin rejected with 403
@@ -393,14 +393,21 @@ describe("CreditService + PgCreditRepository + PgLlmUsageLedgerRepository end-to
     expect(adjusted.ledgerEntry.type).toBe("admin_adjust");
     expect(adjusted.ledgerEntry.createdByUserId).toBe(ADMIN_USER_ID);
 
-    const audits = await controlRepo.listRecentAdminAudits(10);
-    const matching = audits.find(
-      (a) =>
-        a.eventType === "admin.credits_adjusted" &&
-        a.entityId === TARGET_USER_ID,
+    const auditRes = await pools.systemPool.query<{
+      event_type: string;
+      entity_id: string;
+      payload_json: Record<string, unknown>;
+    }>(
+      `SELECT event_type, entity_id, payload_json
+       FROM admin_audit_events
+       WHERE entity_id = $1 AND event_type = $2
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [TARGET_USER_ID, "admin.credits_adjusted"],
     );
+    const matching = auditRes.rows[0];
     expect(matching).toBeDefined();
-    expect(matching?.payload).toMatchObject({
+    expect(matching?.payload_json).toMatchObject({
       adminId: ADMIN_USER_ID,
       deltaCredits: 800,
       balanceAfter: 1000,
