@@ -7,7 +7,6 @@ export * from "./conversation-coordinator.js";
 export * from "./http-utils.js";
 export * from "./middleware/idempotency.js";
 export * from "./middleware/trace-context.js";
-export * from "./secret-cache.js";
 
 export interface StartedHttpServer {
   port: number;

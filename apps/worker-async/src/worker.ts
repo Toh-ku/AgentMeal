@@ -36,7 +36,6 @@ import {
   RedisPubSub,
   SecretEnvelopeCipher,
   StoredWebhookGateway,
-  WEBHOOK_SECRET_INVALIDATION_CHANNEL,
   createPgPools,
   createPgTenantRepositories,
   createRedisClient,
@@ -49,8 +48,6 @@ type RedisClient = ReturnType<typeof createRedisClient>;
 const DEFAULT_OUTBOX_BATCH_SIZE = 20;
 const DEFAULT_OUTBOX_POLL_INTERVAL_MS = 1_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 10_000;
-const DEFAULT_WEBHOOK_CACHE_TTL_MS = 300_000;
-const MAX_CACHED_WEBHOOK_GATEWAYS = 1_000;
 
 const CompactionPayloadSchema = z.object({
   conversationId: z.string().min(1),
@@ -154,9 +151,6 @@ export function createWorkerAsync(
   );
   const groupId = options.groupId ?? "worker-async";
 
-  // Bounded cache of StoredWebhookGateway per tenant, invalidated via Redis Pub/Sub
-  const webhookGateways = new Map<string, StoredWebhookGateway>();
-  let unsubscribeWebhookInvalidation: (() => Promise<void>) | null = null;
   let subscription: EventBusSubscription | null = null;
   let relayTimer: ReturnType<typeof setTimeout> | null = null;
   let relayInFlight: Promise<number> | null = null;
@@ -174,29 +168,10 @@ export function createWorkerAsync(
   };
 
   const getWebhookGateway = (userId: string): StoredWebhookGateway => {
-    const existing = webhookGateways.get(userId);
-    if (existing) {
-      // Refresh LRU insertion order
-      webhookGateways.delete(userId);
-      webhookGateways.set(userId, existing);
-      return existing;
-    }
     const repos = createPgTenantRepositories(txManager, userId, {
-      pubSub,
       cipher: secretCipher,
     });
-    const gateway = new StoredWebhookGateway(repos.webhookSecrets, webhookSender, {
-      cacheTtlMs: DEFAULT_WEBHOOK_CACHE_TTL_MS,
-      userId,
-    });
-    if (webhookGateways.size >= MAX_CACHED_WEBHOOK_GATEWAYS) {
-      const oldestKey = webhookGateways.keys().next().value;
-      if (oldestKey) {
-        webhookGateways.delete(oldestKey);
-      }
-    }
-    webhookGateways.set(userId, gateway);
-    return gateway;
+    return new StoredWebhookGateway(repos.webhookSecrets, webhookSender);
   };
 
   const checkPostgres = async (): Promise<boolean> => {
@@ -492,26 +467,6 @@ export function createWorkerAsync(
       await kafkaBus.ensureTopics();
     }
 
-    unsubscribeWebhookInvalidation = await pubSub.subscribe(
-      WEBHOOK_SECRET_INVALIDATION_CHANNEL,
-      (message) => {
-        try {
-          const parsed = JSON.parse(message) as { userId?: string };
-          if (parsed.userId) {
-            webhookGateways.get(parsed.userId)?.invalidate();
-          } else {
-            for (const gw of webhookGateways.values()) {
-              gw.invalidate();
-            }
-          }
-        } catch {
-          for (const gw of webhookGateways.values()) {
-            gw.invalidate();
-          }
-        }
-      },
-    );
-
     subscription = await kafkaBus.subscribe<OutboxEvent>({
       topic: KAFKA_TOPICS.OUTBOX_EVENTS,
       groupId,
@@ -583,12 +538,6 @@ export function createWorkerAsync(
     if (closed) return;
     closed = true;
     await beginShutdown();
-    if (unsubscribeWebhookInvalidation) {
-      const unsub = unsubscribeWebhookInvalidation;
-      unsubscribeWebhookInvalidation = null;
-      await unsub().catch(() => {});
-    }
-    webhookGateways.clear();
     if (ownsKafkaBus) {
       await kafkaBus.close().catch(() => {});
     }

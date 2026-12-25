@@ -52,7 +52,6 @@ import {
   type TransactionManager,
   type WebhookSecretStore,
 } from "@agent-meal/core";
-import { WEBHOOK_SECRET_INVALIDATION_CHANNEL } from "@agent-meal/adapters";
 import type {
   ConversationRunRedisStore,
   CreateServerAppOptions,
@@ -1009,10 +1008,6 @@ export function createInMemoryServerDeps(
       },
       async saveWebhookSecrets(secrets) {
         state.webhookSecrets = secrets;
-        await pubSub.publish(
-          WEBHOOK_SECRET_INVALIDATION_CHANNEL,
-          JSON.stringify({ userId }),
-        );
       },
     };
 

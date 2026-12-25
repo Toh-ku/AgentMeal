@@ -1,8 +1,8 @@
 # ADR 0046: 按领域拆分 `apps/server` 单体路由并移除 Webhook 进程内缓存链路
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-25
-- 影响规范：—
+- 影响规范：02, 03, 06
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[ADR 0022](0022-encrypted-secret-tables-with-key-rotation.md)、[ADR 0037](0037-decompose-stateless-api-async-workers-and-cronjob.md)
 
 ## 背景（Context）

@@ -65,9 +65,6 @@ export function createPgTenantRepositories(
       txManager,
       safeUserId,
       resolvedOptions.cipher,
-      {
-        pubSub: resolvedOptions.pubSub,
-      },
     ),
   };
 }

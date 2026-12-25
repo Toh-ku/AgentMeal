@@ -1,15 +1,11 @@
 import {
   AppError,
-  type PubSub,
   type StoredWebhookSecrets,
   type WebhookSecretStore,
 } from "@agent-meal/core";
 import { toIsoString } from "./mappers.js";
 import { assertSafeUserId } from "./pools.js";
 import type { PgTransactionManager } from "./transaction-manager.js";
-
-export const WEBHOOK_SECRET_INVALIDATION_CHANNEL =
-  "secrets:webhook:invalidate";
 
 export const PG_SECRET_ENVELOPE_FORMAT = "v1:aes-256-gcm" as const;
 
@@ -47,19 +43,13 @@ interface SecretEnvelopeRow {
 
 export class PgUserWebhookSecretStore implements WebhookSecretStore {
   private readonly userId: string;
-  private readonly pubSub?: PubSub;
-  private readonly invalidationChannel: string;
 
   constructor(
     private readonly txManager: PgTransactionManager,
     userId: string,
     private readonly cipher?: PgSecretCipher,
-    options?: { pubSub?: PubSub; invalidationChannel?: string },
   ) {
     this.userId = assertSafeUserId(userId);
-    this.pubSub = options?.pubSub;
-    this.invalidationChannel =
-      options?.invalidationChannel ?? WEBHOOK_SECRET_INVALIDATION_CHANNEL;
   }
 
   private requireCipher(): PgSecretCipher {
@@ -156,12 +146,5 @@ export class PgUserWebhookSecretStore implements WebhookSecretStore {
         ],
       );
     });
-
-    if (this.pubSub) {
-      await this.pubSub.publish(
-        this.invalidationChannel,
-        JSON.stringify({ userId: this.userId }),
-      );
-    }
   }
 }

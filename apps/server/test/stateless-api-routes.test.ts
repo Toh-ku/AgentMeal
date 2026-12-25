@@ -10,7 +10,6 @@ import { StoredWebhookGateway } from "@agent-meal/adapters";
 import {
   createServerApp,
   parseActiveConvValue,
-  SecretMemoryCache,
 } from "../src/index.js";
 import { createInMemoryServerDeps, SAMPLE_JPEG_BYTES } from "./helpers.js";
 
@@ -521,7 +520,7 @@ describe("apps/server stateless Core API routes", () => {
         (JSON.parse(cancelSignal!.message) as ConversationCancelSignal).runId,
       ).toBe(runId2);
 
-      // Admin disables user -> revokes sessions, publishes secrets:webhook:invalidate, cancels active runs
+      // Admin disables user -> revokes sessions and cancels active runs
       const disableRes = await ctx.app.request(
         `/api/v1/admin/users/${user.id}`,
         {
@@ -538,7 +537,7 @@ describe("apps/server stateless Core API routes", () => {
         infra.publishedPubSub.some(
           (p) => p.channel === "secrets:webhook:invalidate",
         ),
-      ).toBe(true);
+      ).toBe(false);
 
       // Disabled user session is immediately rejected (401)
       const disabledCall = await ctx.app.request("/api/v1/inventory", {
@@ -559,29 +558,6 @@ describe("apps/server stateless Core API routes", () => {
       await ctx.beginShutdown(200);
       const drainingReadyz = await ctx.app.request("/readyz");
       expect(drainingReadyz.status).toBe(503);
-    } finally {
-      await ctx.close();
-    }
-  });
-
-  it("evicts SecretMemoryCache across replicas on Redis secrets:webhook:invalidate", async () => {
-    const cache = new SecretMemoryCache<{ webhookUrl: string } | null>();
-    cache.set("usr_0000000000000001", { webhookUrl: "https://example.com/a" });
-
-    const infra = createInMemoryServerDeps({
-      webhookSecretCache: cache as never,
-    });
-    const ctx = createServerApp(infra.options);
-
-    try {
-      await ctx.ready;
-      expect(cache.get("usr_0000000000000001").hit).toBe(true);
-
-      await ctx.pubSub.publish(
-        "secrets:webhook:invalidate",
-        JSON.stringify({ userId: "usr_0000000000000001" }),
-      );
-      expect(cache.get("usr_0000000000000001").hit).toBe(false);
     } finally {
       await ctx.close();
     }

@@ -1,6 +1,6 @@
 # 06. 临期食材 Webhook 推送规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0036](../adr/0036-adopt-kafka-event-bus-and-redis-coordination.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0036](../adr/0036-adopt-kafka-event-bus-and-redis-coordination.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0046](../adr/0046-split-api-routes-and-drop-webhook-memory-cache.md)。
 
 AgentMeal 将 Webhook 严格定位为**可选的出站轻推送通道**，用于在用户不主动打开网页时，每日一次推送冰箱临期食材极简摘要。在 v1.0.0 分布式架构中，定时触发由 `apps/cron reminders-sweep` 写入 Outbox，实际投递由 `apps/worker-async` 消费完成，并通过 Redis Pub/Sub 在多副本间实时失效加密凭据缓存。
 
@@ -60,7 +60,7 @@ flowchart LR
 | 端点 | 用途 | 关键行为与约束 |
 | --- | --- | --- |
 | `GET /api/v1/settings/reminders` | 查询当前用户临期提醒配置与最近送达状态 | 未配置过时返回默认值（`enabled: false`、`channel: "generic_json"`、`withinDays: 3`、`remindHour: 18`、`timezone: "Asia/Shanghai"`、`updatedAt: null`）；绝不回传明文 URL 或密钥 |
-| `PUT /api/v1/settings/reminders` | 更新提醒配置与凭据 | 先校验 IANA 时区与新 URL（含 DNS SSRF）；若 `enabled=true` 且无有效 URL 返回 `400 VALIDATION_ERROR`；在单次 PG 事务内同步保存 `reminder_settings`、更新/删除 `user_secrets` 并写 `reminder.settings_updated` 审计；清理当前副本 `SecretMemoryCache` 并向 Redis Pub/Sub `secrets:webhook:invalidate` 广播 `{ userId }` 通知所有 `api` 与 `worker-async` 副本失效缓存；成功更新时自动清空历史失败退避（`nextRetryAt=null, dailyFailCount=0`） |
+| `PUT /api/v1/settings/reminders` | 更新提醒配置与凭据 | 先校验 IANA 时区与新 URL（含 DNS SSRF）；若 `enabled=true` 且无有效 URL 返回 `400 VALIDATION_ERROR`；在单次 PG 事务内同步保存 `reminder_settings`、更新/删除 `user_secrets` 并写 `reminder.settings_updated` 审计（无进程内缓存，强一致生效）；成功更新时自动清空历史失败退避（`nextRetryAt=null, dailyFailCount=0`） |
 | `POST /api/v1/settings/reminders/test` | 立即发送测试推送验证通道连通性 | 基于 `RedisSlidingWindowRateLimiter` 跨副本限流（默认单用户 `5 次 / 60s`，超限 `429`）；未配置 URL 返回 `400`；发信前再次校验 SSRF；记录 `reminder.test_sent` 或 `reminder.test_failed` 审计；上游返回非 2xx 或超时时返回 `502 WEBHOOK_DELIVERY_FAILED` |
 
 ## 5. 推送通道与消息格式规范
