@@ -9,20 +9,35 @@ import { streamSimple as streamOpenAICompletions } from "@earendil-works/pi-ai/a
 import { streamSimple as streamAnthropicMessages } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { streamSimple as streamGoogleGenAi } from "@earendil-works/pi-ai/api/google-generative-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import type { ProviderKind } from "@agent-meal/protocol";
-import type { SecretStore, StoredProviderSettings } from "@agent-meal/core";
 
 export const DEFAULT_CHAT_MAX_TOKENS = 16_384;
 export const DEFAULT_VISION_MAX_TOKENS = 16_384;
 
-const DEFAULT_BASE_URLS: Record<ProviderKind, string> = {
+export type PiProviderKind =
+  | "deepseek"
+  | "openai_compatible"
+  | "gemini"
+  | "anthropic";
+
+export interface PiProviderSettings {
+  provider: PiProviderKind;
+  baseUrl: string | null;
+  chatModel: string;
+  visionModel: string;
+  apiKey: string | null;
+  visionProvider: PiProviderKind | null;
+  visionBaseUrl: string | null;
+  visionApiKey: string | null;
+}
+
+const DEFAULT_BASE_URLS: Record<PiProviderKind, string> = {
   deepseek: "https://api.deepseek.com",
   openai_compatible: "https://api.openai.com/v1",
   gemini: "https://generativelanguage.googleapis.com/v1beta",
   anthropic: "https://api.anthropic.com",
 };
 
-const DEFAULT_FALLBACK_SETTINGS: StoredProviderSettings = {
+const DEFAULT_FALLBACK_SETTINGS: PiProviderSettings = {
   provider: "deepseek",
   baseUrl: DEFAULT_BASE_URLS.deepseek,
   chatModel: "deepseek-chat",
@@ -31,10 +46,9 @@ const DEFAULT_FALLBACK_SETTINGS: StoredProviderSettings = {
   visionProvider: null,
   visionBaseUrl: null,
   visionApiKey: null,
-  updatedAt: null,
 };
 
-function mapProviderToApi(provider: ProviderKind): Api {
+function mapProviderToApi(provider: PiProviderKind): Api {
   switch (provider) {
     case "deepseek":
     case "openai_compatible":
@@ -46,7 +60,7 @@ function mapProviderToApi(provider: ProviderKind): Api {
   }
 }
 
-function mapProviderId(provider: ProviderKind): string {
+function mapProviderId(provider: PiProviderKind): string {
   switch (provider) {
     case "deepseek":
       return "deepseek";
@@ -60,13 +74,15 @@ function mapProviderId(provider: ProviderKind): string {
 }
 
 export function resolvePiModelConfig(
-  secretStore: SecretStore,
   mode: "chat" | "vision",
+  settingsOverride?: Partial<PiProviderSettings>,
 ): { model: Model<Api>; apiKey: string | undefined } {
-  const settings =
-    secretStore.getProviderSettings() ?? DEFAULT_FALLBACK_SETTINGS;
+  const settings: PiProviderSettings = {
+    ...DEFAULT_FALLBACK_SETTINGS,
+    ...settingsOverride,
+  };
 
-  const effectiveProvider: ProviderKind =
+  const effectiveProvider: PiProviderKind =
     mode === "vision" && settings.visionProvider
       ? settings.visionProvider
       : settings.provider;
@@ -128,9 +144,11 @@ export function dispatchPiStreamSimple(
   );
 }
 
-export function createLivePiStreamFn(secretStore: SecretStore): StreamFn {
+export function createLivePiStreamFn(
+  settingsOverride?: Partial<PiProviderSettings>,
+): StreamFn {
   return (model, context, options) => {
-    const resolved = resolvePiModelConfig(secretStore, "chat");
+    const resolved = resolvePiModelConfig("chat", settingsOverride);
     return dispatchPiStreamSimple(model, context, {
       ...options,
       apiKey: options?.apiKey ?? resolved.apiKey,

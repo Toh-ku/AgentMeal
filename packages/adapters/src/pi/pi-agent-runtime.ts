@@ -26,12 +26,12 @@ import {
   type AuditRepository,
   type Clock,
   type IdGenerator,
-  type SecretStore,
 } from "@agent-meal/core";
 import {
   createLivePiStreamFn,
   resolvePiModelConfig,
   resolveTimeoutMs,
+  type PiProviderSettings,
 } from "./model-factory.js";
 import {
   AGENT_TOOL_JSON_SCHEMAS,
@@ -42,7 +42,7 @@ const MAX_TOOL_RESULT_CHARS = 8000;
 export const DEFAULT_CHAT_TIMEOUT_MS = 90_000;
 
 export interface PiAgentRuntimeOptions {
-  secretStore: SecretStore;
+  providerSettings?: Partial<PiProviderSettings>;
   streamFn?: StreamFn;
   chatTimeoutMs?: number;
   audit?: AuditRepository;
@@ -92,12 +92,13 @@ function truncateToolText(text: string): string {
 }
 
 export class PiAgentRuntime implements AgentRuntime {
-  constructor(private readonly options: PiAgentRuntimeOptions) {}
+  constructor(private readonly options: PiAgentRuntimeOptions = {}) {}
 
   async runTurn(input: AgentTurnInput): Promise<AgentTurnOutput> {
-    const resolved = resolvePiModelConfig(this.options.secretStore, "chat");
+    const resolved = resolvePiModelConfig("chat", this.options.providerSettings);
     const baseStreamFn =
-      this.options.streamFn ?? createLivePiStreamFn(this.options.secretStore);
+      this.options.streamFn ??
+      createLivePiStreamFn(this.options.providerSettings);
     const chatTimeoutMs = resolveTimeoutMs(
       this.options.chatTimeoutMs,
       process.env.AGENTMEAL_CHAT_TIMEOUT_MS,
@@ -275,7 +276,7 @@ export class PiAgentRuntime implements AgentRuntime {
               .join("、");
             const reason = `安全拦截：提案命中用户过敏原（${matched}），严禁生成待确认动作。`;
             allergenBlockedReasons.push(reason);
-            this.options.audit?.append({
+            await this.options.audit?.append({
               id: this.options.ids?.nextId("aud") ?? `aud_${Date.now()}`,
               eventType: "allergen.blocked",
               actor: "system",
@@ -309,7 +310,7 @@ export class PiAgentRuntime implements AgentRuntime {
           isError: ctx.isError,
         });
 
-        this.options.audit?.append({
+        await this.options.audit?.append({
           id: this.options.ids?.nextId("aud") ?? `aud_${Date.now()}`,
           eventType: "agent.tool_executed",
           actor: "agent",

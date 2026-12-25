@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  InMemorySecretStore,
   SAMPLE_JPEG_BYTES,
   SAMPLE_PNG_BYTES,
-} from "@agent-meal/fakes";
+} from "../../../tests/fixtures/receipt-fixtures.js";
 import {
   createFakePiStreamFn,
   PiVisionIntakeProvider,
@@ -47,7 +46,7 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
       };
     });
 
-    const provider = new PiVisionIntakeProvider(new InMemorySecretStore(), {
+    const provider = new PiVisionIntakeProvider({
       streamFn,
       visionTimeoutMs: 5_000,
     });
@@ -65,7 +64,11 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
     expect(result.items.map((i) => i.name)).toEqual(["鸡蛋", "猪排骨"]);
 
     expect(Array.isArray(capturedContent)).toBe(true);
-    const blocks = capturedContent as Array<{ type: string; text?: string; mimeType?: string }>;
+    const blocks = capturedContent as Array<{
+      type: string;
+      text?: string;
+      mimeType?: string;
+    }>;
     expect(blocks).toHaveLength(3);
     expect(blocks[0]?.type).toBe("text");
     expect(blocks[0]?.text).toContain("共 2 张图片");
@@ -83,22 +86,6 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
       "gemini",
       "anthropic",
     ] as const) {
-      const secretStore = new InMemorySecretStore();
-      secretStore.saveProviderSettings({
-        provider: providerKind,
-        baseUrl:
-          providerKind === "openai_compatible"
-            ? "https://api.example.com/v1"
-            : null,
-        chatModel: "step-5",
-        visionModel: "step-5",
-        apiKey: "test-key",
-        visionProvider: null,
-        visionBaseUrl: null,
-        visionApiKey: null,
-        updatedAt: "2026-12-15T00:00:00.000Z",
-      });
-
       let capturedModelMaxTokens: number | undefined;
       let capturedOptions: Record<string, unknown> | undefined;
       let capturedSystemPrompt = "";
@@ -114,7 +101,17 @@ describe("PiVisionIntakeProvider multi-image extraction (ADR 0018)", () => {
         return { text: validResponse };
       });
 
-      const provider = new PiVisionIntakeProvider(secretStore, {
+      const provider = new PiVisionIntakeProvider({
+        providerSettings: {
+          provider: providerKind,
+          baseUrl:
+            providerKind === "openai_compatible"
+              ? "https://api.example.com/v1"
+              : null,
+          chatModel: "step-5",
+          visionModel: "step-5",
+          apiKey: "test-key",
+        },
         streamFn: (model, context, options) => {
           capturedModelMaxTokens = model.maxTokens;
           capturedOptions = options as Record<string, unknown> | undefined;

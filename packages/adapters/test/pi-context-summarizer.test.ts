@@ -4,7 +4,6 @@ import {
   DeterministicFallbackSummarizer,
   FallbackContextSummarizer,
 } from "@agent-meal/core";
-import { InMemorySecretStore } from "@agent-meal/fakes";
 import {
   PiContextSummarizer,
   createFakePiStreamFn,
@@ -70,7 +69,7 @@ describe("PiContextSummarizer", () => {
     let capturedModelMaxTokens: number | undefined;
     let capturedOptions: Record<string, unknown> | undefined;
 
-    const summarizer = new PiContextSummarizer(new InMemorySecretStore(), {
+    const summarizer = new PiContextSummarizer({
       streamFn: (model, context, options) => {
         capturedModelMaxTokens = model.maxTokens;
         capturedOptions = options as Record<string, unknown> | undefined;
@@ -101,7 +100,7 @@ describe("PiContextSummarizer", () => {
 
   it("falls back cleanly to DeterministicFallbackSummarizer when LLM times out or returns invalid JSON", async () => {
     const { streamFn: hangFn } = createFakePiStreamFn([{ hang: true }]);
-    const hangingPrimary = new PiContextSummarizer(new InMemorySecretStore(), {
+    const hangingPrimary = new PiContextSummarizer({
       streamFn: hangFn,
       timeoutMs: 40,
     });
@@ -126,7 +125,7 @@ describe("PiContextSummarizer", () => {
       { text: "这不是合法 JSON" },
     ]);
     const badWrapper = new FallbackContextSummarizer(
-      new PiContextSummarizer(new InMemorySecretStore(), {
+      new PiContextSummarizer({
         streamFn: badJsonFn,
         timeoutMs: 1_000,
       }),

@@ -2,7 +2,6 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { ReceiptSourceType } from "@agent-meal/protocol";
 import type {
-  SecretStore,
   VisionIntakeProvider,
   VisionReceiptImageInput,
 } from "@agent-meal/core";
@@ -11,6 +10,7 @@ import {
   resolvePiModelConfig,
   resolveTimeoutMs,
   runSinglePiStream,
+  type PiProviderSettings,
 } from "./model-factory.js";
 
 const RECEIPT_EXTRACTION_SYSTEM_PROMPT = [
@@ -81,6 +81,7 @@ export function extractJsonObject(rawText: string): unknown {
 export const DEFAULT_VISION_TIMEOUT_MS = 60_000;
 
 export interface PiVisionIntakeProviderOptions {
+  providerSettings?: Partial<PiProviderSettings>;
   visionTimeoutMs?: number;
   streamFn?: StreamFn;
 }
@@ -88,11 +89,10 @@ export interface PiVisionIntakeProviderOptions {
 export class PiVisionIntakeProvider implements VisionIntakeProvider {
   private readonly visionTimeoutMs: number;
   private readonly streamFn?: StreamFn;
+  private readonly providerSettings?: Partial<PiProviderSettings>;
 
-  constructor(
-    private readonly secretStore: SecretStore,
-    options?: PiVisionIntakeProviderOptions,
-  ) {
+  constructor(options?: PiVisionIntakeProviderOptions) {
+    this.providerSettings = options?.providerSettings;
     this.visionTimeoutMs = resolveTimeoutMs(
       options?.visionTimeoutMs,
       process.env.AGENTMEAL_VISION_TIMEOUT_MS,
@@ -108,7 +108,10 @@ export class PiVisionIntakeProvider implements VisionIntakeProvider {
     sourceType: ReceiptSourceType;
     signal?: AbortSignal;
   }): Promise<unknown> {
-    const { model, apiKey } = resolvePiModelConfig(this.secretStore, "vision");
+    const { model, apiKey } = resolvePiModelConfig(
+      "vision",
+      this.providerSettings,
+    );
     if (!this.streamFn && !apiKey) {
       throw new Error(
         "未配置模型 API Key，请先在设置中配置 DeepSeek 或兼容 Provider 密钥。",

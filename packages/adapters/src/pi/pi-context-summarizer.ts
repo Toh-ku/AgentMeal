@@ -10,12 +10,12 @@ import {
 import {
   redactString,
   type ContextSummarizer,
-  type SecretStore,
 } from "@agent-meal/core";
 import {
   resolvePiModelConfig,
   resolveTimeoutMs,
   runSinglePiStream,
+  type PiProviderSettings,
 } from "./model-factory.js";
 import { extractJsonObject } from "./pi-vision-provider.js";
 
@@ -34,6 +34,7 @@ const SUMMARIZER_SYSTEM_PROMPT = [
 ].join("\n");
 
 export interface PiContextSummarizerOptions {
+  providerSettings?: Partial<PiProviderSettings>;
   streamFn?: StreamFn;
   timeoutMs?: number;
 }
@@ -87,7 +88,6 @@ export class PiContextSummarizer implements ContextSummarizer {
   private readonly timeoutMs: number;
 
   constructor(
-    private readonly secretStore: SecretStore,
     private readonly options: PiContextSummarizerOptions = {},
   ) {
     this.timeoutMs = resolveTimeoutMs(
@@ -102,7 +102,10 @@ export class PiContextSummarizer implements ContextSummarizer {
     messagesToCompact: Message[];
     workingContext: WorkingContext;
   }): Promise<ContextCompactionResult> {
-    const { model, apiKey } = resolvePiModelConfig(this.secretStore, "chat");
+    const { model, apiKey } = resolvePiModelConfig(
+      "chat",
+      this.options.providerSettings,
+    );
     if (!this.options.streamFn && !apiKey) {
       throw new Error("未配置模型 API Key，跳过 LLM 摘要压缩");
     }

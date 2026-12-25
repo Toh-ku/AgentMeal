@@ -15,8 +15,16 @@
   "dependencies": {
     "@agent-meal/core": "workspace:*",
     "@agent-meal/protocol": "workspace:*",
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/s3-request-presigner": "^3.1197.0",
     "@earendil-works/pi-agent-core": "^1.8.0",
     "@earendil-works/pi-ai": "^1.8.0",
+    "ioredis": "^6.2.0",
+    "kafkajs": "^2.2.4",
+    "pg": "^8.23.1",
     "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }
