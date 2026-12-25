@@ -34,6 +34,7 @@
 | **M11** | 单库 SQLite 重构、统一共享模型、密文密钥入库、Webhook 网关边界与灾备治理（v0.5.0–v0.5.2） | 落地 ADR 0021–0026：取消 `users/<userId>/` 目录与 `TenantRuntimePool` 合并为单一 `agentmeal.db` + 扁平 `receipts/`；复合外键 + 作用域仓储防串户；取消普通用户 BYOK 统一使用管理员共享模型与配额；`system_secrets`/`user_secrets` 强制信封加密入库与主密钥轮换；全表约束、查询下推、事务边界修复与异步 `scrypt`；一致热备（含原图）+ `restore` + 孤儿清理/配额；临期 Webhook 凭据网关边界与轻量有界并发巡检 | 013, 014, 015 | 新增单库越权隔离、事务/查询加固、统一共享模型、密文密钥轮换、热备恢复与孤儿配额 E2E 及 `pnpm verify:all` 全绿 | DONE |
 | **v0.5.3–v0.5.5** | 视觉低思考收敛、对话渲染体验与低 TTFT 上下文优化 | 落地 ADR 0027–0030：跨厂商通用视觉低思考与 `16384` 输出上限（对话 `16384` / 摘要 `2048`）、前端 Streamdown 流式渲染与折叠式工具活动条（流式结束后展示新 `PendingAction` 卡片）、L1 去工程化提示词、尾部动态在库清单注入与工具收敛优先并行策略 | 未走计划，直接实现 | 全量单测、E2E 与前端构建回归全绿 | DONE |
 | **v0.5.6** | 对话后台解耦运行、断线续流与非阻塞切换体验 | 落地 ADR 0031：服务端 `ConversationRunManager` 解耦推理与 SSE 连接、按序号断线续流（`/stream`）、显式取消（`/cancel`）与单用户并发上限（3），前端按 `conversationId` 维护全局流状态并解除切 Tab / 切会话 / 刷新中断 | 016 | 新增后端断线续流与浏览器非阻塞切换 E2E 及 `pnpm verify:all` 全绿 | DONE |
+| **v0.6.0** | 三段式小票算子管线引擎、纠错闭环与离线黄金评测集 | 落地 ADR 0032–0033：在 `packages/core` 建立标准 `ReceiptPipeline` + `ReceiptOperator` 三段式引擎（前置去重/质量门禁/缓存复用 + 条目级容错抽取 + 7 个确定性后置清洗富化算子）、算子级可观测报告、`confirmDraft` 用户纠错 Diff 闭环与 `pnpm eval:receipt-pipeline` 离线黄金评测门禁 | 017 | 离线黄金评测集（≥ 25 Case）全部门槛通过、新增管线与纠错闭环 E2E 及 `pnpm verify:all` 全绿 | DONE |
 
 ## 计划总表
 
@@ -55,3 +56,4 @@
 | [014](014-encrypted-secret-tables-and-master-key-rotation.md) | 移除普通用户 BYOK 并落地敏感密钥强制信封加密入库与主密钥轮换 | M11 | M | ADR 0022, ADR 0025, 基线 0.5.1, plan 013 | DONE |
 | [015](015-consistent-backup-restore-orphan-cleanup-and-legacy-migration.md) | 落地一致性热备恢复、孤儿原图/配额治理与 v0.4 遗留数据清理脚本 | M11 | M | ADR 0024, plan 013, plan 014 | DONE |
 | [016](016-detached-conversation-runs-and-non-blocking-chat-navigation.md) | 落地对话后台解耦运行、SSE 断线续流与非阻塞切换体验 | v0.5.6 | M | ADR 0031, ADR 0008–0010 | DONE |
+| [017](017-operator-based-receipt-pipeline-and-offline-eval.md) | 落地三段式小票算子管线引擎、可观测纠错闭环与离线黄金评测集 | v0.6.0 | L | ADR 0032, ADR 0033, ADR 0003, ADR 0018, ADR 0019 | DONE |
