@@ -10,10 +10,10 @@ import {
 import {
   AGENT_TOOL_JSON_SCHEMAS,
   PiAgentRuntime,
-  createFakePiStreamFn,
+  createDefaultVirtualModel,
   extractJsonObject,
-  resolvePiModelConfig,
 } from "../src/index.js";
+import { createFakePiStreamFn } from "./helpers/fake-stream.js";
 
 function createTestAudit(): {
   audit: AuditRepository;
@@ -40,17 +40,17 @@ function createTestIds(): IdGenerator {
 }
 
 describe("PiAgentRuntime (real pi-agent-core loop)", () => {
-  it("generates valid JSON Schemas for all 13 tools and resolves DeepSeek chat/vision models", () => {
+  it("generates valid JSON Schemas for all 13 tools and builds gateway virtual chat/vision models without vendor keys", () => {
     expect(Object.keys(AGENT_TOOL_JSON_SCHEMAS)).toHaveLength(13);
     expect(AGENT_TOOL_JSON_SCHEMAS.inventory_search.type).toBe("object");
 
-    const chat = resolvePiModelConfig("chat");
-    const vision = resolvePiModelConfig("vision");
-    expect(chat.model.provider).toBe("deepseek");
-    expect(chat.model.id).toBe("deepseek-chat");
-    expect(chat.model.input).toEqual(["text"]);
-    expect(vision.model.id).toBe("deepseek-flash");
-    expect(vision.model.input).toEqual(["text", "image"]);
+    const chat = createDefaultVirtualModel("chat");
+    const vision = createDefaultVirtualModel("vision");
+    expect(chat.provider).toBe("llm-gateway");
+    expect(chat.id).toBe("gateway-chat");
+    expect(chat.input).toEqual(["text"]);
+    expect(vision.id).toBe("gateway-vision");
+    expect(vision.input).toEqual(["text", "image"]);
   });
 
   it("enforces maxToolRounds cap and terminates runaway tool loops", async () => {

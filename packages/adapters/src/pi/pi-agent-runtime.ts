@@ -5,8 +5,10 @@ import {
   type StreamFn,
 } from "@earendil-works/pi-agent-core";
 import type {
+  Api,
   AssistantMessage,
   Message as PiMessage,
+  Model,
   UserMessage,
 } from "@earendil-works/pi-ai";
 import type {
@@ -28,10 +30,8 @@ import {
   type IdGenerator,
 } from "@agent-meal/core";
 import {
-  createLivePiStreamFn,
-  resolvePiModelConfig,
+  createDefaultVirtualModel,
   resolveTimeoutMs,
-  type PiProviderSettings,
 } from "./model-factory.js";
 import {
   AGENT_TOOL_JSON_SCHEMAS,
@@ -42,8 +42,8 @@ const MAX_TOOL_RESULT_CHARS = 8000;
 export const DEFAULT_CHAT_TIMEOUT_MS = 90_000;
 
 export interface PiAgentRuntimeOptions {
-  providerSettings?: Partial<PiProviderSettings>;
-  streamFn?: StreamFn;
+  streamFn: StreamFn;
+  model?: Model<Api>;
   chatTimeoutMs?: number;
   audit?: AuditRepository;
   clock?: Clock;
@@ -65,8 +65,8 @@ function toPiHistoryMessages(history: Message[]): AgentMessage[] {
         role: "assistant",
         content: [{ type: "text", text: redactString(msg.content) }],
         api: "openai-completions",
-        provider: "deepseek",
-        model: "deepseek-chat",
+        provider: "llm-gateway",
+        model: "gateway-chat",
         usage: {
           input: 0,
           output: 0,
@@ -92,13 +92,20 @@ function truncateToolText(text: string): string {
 }
 
 export class PiAgentRuntime implements AgentRuntime {
-  constructor(private readonly options: PiAgentRuntimeOptions = {}) {}
+  constructor(private readonly options: PiAgentRuntimeOptions) {}
 
   async runTurn(input: AgentTurnInput): Promise<AgentTurnOutput> {
-    const resolved = resolvePiModelConfig("chat", this.options.providerSettings);
-    const baseStreamFn =
-      this.options.streamFn ??
-      createLivePiStreamFn(this.options.providerSettings);
+    if (!this.options.streamFn) {
+      throw new AppError({
+        code: "SERVICE_UNAVAILABLE",
+        message: "PiAgentRuntime 缺少注入的 StreamFn（必须经 LLM Gateway 调用模型）。",
+        statusCode: 503,
+        retryable: false,
+      });
+    }
+
+    const model = this.options.model ?? createDefaultVirtualModel("chat");
+    const baseStreamFn = this.options.streamFn;
     const chatTimeoutMs = resolveTimeoutMs(
       this.options.chatTimeoutMs,
       process.env.AGENTMEAL_CHAT_TIMEOUT_MS,
@@ -108,13 +115,13 @@ export class PiAgentRuntime implements AgentRuntime {
     const timeoutController = new AbortController();
     let timedOut = false;
 
-    const streamFn: StreamFn = (model, context, streamOptions) => {
+    const streamFn: StreamFn = (reqModel, context, streamOptions) => {
       const signals: AbortSignal[] = [timeoutController.signal];
       if (input.signal) signals.push(input.signal);
       if (streamOptions?.signal) signals.push(streamOptions.signal);
       const combinedSignal =
         signals.length === 1 ? signals[0] : AbortSignal.any(signals);
-      return baseStreamFn(model, context, {
+      return baseStreamFn(reqModel, context, {
         ...streamOptions,
         signal: combinedSignal,
       });
@@ -179,12 +186,11 @@ export class PiAgentRuntime implements AgentRuntime {
     const agent = new Agent({
       initialState: {
         systemPrompt: redactString(input.systemPrompt),
-        model: resolved.model,
+        model,
         tools: piTools,
         messages: toPiHistoryMessages(input.historyMessages),
       },
       streamFn,
-      getApiKey: () => resolved.apiKey,
       toolExecution: "sequential",
       transformContext: async (messages) => {
         if (messages.length <= 60) {

@@ -60,6 +60,6 @@
 | [017](017-operator-based-receipt-pipeline-and-offline-eval.md) | 落地三段式小票算子管线引擎、可观测纠错闭环与离线黄金评测集 | v0.6.0 | L | ADR 0032, ADR 0033, ADR 0003, ADR 0018, ADR 0019 | DONE |
 | [018](018-async-core-ports-and-distributed-contracts.md) | 完成核心端口异步化、v1 分布式契约扩展与单进程遗留清理 | M12（v1.0.0） | L | 基线 1.0.0, ADR 0034–0041 | DONE |
 | [019](019-postgres-rls-minio-redis-kafka-adapters.md) | 落地 PostgreSQL（RLS）、MinIO、Kafka 与 Redis 基础设施适配器及容器集成测试 | M12（v1.0.0） | L | plan 018, ADR 0034–0036, ADR 0041 | DONE |
-| [020](020-stateless-llm-gateway-and-account-token-credits.md) | 落地独立无状态 LLM Gateway、账号 Token 额度账本与 Mock LLM 测试服 | M12（v1.0.0） | M | plan 018, plan 019, ADR 0038, ADR 0039, ADR 0041 | TODO |
+| [020](020-stateless-llm-gateway-and-account-token-credits.md) | 落地独立无状态 LLM Gateway、账号 Token 额度账本与 Mock LLM 测试服 | M12（v1.0.0） | M | plan 018, plan 019, ADR 0038, ADR 0039, ADR 0041 | DONE |
 | [021](021-stateless-api-workers-cronjob-and-web-async-ui.md) | 拆解无状态 Core API、三大独立异步 Worker、CronJob 与前端异步交互 | M12（v1.0.0） | L | plan 018–020, ADR 0035–0037, ADR 0039, ADR 0040 | TODO |
 | [022](022-docker-kustomize-hpa-specs-and-full-e2e-verification.md) | 交付多服务 Docker、Kubernetes（Kustomize + HPA）编排与 v1.0.0 全量文档/E2E 闭环 | M12（v1.0.0） | M | plan 018–021, ADR 0040, ADR 0041 | TODO |

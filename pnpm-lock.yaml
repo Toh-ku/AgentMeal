@@ -24,6 +24,27 @@ importers:
         specifier: ^3.1.1
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)
 
+  apps/llm-gateway:
+    dependencies:
+      '@agent-meal/adapters':
+        specifier: workspace:*
+        version: link:../../packages/adapters
+      '@agent-meal/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@agent-meal/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@hono/node-server':
+        specifier: ^1.13.8
+        version: 1.19.19(hono@4.13.23)
+      hono:
+        specifier: ^4.7.4
+        version: 4.13.23
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+
   apps/server:
     dependencies:
       '@agent-meal/adapters':

@@ -4,10 +4,8 @@ import {
   DeterministicFallbackSummarizer,
   FallbackContextSummarizer,
 } from "@agent-meal/core";
-import {
-  PiContextSummarizer,
-  createFakePiStreamFn,
-} from "../src/index.js";
+import { PiContextSummarizer } from "../src/index.js";
+import { createFakePiStreamFn } from "./helpers/fake-stream.js";
 
 describe("PiContextSummarizer", () => {
   const sampleWorkingContext: WorkingContext = {
