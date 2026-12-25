@@ -1,8 +1,8 @@
 # ADR 0047: 容器默认监听 `0.0.0.0` 并移除 `docker-compose.yml` 的 `cloudflared` 侧车
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-25
-- 影响规范：—
+- 影响规范：02, 03, 04
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[ADR 0037](0037-decompose-stateless-api-async-workers-and-cronjob.md)、[ADR 0040](0040-adopt-kustomize-hpa-and-stdout-json-logging.md)
 
 ## 背景（Context）

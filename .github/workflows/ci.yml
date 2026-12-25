@@ -142,7 +142,7 @@ jobs:
       - name: Validate docker-compose.yml syntax
         run: |
           docker compose --env-file .env.example config --quiet
-          CLOUDFLARE_TUNNEL_TOKEN=ci-dummy-token docker compose --env-file .env.example --profile cron --profile tunnel config --quiet
+          docker compose --env-file .env.example --profile cron config --quiet
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

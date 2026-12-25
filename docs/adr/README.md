@@ -54,5 +54,5 @@
 | [0044](0044-remove-unused-system-secrets-store.md) | 移除无写入口的 `system_secrets` 表与 `PgSystemSecretStore` | 02, 03, 08 | Accepted |
 | [0045](0045-remove-static-web-hosting-from-api.md) | 从 `apps/server` 剥离 Node 静态前端托管，统一由边缘层提供 SPA | 02, 04 | Accepted |
 | [0046](0046-split-api-routes-and-drop-webhook-memory-cache.md) | 按领域拆分 `apps/server` 单体路由并移除 Webhook 进程内缓存链路 | 02, 03, 06 | Accepted |
-| [0047](0047-simplify-container-bind-host-and-drop-cloudflared.md) | 容器默认监听 `0.0.0.0` 并移除 `docker-compose.yml` 的 `cloudflared` 侧车 | — | Proposed |
+| [0047](0047-simplify-container-bind-host-and-drop-cloudflared.md) | 容器默认监听 `0.0.0.0` 并移除 `docker-compose.yml` 的 `cloudflared` 侧车 | 02, 03, 04 | Accepted |
 | [0048](0048-redis-session-cache-and-supersede-adr-0013.md) | 采用 Redis 活跃会话读缓存（即时失效）并理顺历史 ADR 0013 状态 | — | Proposed |

@@ -2,7 +2,6 @@ import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
 
 export * from "./app.js";
-export * from "./bind-host.js";
 export * from "./conversation-coordinator.js";
 export * from "./http-utils.js";
 export * from "./middleware/idempotency.js";

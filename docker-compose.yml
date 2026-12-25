@@ -352,20 +352,6 @@ services:
       AGENTMEAL_AUDIT_RETENTION_DAYS: "${AGENTMEAL_AUDIT_RETENTION_DAYS:-180}"
       RECEIPT_JOB_STALE_TIMEOUT_MS: "${RECEIPT_JOB_STALE_TIMEOUT_MS:-300000}"
 
-  # 可选：配置 .env 中的 CLOUDFLARE_TUNNEL_TOKEN 后执行：
-  # docker compose --profile tunnel up -d
-  # 在 Cloudflare Tunnel 后台将 Public Hostname Service 指向 http://nginx:8080
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    profiles: ["tunnel"]
-    restart: unless-stopped
-    depends_on:
-      nginx:
-        condition: service_healthy
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
-
 volumes:
   pgdata:
   redisdata:

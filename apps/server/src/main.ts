@@ -21,11 +21,10 @@ import {
   pingRedis,
 } from "@agent-meal/adapters";
 import { createServerApp } from "./app.js";
-import { resolveBindHost } from "./bind-host.js";
 import { createRedisConversationRunStore } from "./conversation-coordinator.js";
 
 const port = Number(process.env.PORT ?? "3000");
-const hostname = resolveBindHost(process.env.HOST);
+const hostname = process.env.HOST?.trim() || "0.0.0.0";
 
 const logSink = new StdoutJsonLogSink({ defaultService: "server" });
 const pgPools = createPgPools();
