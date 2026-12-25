@@ -190,7 +190,10 @@ export class TenantScopeManager {
       clock,
       ids,
       shoppingListService,
-      { maxUserReceiptBytes: this.options.maxUserReceiptBytes },
+      {
+        maxUserReceiptBytes: this.options.maxUserReceiptBytes,
+        profileRepo: repos.profile,
+      },
     );
     const conversationService = new ConversationService(
       repos.conversations,

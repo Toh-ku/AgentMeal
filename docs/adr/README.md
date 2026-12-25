@@ -39,3 +39,5 @@
 | [0029](0029-natural-conversational-persona-and-pacing-in-l1-policy.md) | 核心 L1 提示词分离「沟通风格与节奏」与「后台安全规则」 | 05 | Accepted |
 | [0030](0030-tail-inventory-snapshot-and-tool-scoping-for-low-ttft.md) | 尾部动态在库清单注入与工具收敛优先并行策略 | 05 | Accepted |
 | [0031](0031-detached-conversation-runs-sse-reattach-and-per-conversation-web-store.md) | 对话后台解耦运行、SSE 断线续流与前端按会话流状态管理 | 01, 02, 03, 04 | Accepted |
+| [0032](0032-operator-based-receipt-intake-pipeline.md) | 小票入库采用三段式可插拔算子管线引擎（ReceiptPipeline） | 02, 03, 07 | Accepted |
+| [0033](0033-receipt-pipeline-observability-feedback-diff-and-offline-eval.md) | 小票管线引入算子级可观测报告、用户纠错 Diff 闭环与离线黄金评测集 | 03, 04, 07 | Accepted |

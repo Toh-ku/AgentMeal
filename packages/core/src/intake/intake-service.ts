@@ -3,7 +3,6 @@ import {
   ConfirmIntakeDraftInputSchema,
   MAX_RECEIPT_IMAGES_PER_DRAFT,
   PurgeReceiptsInputSchema,
-  VlmReceiptExtractionSchema,
   type ConfirmIntakeDraftInput,
   type ConfirmIntakeDraftOutput,
   type IntakeDraft,
@@ -17,7 +16,6 @@ import {
 } from "@agent-meal/protocol";
 import {
   MS_PER_DAY,
-  computeExpiresAt,
   normalizeNullableUtcIso,
   normalizeUtcIso,
 } from "../date-utils.js";
@@ -30,21 +28,55 @@ import type {
   ImageStore,
   IntakeDraftRepository,
   InventoryRepository,
+  ProfileRepository,
   TransactionManager,
   VisionIntakeProvider,
 } from "../ports/index.js";
 import { redact, redactString } from "../security/redact.js";
 import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
+import { computeDraftCorrectionDiff } from "./correction-diff.js";
+import { createDefaultReceiptPipeline } from "./pipeline/default-pipeline.js";
+import type { ReceiptPipelineRunner } from "./pipeline/runner.js";
 
 const MS_PER_HOUR = 60 * 60 * 1000;
 export const DEFAULT_MAX_USER_RECEIPT_BYTES = 200 * 1024 * 1024; // 200MB
 
 export interface IntakeServiceOptions {
   maxUserReceiptBytes?: number;
+  profileRepo?: ProfileRepository;
+  pipelineRunner?: ReceiptPipelineRunner;
+}
+
+interface ImageToPersist {
+  bytes: Uint8Array;
+  declaredMimeType?: string;
+  sha256: string;
+}
+
+function deduplicateIncomingImages(
+  images: ReadonlyArray<{ bytes: Uint8Array; declaredMimeType?: string }>,
+): ImageToPersist[] {
+  const seen = new Set<string>();
+  const unique: ImageToPersist[] = [];
+  for (const img of images) {
+    const sha256 = crypto.createHash("sha256").update(img.bytes).digest("hex");
+    if (seen.has(sha256)) {
+      continue;
+    }
+    seen.add(sha256);
+    unique.push({
+      bytes: img.bytes,
+      declaredMimeType: img.declaredMimeType,
+      sha256,
+    });
+  }
+  return unique;
 }
 
 export class IntakeService {
   private readonly maxUserReceiptBytes: number;
+  private readonly profileRepo?: ProfileRepository;
+  private readonly pipelineRunner: ReceiptPipelineRunner;
 
   constructor(
     private readonly drafts: IntakeDraftRepository,
@@ -63,6 +95,78 @@ export class IntakeService {
       typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
         ? Math.floor(rawLimit)
         : DEFAULT_MAX_USER_RECEIPT_BYTES;
+    this.profileRepo = options?.profileRepo;
+    this.pipelineRunner =
+      options?.pipelineRunner ?? createDefaultReceiptPipeline();
+  }
+
+  private async saveReceiptImagesWithRollback(
+    images: ReadonlyArray<ImageToPersist>,
+    sourceType: ReceiptSourceType,
+    now: Date,
+    nowIso: string,
+  ): Promise<ReceiptImage[]> {
+    const savedReceiptImages: ReceiptImage[] = [];
+    const savedRelativePaths: string[] = [];
+
+    try {
+      for (const item of images) {
+        const imageId = this.ids.nextId("img");
+        const saved = await this.imageStore.saveImage({
+          id: imageId,
+          bytes: item.bytes,
+          declaredMimeType: item.declaredMimeType,
+          createdAt: now,
+        });
+        savedRelativePaths.push(saved.relativePath);
+
+        const receiptImage: ReceiptImage = this.drafts.createReceiptImage({
+          id: imageId,
+          sha256: item.sha256,
+          sourceType,
+          mimeType: saved.mimeType,
+          sizeBytes: saved.sizeBytes,
+          relativePath: saved.relativePath,
+          createdAt: nowIso,
+          purgedAt: null,
+        });
+        savedReceiptImages.push(receiptImage);
+      }
+    } catch (err) {
+      for (const img of savedReceiptImages) {
+        try {
+          this.drafts.deleteReceiptImage(img.id);
+        } catch {
+          // Best-effort rollback of partial receipt_images rows
+        }
+      }
+      for (const relPath of savedRelativePaths) {
+        try {
+          await this.imageStore.purgeImage(relPath);
+        } catch {
+          // Best-effort rollback of partial disk files
+        }
+      }
+      throw err;
+    }
+
+    return savedReceiptImages;
+  }
+
+  private findDuplicateDraftHint(
+    images: ReadonlyArray<ImageToPersist>,
+  ): string | null {
+    for (const img of images) {
+      const existingImage = this.drafts.findReceiptImageBySha256(img.sha256);
+      if (!existingImage) continue;
+      const duplicateDraft = this.drafts.findLatestDraftByReceiptImageId(
+        existingImage.id,
+      );
+      if (duplicateDraft) {
+        return duplicateDraft.id;
+      }
+    }
+    return null;
   }
 
   async createDraftFromImages(params: {
@@ -88,13 +192,14 @@ export class IntakeService {
       });
     }
 
-    const incomingTotalBytes = params.images.reduce(
+    const uniqueIncoming = deduplicateIncomingImages(params.images);
+    const incomingUniqueBytes = uniqueIncoming.reduce(
       (sum, img) => sum + img.bytes.byteLength,
       0,
     );
     const currentStorage = this.drafts.getReceiptStorageStats();
     if (
-      currentStorage.unpurgedBytes + incomingTotalBytes >
+      currentStorage.unpurgedBytes + incomingUniqueBytes >
       this.maxUserReceiptBytes
     ) {
       throw new AppError({
@@ -105,7 +210,7 @@ export class IntakeService {
         retryable: false,
         details: {
           unpurgedBytes: currentStorage.unpurgedBytes,
-          incomingBytes: incomingTotalBytes,
+          incomingBytes: incomingUniqueBytes,
           maxUserReceiptBytes: this.maxUserReceiptBytes,
         },
       });
@@ -114,92 +219,47 @@ export class IntakeService {
     const now = this.clock.now();
     const nowIso = now.toISOString();
 
-    let duplicateDraftId: string | null = null;
-    const savedReceiptImages: ReceiptImage[] = [];
-    const savedRelativePaths: string[] = [];
-    const visionImages: Array<{
-      bytes: Uint8Array;
-      mimeType: "image/jpeg" | "image/png" | "image/webp";
-    }> = [];
-
+    let pipelineResult;
     try {
-      for (const item of params.images) {
-        const sha256 = crypto
-          .createHash("sha256")
-          .update(item.bytes)
-          .digest("hex");
-
-        if (!duplicateDraftId) {
-          const existingImage = this.drafts.findReceiptImageBySha256(sha256);
-          const duplicateDraft = existingImage
-            ? this.drafts.findLatestDraftByReceiptImageId(existingImage.id)
-            : null;
-          if (duplicateDraft) {
-            duplicateDraftId = duplicateDraft.id;
-          }
-        }
-
-        const imageId = this.ids.nextId("img");
-        const saved = await this.imageStore.saveImage({
-          id: imageId,
-          bytes: item.bytes,
-          declaredMimeType: item.declaredMimeType,
-          createdAt: now,
-        });
-        savedRelativePaths.push(saved.relativePath);
-
-        const receiptImage: ReceiptImage = this.drafts.createReceiptImage({
-          id: imageId,
-          sha256,
-          sourceType: params.sourceType,
-          mimeType: saved.mimeType,
-          sizeBytes: saved.sizeBytes,
-          relativePath: saved.relativePath,
-          createdAt: nowIso,
-          purgedAt: null,
-        });
-        savedReceiptImages.push(receiptImage);
-        visionImages.push({
-          bytes: item.bytes,
-          mimeType: saved.mimeType,
-        });
-      }
-    } catch (err) {
-      for (const img of savedReceiptImages) {
-        try {
-          this.drafts.deleteReceiptImage(img.id);
-        } catch {
-          // Best-effort rollback of partial receipt_images rows
-        }
-      }
-      for (const relPath of savedRelativePaths) {
-        try {
-          await this.imageStore.purgeImage(relPath);
-        } catch {
-          // Best-effort rollback of partial disk files
-        }
-      }
-      throw err;
-    }
-
-    const primaryImage = savedReceiptImages[0]!;
-    const primaryVisionImage = visionImages[0]!;
-    const receiptImageIds = savedReceiptImages.map((img) => img.id);
-    const draftId = this.ids.nextId("draft");
-
-    let rawExtraction: unknown;
-    try {
-      rawExtraction = await this.visionProvider.extractReceipt({
-        bytes: primaryVisionImage.bytes,
-        mimeType: primaryVisionImage.mimeType,
-        images: visionImages,
+      pipelineResult = await this.pipelineRunner.run({
+        images: params.images,
         sourceType: params.sourceType,
+        nowIso,
         signal: params.signal,
+        drafts: this.drafts,
+        profileRepo: this.profileRepo,
+        visionProvider: this.visionProvider,
+        clock: this.clock,
       });
     } catch (err) {
+      // Pre-process validation/quota errors fail fast without touching disk or creating a failed draft
+      if (
+        err instanceof AppError &&
+        (err.code === "VALIDATION_ERROR" ||
+          err.code === "PAYLOAD_TOO_LARGE" ||
+          err.code === "PATH_TRAVERSAL_BLOCKED")
+      ) {
+        throw err;
+      }
+
       const rawMessage = err instanceof Error ? err.message : String(err);
-      const isTimeout = /timeout|timed out|abort/i.test(rawMessage);
+      const isTimeout =
+        (err instanceof AppError && err.code === "VLM_TIMEOUT") ||
+        /timeout|timed out|abort/i.test(rawMessage);
+      const isSchemaFailure = /结构校验失败|items/i.test(rawMessage);
       const summary = redactString(rawMessage).slice(0, 450);
+
+      // Look up duplicate hint before inserting new receipt_images rows
+      const duplicateDraftId = this.findDuplicateDraftHint(uniqueIncoming);
+      const savedReceiptImages = await this.saveReceiptImagesWithRollback(
+        uniqueIncoming,
+        params.sourceType,
+        now,
+        nowIso,
+      );
+      const primaryImage = savedReceiptImages[0]!;
+      const receiptImageIds = savedReceiptImages.map((img) => img.id);
+      const draftId = this.ids.nextId("draft");
 
       this.tx.runInTransaction(() => {
         this.drafts.createDraft({
@@ -211,6 +271,8 @@ export class IntakeService {
           purchasedAt: null,
           errorSummary: summary,
           items: [],
+          cacheHit: false,
+          pipelineSummary: null,
           createdAt: nowIso,
           updatedAt: nowIso,
           confirmedAt: null,
@@ -222,7 +284,11 @@ export class IntakeService {
           entityType: "IntakeDraft",
           entityId: draftId,
           payload: redact({
-            reason: isTimeout ? "timeout" : "provider_error",
+            reason: isTimeout
+              ? "timeout"
+              : isSchemaFailure
+                ? "schema_validation_failed"
+                : "provider_error",
             imageCount: receiptImageIds.length,
             errorSummary: summary,
           }),
@@ -234,73 +300,49 @@ export class IntakeService {
         code: isTimeout ? "VLM_TIMEOUT" : "VLM_EXTRACTION_FAILED",
         message: isTimeout
           ? "小票识别超时，请重试或转为手动录入。"
-          : "小票识别失败，请重试或转为手动录入。",
+          : isSchemaFailure
+            ? "小票识别返回格式无效，已安全拦截，请重试或转为手动录入。"
+            : "小票识别失败，请重试或转为手动录入。",
         statusCode: 502,
         retryable: true,
         details: { draftId },
       });
     }
 
-    const parsed = VlmReceiptExtractionSchema.safeParse(rawExtraction);
-    if (!parsed.success) {
-      const summary = redactString(
-        `VLM 返回结构校验失败: ${parsed.error.issues
-          .slice(0, 3)
-          .map((i) => `${i.path.join(".")}: ${i.message}`)
-          .join("; ")}`,
-      ).slice(0, 450);
+    const imagesToSave: ImageToPersist[] = pipelineResult.images.map((img) => ({
+      bytes: img.bytes,
+      declaredMimeType: img.declaredMimeType,
+      sha256:
+        img.sha256 ||
+        crypto.createHash("sha256").update(img.bytes).digest("hex"),
+    }));
 
-      this.tx.runInTransaction(() => {
-        this.drafts.createDraft({
-          id: draftId,
-          receiptImageId: primaryImage.id,
-          receiptImageIds,
-          status: "failed",
-          duplicateOfDraftId: duplicateDraftId,
-          purchasedAt: null,
-          errorSummary: summary,
-          items: [],
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          confirmedAt: null,
-        });
-        this.audit.append({
-          id: this.ids.nextId("aud"),
-          eventType: "intake_draft.failed",
-          actor: "system",
-          entityType: "IntakeDraft",
-          entityId: draftId,
-          payload: redact({
-            reason: "schema_validation_failed",
-            imageCount: receiptImageIds.length,
-            errorSummary: summary,
-          }),
-          createdAt: nowIso,
-        });
-      });
+    const savedReceiptImages = await this.saveReceiptImagesWithRollback(
+      imagesToSave,
+      params.sourceType,
+      now,
+      nowIso,
+    );
 
-      throw new AppError({
-        code: "VLM_EXTRACTION_FAILED",
-        message: "小票识别返回格式无效，已安全拦截，请重试或转为手动录入。",
-        statusCode: 502,
-        retryable: true,
-        details: { draftId },
-      });
-    }
+    const primaryImage = savedReceiptImages[0]!;
+    const receiptImageIds = savedReceiptImages.map((img) => img.id);
+    const draftId = this.ids.nextId("draft");
 
-    const purchasedAt = normalizeUtcIso(parsed.data.purchasedAt, nowIso);
-    const draftItems: IntakeDraftItem[] = parsed.data.items.map((item) => ({
+    const draftItems: IntakeDraftItem[] = pipelineResult.items.map((item) => ({
       id: this.ids.nextId("ditem"),
       rawText: redactString(item.rawText),
       name: redactString(item.name),
+      canonicalName: item.canonicalName,
       category: item.category,
       quantity: clampQuantity(item.quantity) || 1,
       unit: item.unit,
       location: item.location,
-      expiresAt: computeExpiresAt(purchasedAt, item.estimatedShelfLifeDays),
+      expiresAt: normalizeNullableUtcIso(item.expiresAt),
       confidence: item.confidence,
-      selected: item.isFood,
+      selected: item.selected,
       isFood: item.isFood,
+      allergenWarnings: [...item.allergenWarnings],
+      operatorNotes: [...item.operatorNotes],
     }));
 
     return this.tx.runInTransaction(() => {
@@ -309,10 +351,12 @@ export class IntakeService {
         receiptImageId: primaryImage.id,
         receiptImageIds,
         status: "pending_review",
-        duplicateOfDraftId: duplicateDraftId,
-        purchasedAt,
+        duplicateOfDraftId: pipelineResult.duplicateOfDraftId,
+        purchasedAt: pipelineResult.purchasedAt,
         errorSummary: null,
         items: draftItems,
+        cacheHit: pipelineResult.cacheHit,
+        pipelineSummary: pipelineResult.summary,
         createdAt: nowIso,
         updatedAt: nowIso,
         confirmedAt: null,
@@ -330,6 +374,21 @@ export class IntakeService {
           imageCount: receiptImageIds.length,
           itemCount: created.items.length,
           duplicateOfDraftId: created.duplicateOfDraftId,
+          cacheHit: pipelineResult.cacheHit,
+          reusedFromDraftId: pipelineResult.reusedFromDraftId,
+        }),
+        createdAt: nowIso,
+      });
+
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "intake_draft.pipeline_executed",
+        actor: "system",
+        entityType: "IntakeDraft",
+        entityId: created.id,
+        payload: redact({
+          draftId: created.id,
+          pipelineSummary: pipelineResult.summary,
         }),
         createdAt: nowIso,
       });
@@ -401,8 +460,22 @@ export class IntakeService {
           confidence: original?.confidence ?? 1,
           selected: item.selected,
           isFood: original?.isFood ?? true,
+          ...(original?.canonicalName !== undefined
+            ? { canonicalName: original.canonicalName }
+            : {}),
+          ...(original?.allergenWarnings !== undefined
+            ? { allergenWarnings: original.allergenWarnings }
+            : {}),
+          ...(original?.operatorNotes !== undefined
+            ? { operatorNotes: original.operatorNotes }
+            : {}),
         };
       });
+
+      const correctionDiff = computeDraftCorrectionDiff(
+        existing.items,
+        updatedItems,
+      );
 
       const selectedItems = updatedItems.filter(
         (item) => item.selected && item.quantity > 0,
@@ -455,6 +528,19 @@ export class IntakeService {
           createdCount: createdItems.length,
           reconciledShoppingItemIds: reconciledShoppingItems.map((i) => i.id),
           reconciledShoppingCount: reconciledShoppingItems.length,
+        }),
+        createdAt: nowIso,
+      });
+
+      this.audit.append({
+        id: this.ids.nextId("aud"),
+        eventType: "intake_draft.user_corrections",
+        actor: "user",
+        entityType: "IntakeDraft",
+        entityId: confirmedDraft.id,
+        payload: redact({
+          draftId: confirmedDraft.id,
+          ...correctionDiff,
         }),
         createdAt: nowIso,
       });

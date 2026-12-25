@@ -13,19 +13,29 @@ import {
   AuthStatusViewSchema,
   CancelConversationRunOutputSchema,
   ConfirmIntakeDraftInputSchema,
+  ConfirmIntakeDraftOutputSchema,
   ContextCompactionResultSchema,
   CreateInviteInputSchema,
   CreateShoppingListItemInputSchema,
   DecidePendingActionInputSchema,
+  DraftCorrectionDiffSchema,
+  DraftCorrectionFieldCountsSchema,
+  IntakeDraftItemSchema,
+  IntakeDraftSchema,
   InventoryItemSchema,
+  OperatorTraceSchema,
+  OperatorTraceStatusSchema,
   ProviderSettingsViewSchema,
   QuotaStatusViewSchema,
+  ReceiptPipelineStageSchema,
+  ReceiptPipelineSummarySchema,
   ReminderSettingsViewSchema,
   ShoppingListItemSchema,
   ShoppingListProposeAddInputSchema,
   TestReminderOutputSchema,
   UpdateProviderSettingsInputSchema,
   UpdateReminderSettingsInputSchema,
+  VlmExtractedItemSchema,
   VlmReceiptExtractionSchema,
 } from "../src/index.js";
 
@@ -401,5 +411,257 @@ describe("@agent-meal/protocol schemas", () => {
       settings: reminderView,
     });
     expect(testOut.delivered).toBe(true);
+  });
+
+  it("validates receipt pipeline observability and correction diff schemas with defaults", () => {
+    for (const stage of ["pre_process", "extract", "post_process"] as const) {
+      expect(ReceiptPipelineStageSchema.parse(stage)).toBe(stage);
+    }
+    expect(ReceiptPipelineStageSchema.safeParse("unknown").success).toBe(false);
+
+    for (const status of ["ok", "skipped", "degraded", "failed"] as const) {
+      expect(OperatorTraceStatusSchema.parse(status)).toBe(status);
+    }
+    expect(OperatorTraceStatusSchema.safeParse("pending").success).toBe(false);
+
+    const minimalTrace = OperatorTraceSchema.parse({
+      name: "NonFoodFilterOp",
+      stage: "post_process",
+      version: "1.0.0",
+      durationMs: 1.25,
+      inputCount: 5,
+      outputCount: 4,
+      status: "ok",
+    });
+    expect(minimalTrace.filteredCount).toBe(0);
+    expect(minimalTrace.mergedCount).toBe(0);
+    expect(minimalTrace.modifiedCount).toBe(0);
+    expect(minimalTrace.note).toBeUndefined();
+
+    const fullTrace = OperatorTraceSchema.parse({
+      name: "CrossImageOverlapDedupOp",
+      stage: "post_process",
+      version: "1.0.0",
+      durationMs: 2.5,
+      inputCount: 6,
+      outputCount: 5,
+      filteredCount: 0,
+      mergedCount: 1,
+      modifiedCount: 1,
+      status: "degraded",
+      note: "合并 1 条跨图重叠条目",
+    });
+    expect(fullTrace.mergedCount).toBe(1);
+    expect(fullTrace.note).toBe("合并 1 条跨图重叠条目");
+
+    expect(
+      OperatorTraceSchema.safeParse({
+        name: "BadOp",
+        stage: "post_process",
+        version: "1.0.0",
+        durationMs: -1,
+        inputCount: 1,
+        outputCount: 1,
+        status: "ok",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      OperatorTraceSchema.safeParse({
+        name: "LongNoteOp",
+        stage: "extract",
+        version: "1.0.0",
+        durationMs: 10,
+        inputCount: 1,
+        outputCount: 1,
+        status: "ok",
+        note: "a".repeat(301),
+      }).success,
+    ).toBe(false);
+
+    const summary = ReceiptPipelineSummarySchema.parse({
+      pipelineVersion: "1.0.0",
+      totalDurationMs: 142.8,
+      cacheHit: false,
+      reusedFromDraftId: null,
+      inputImageCount: 2,
+      dedupedImageCount: 1,
+      droppedItemCount: 1,
+      operators: [minimalTrace, fullTrace],
+    });
+    expect(summary.operators).toHaveLength(2);
+    expect(summary.reusedFromDraftId).toBeNull();
+
+    const cachedSummary = ReceiptPipelineSummarySchema.parse({
+      pipelineVersion: "1.0.0",
+      totalDurationMs: 3.1,
+      cacheHit: true,
+      reusedFromDraftId: "draft_prev_1",
+      inputImageCount: 1,
+      dedupedImageCount: 1,
+      droppedItemCount: 0,
+      operators: [],
+    });
+    expect(cachedSummary.cacheHit).toBe(true);
+    expect(cachedSummary.reusedFromDraftId).toBe("draft_prev_1");
+
+    const fieldCounts = DraftCorrectionFieldCountsSchema.parse({
+      name: 1,
+      category: 0,
+      quantity: 2,
+      unit: 1,
+      location: 0,
+      expiresAt: 1,
+    });
+    expect(fieldCounts.quantity).toBe(2);
+
+    const diff = DraftCorrectionDiffSchema.parse({
+      totalItems: 5,
+      modifiedItems: 2,
+      editRate: 0.4,
+      unselectedCount: 1,
+      reselectedCount: 0,
+      addedItemCount: 0,
+      fieldEdits: fieldCounts,
+    });
+    expect(diff.editRate).toBe(0.4);
+
+    expect(
+      DraftCorrectionDiffSchema.safeParse({
+        totalItems: 5,
+        modifiedItems: 2,
+        editRate: 1.5,
+        unselectedCount: 0,
+        reselectedCount: 0,
+        addedItemCount: 0,
+        fieldEdits: fieldCounts,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("keeps IntakeDraftItemSchema, IntakeDraftSchema, and draft APIs backward-compatible", () => {
+    const legacyItem = IntakeDraftItemSchema.parse({
+      id: "item_legacy_1",
+      rawText: "有机西红柿 500g",
+      name: "西红柿",
+      quantity: 500,
+      unit: "g",
+      location: "fridge",
+      expiresAt: null,
+      confidence: 0.9,
+      selected: true,
+    });
+    expect(legacyItem.category).toBe("other");
+    expect(legacyItem.isFood).toBe(true);
+    expect(legacyItem.canonicalName).toBeUndefined();
+    expect(legacyItem.allergenWarnings).toBeUndefined();
+    expect(legacyItem.operatorNotes).toBeUndefined();
+
+    const enrichedItem = IntakeDraftItemSchema.parse({
+      id: "item_enriched_1",
+      rawText: "【特惠】香脆花生米 250g",
+      name: "花生米",
+      category: "snack",
+      quantity: 250,
+      unit: "g",
+      location: "pantry",
+      expiresAt: "2027-06-01T00:00:00.000Z",
+      confidence: 0.92,
+      selected: true,
+      isFood: true,
+      canonicalName: "花生",
+      allergenWarnings: ["花生"],
+      operatorNotes: ["allergen_flagged"],
+    });
+    expect(enrichedItem.canonicalName).toBe("花生");
+    expect(enrichedItem.allergenWarnings).toEqual(["花生"]);
+    expect(enrichedItem.operatorNotes).toEqual(["allergen_flagged"]);
+
+    const nullCanonicalItem = IntakeDraftItemSchema.parse({
+      id: "item_null_canonical",
+      rawText: "购物袋",
+      name: "购物袋",
+      quantity: 1,
+      unit: "个",
+      location: "pantry",
+      expiresAt: null,
+      confidence: 0.99,
+      selected: false,
+      isFood: false,
+      canonicalName: null,
+    });
+    expect(nullCanonicalItem.canonicalName).toBeNull();
+
+    const legacyDraft = IntakeDraftSchema.parse({
+      id: "draft_legacy_1",
+      receiptImageId: "img_1",
+      status: "pending_review",
+      duplicateOfDraftId: null,
+      purchasedAt: "2026-12-25T00:00:00.000Z",
+      errorSummary: null,
+      items: [legacyItem],
+      createdAt: "2026-12-25T00:00:00.000Z",
+      updatedAt: "2026-12-25T00:00:00.000Z",
+      confirmedAt: null,
+    });
+    expect(legacyDraft.cacheHit).toBeUndefined();
+    expect(legacyDraft.pipelineSummary).toBeUndefined();
+
+    const enrichedDraft = IntakeDraftSchema.parse({
+      id: "draft_enriched_1",
+      receiptImageId: "img_1",
+      receiptImageIds: ["img_1"],
+      status: "pending_review",
+      duplicateOfDraftId: null,
+      purchasedAt: "2026-12-25T00:00:00.000Z",
+      errorSummary: null,
+      items: [enrichedItem],
+      cacheHit: true,
+      pipelineSummary: {
+        pipelineVersion: "1.0.0",
+        totalDurationMs: 12,
+        cacheHit: true,
+        reusedFromDraftId: "draft_legacy_1",
+        inputImageCount: 1,
+        dedupedImageCount: 1,
+        droppedItemCount: 0,
+        operators: [
+          {
+            name: "ReceiptCacheLookupOp",
+            stage: "pre_process",
+            version: "1.0.0",
+            durationMs: 1.5,
+            inputCount: 1,
+            outputCount: 1,
+            status: "ok",
+          },
+        ],
+      },
+      createdAt: "2026-12-25T00:00:00.000Z",
+      updatedAt: "2026-12-25T00:00:00.000Z",
+      confirmedAt: null,
+    });
+    expect(enrichedDraft.cacheHit).toBe(true);
+    expect(enrichedDraft.pipelineSummary?.operators[0]?.filteredCount).toBe(0);
+
+    const nullSummaryDraft = IntakeDraftSchema.parse({
+      ...legacyDraft,
+      pipelineSummary: null,
+    });
+    expect(nullSummaryDraft.pipelineSummary).toBeNull();
+
+    const vlmItem = VlmExtractedItemSchema.parse({
+      rawText: "鲜牛奶 950ml",
+      name: "鲜牛奶",
+    });
+    expect(vlmItem.quantity).toBe(1);
+    expect(vlmItem.unit).toBe("份");
+
+    const confirmOut = ConfirmIntakeDraftOutputSchema.parse({
+      draft: enrichedDraft,
+      createdItems: [],
+      alreadyConfirmed: false,
+    });
+    expect(confirmOut.draft.cacheHit).toBe(true);
   });
 });

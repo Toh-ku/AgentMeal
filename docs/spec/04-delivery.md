@@ -1,6 +1,6 @@
 # 04. 交付、测试与验收规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)、[0028](../adr/0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)、[0031](../adr/0031-detached-conversation-runs-sse-reattach-and-per-conversation-web-store.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)、[0028](../adr/0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)、[0031](../adr/0031-detached-conversation-runs-sse-reattach-and-per-conversation-web-store.md)、[0033](../adr/0033-receipt-pipeline-observability-feedback-diff-and-offline-eval.md)。
 
 > 里程碑进度、核心产出与退出验收标准统一维护在 [`../plans/README.md`](../plans/README.md#里程碑)，本页只保留完成定义、测试策略与 E2E 验收场景契约。
 
@@ -18,9 +18,10 @@
 - **单元测试：** 聚焦纯逻辑与边界条件：
   - 四层上下文拼装器（Token 预算裁剪优先级、过敏原/忌口永不裁剪）；
   - 滚动摘要压缩触发条件与失败回退逻辑；
-  - 小票识别结果标准化、非食品过滤与重复食材合并规则；
+  - 小票识别管线算子（同批自去重、纯 JS 图片头质量校验、缓存复用、条目级局部容错、PII 强化脱敏、非食品过滤及防误杀、食材标准名归一、规格单位交叉换算、多图重叠去重、保质期纠偏与过敏原前置预警）；
   - 临期天数计算与库存下限防负数钳制；
   - 过敏原确定性拦截与敏感信息统一脱敏器。
+- **离线黄金评测集与质量门禁（`pnpm eval:receipt-pipeline`）：** 在 `packages/fakes/src/receipt-golden-dataset.ts` 维护不少于 **25 组**脱敏小票与长尾脏数据黄金评测集，通过 `scripts/eval-receipt-pipeline.mjs` 离线驱动真实 `ReceiptPipelineRunner` 全套算子并输出量化指标表，强制校验质量门槛：隐私零泄露率（`=== 0%`）、过敏原预警召回率（`=== 100%`）、非食品拦截召回率（`>= 95%`）、食品误杀率（`<= 2%`）、单位/数量标准化准确率（`>= 90%`）、多图重叠去重 F1（`>= 90%`）、条目局部恢复率与 P95 处理延迟；任一门槛不达标返回非零退出码。
 - **离线录制与真实冒烟：** 准备脱敏后的超市小票与生鲜 App 订单截图解析夹具（JSON fixtures）用于 CI 回归；涉及真实 VLM/LLM API 行为的变更，在 PR 中记录真实环境手工冒烟清单与结果。
 
 ## 3. E2E 验收场景表
@@ -71,3 +72,5 @@
 | `E2E-BACKUP-RESTORE` | 单库 `agentmeal.db`（含密文 `system_secrets`）与未清理 `receipts/` 执行 `backup-data.mjs` v2（生成 SHA-256 清单并按 `--keep-last` 轮转旧备份）→ 篡改备份原图时 `restore-data.mjs` 前置校验拒恢 → `--force` 覆盖非空目标目录前自动转移 `.pre-restore-*` 回退副本 → 重启服务验证库存、密文凭据与原图 100% 还原 | M11 | `apps/server/test/backup-data.test.ts` |
 | `E2E-DETACHED-CHAT-RUN-REATTACH` | 流式对话途中客户端主动断开 SSE → 后台 `ConversationRun` 继续完成落库并支持 `GET /stream?afterSeq=` 无损续流；支持多会话并行与单用户并发上限（`429`）、运行中删除返回 `409 CONVERSATION_BUSY`；显式 `POST /cancel` 在已产出正文时保留截断落库（不回滚配额）、无正文时不写助手消息并回滚共享配额 | v0.5.6 | `tests/e2e/detached-chat-run.test.ts` |
 | `E2E-WEB-CHAT-PERSISTENCE` | 浏览器发起慢速流式对话 → 生成期间切去「食材库存」再切回不断流；生成期间切换历史会话与新建对话并行发消息互不串台；刷新页面后自动续接流式回复直至完成，并支持显式停止单会话生成 | v0.5.6 | `tests/e2e/web-chat-persistence.spec.ts` |
+| `E2E-RECEIPT-PIPELINE-OPERATORS` | 上传 `< 64px` 坏图返回 `400`（零 VLM 调用、零配额消耗、零磁盘落盘）→ 上传含同批重复图的多图小票触发自去重、PII 强化脱敏、促销名清洗、`950ml*2` 单位数量纠偏、多图重叠去重、非食品确定性过滤、草稿阶段过敏原预警、畸形条目局部抢救与彻底损坏条目隔离、`pipelineSummary` 持久化及 `intake_draft.pipeline_executed` 脱敏审计 → 再次上传同序哈希小票命中缓存（零新增 VLM 调用并退回本次共享视觉配额） | v0.6.0 | `tests/e2e/receipt-pipeline.test.ts` |
+| `E2E-RECEIPT-CORRECTION-DIFF-AND-EVAL` | 用户核对入库草稿时修改食材名称与数量并取消勾选 1 条后确认入库 → 校验 `intake_draft.user_corrections` 审计精准记录 `totalItems`、`modifiedItems`、`editRate`、`unselectedCount` 与 `fieldEdits`；重复提交确认保持幂等且不重复写入纠错审计事件 | v0.6.0 | `tests/e2e/receipt-pipeline.test.ts` |

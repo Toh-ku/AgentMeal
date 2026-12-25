@@ -336,6 +336,34 @@ export class InMemoryIntakeDraftRepository implements IntakeDraftRepository {
     return matches[0] ? structuredClone(matches[0]) : null;
   }
 
+  findReusableDraftByImageHashes(sha256List: string[]): IntakeDraft | null {
+    if (sha256List.length === 0) return null;
+    const candidates = [...this.db.intakeDrafts.values()]
+      .reverse()
+      .filter((d) => d.status === "pending_review" || d.status === "confirmed")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    for (const draft of candidates) {
+      const imageIds =
+        draft.receiptImageIds && draft.receiptImageIds.length > 0
+          ? draft.receiptImageIds
+          : [draft.receiptImageId];
+      if (imageIds.length !== sha256List.length) continue;
+      let matches = true;
+      for (let i = 0; i < imageIds.length; i += 1) {
+        const img = this.db.receiptImages.get(imageIds[i]!);
+        if (!img || img.sha256 !== sha256List[i]) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches) {
+        return structuredClone(draft);
+      }
+    }
+    return null;
+  }
+
   createDraft(draft: IntakeDraft): IntakeDraft {
     const copy = structuredClone({
       ...draft,
@@ -721,6 +749,7 @@ export const SAMPLE_JPEG_BYTES = Uint8Array.from([
 ]);
 
 export * from "./receipt-fixtures.js";
+export * from "./receipt-golden-dataset.js";
 export * from "./control-fakes.js";
 
 export class InMemoryShoppingListRepository implements ShoppingListRepository {

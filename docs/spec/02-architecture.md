@@ -1,6 +1,6 @@
 # 02. 架构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)、[0026](../adr/0026-webhook-gateway-boundary-and-lightweight-reminder-sweep.md)、[0031](../adr/0031-detached-conversation-runs-sse-reattach-and-per-conversation-web-store.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0006](../adr/0006-single-process-tenant-per-directory-multi-user.md)、[0008](../adr/0008-tenant-pool-refcount-conversation-lock-and-graceful-shutdown.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0013](../adr/0013-atomic-secrets-wal-hot-backup-and-retention-governance.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0021](../adr/0021-unify-single-sqlite-database-and-flat-storage.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0023](../adr/0023-sqlite-schema-integrity-query-pushdown-and-async-hasher.md)、[0024](../adr/0024-consistent-backup-restore-and-receipt-storage-governance.md)、[0025](../adr/0025-remove-user-byok-and-use-admin-shared-provider.md)、[0026](../adr/0026-webhook-gateway-boundary-and-lightweight-reminder-sweep.md)、[0031](../adr/0031-detached-conversation-runs-sse-reattach-and-per-conversation-web-store.md)、[0032](../adr/0032-operator-based-receipt-intake-pipeline.md)。
 
 ## 1. 系统分层与数据流
 
@@ -13,8 +13,8 @@ flowchart TB
 
   subgraph Core["核心领域层（packages/）"]
     PROTO["packages/protocol\n共享 Zod Schema、Tool 契约、API 契约与错误码"]
-    INV["packages/core/inventory\n库存服务与临期计算"]
-    INGEST["packages/core/intake\n小票草稿解析、去重与确认入库"]
+    INV["packages/core/inventory\n库存服务、临期计算与共享食材归一化器"]
+    INGEST["packages/core/intake\n三段式 ReceiptPipeline 算子管线与草稿确认入库"]
     CTX["packages/core/context\n四层上下文拼装与滚动压缩引擎"]
     AGENT["packages/core/agent\nTool 业务处理器、确认门禁与运行时契约"]
     REDACT["packages/core/security\n统一脱敏与过敏原安全校验"]
@@ -48,8 +48,11 @@ flowchart TB
 ### 核心主路径 A：小票 / App 订单截图入库
 
 1. `apps/web` 选择单张或分段多张（最多 4 张）小票/订单截图后经客户端预压缩上传至 `apps/server`，服务端校验魔数、体积与共享 `vision` 配额。
-2. `packages/core/intake` 计算 SHA-256 查重、通过 `ImageStore` 落盘，并委托 `VisionIntakeProvider.extractReceipt()` 联合识别与 Schema 标准化，生成 `pending_review` 的 `IntakeDraft`（失败落 `failed` 草稿不写库存）。
-3. 用户在 Web 界面核对微调后确认；`intake` 在单次事务内按批次新增 `InventoryItem`、自动核销匹配的 `ShoppingListItem` 并写入审计。完整流程、容错与原图治理见 [07-vlm-receipt-intake.md](07-vlm-receipt-intake.md)。
+2. `packages/core/intake` 通过位于 `packages/core/src/intake/pipeline/` 的三段式可插拔算子管线引擎（`ReceiptPipeline` + `ReceiptOperator`、`ReceiptPipelineRunner`）驱动入库解析：
+   - **Stage 1（前置门禁与去重）：** 同批图片自去重、零原生依赖图片头尺寸质量校验与有序 SHA-256 缓存命中复用（命中时零 VLM 调用，服务端退回本次共享视觉配额）；
+   - **Stage 2（抽取与条目级容错）：** 委托 `VisionIntakeProvider.extractReceipt()` 执行带退避重试的联合识别与条目级校验/局部抢救（单条脏数据隔离记数，不整单报废；仅顶层非法或全量不可恢复时落 `failed`）；
+   - **Stage 3（确定性后置清洗与富化）：** 纯函数算子链依次执行小票敏感信息强化脱敏、非食品确定性拦截、食材标准名归一化（复用抽离自 `ShoppingListService` 的共享模块 `packages/core/src/inventory/ingredient-normalizer.ts`）、规格与单位交叉换算、多图重叠条目去重、保质期与存储位置先验补全及草稿阶段过敏原预警，最终生成 `pending_review` 的 `IntakeDraft`（附带脱敏 `ReceiptPipelineSummary`）。
+3. 用户在 Web 界面核对微调后确认；`intake` 在单次事务内按批次新增 `InventoryItem`、自动核销匹配的 `ShoppingListItem`、计算用户纠错 Diff（`DraftCorrectionDiff`）并写入审计。完整流程、算子契约与离线评测见 [07-vlm-receipt-intake.md](07-vlm-receipt-intake.md)。
 
 ### 核心主路径 B：Agent 对话推荐与上下文闭环
 
@@ -91,7 +94,7 @@ apps/
   web/                    # React + Vite + Tailwind 响应式前端（移动端与桌面端自适应）
 packages/
   protocol/               # 共享 Zod Schema、TypeScript 类型、Tool 契约、API 契约与错误码
-  core/                   # 核心领域服务、小票入库流、四层上下文引擎、Tool 业务处理器、脱敏器
+  core/                   # 核心领域服务、三段式小票算子管线（intake/pipeline/）、共享食材归一化器（inventory/ingredient-normalizer.ts）、四层上下文引擎、Tool 业务处理器、脱敏器
   adapters/               # SQLite Repository、本地 ImageStore、Pi Runtime（AgentRuntime / VisionIntakeProvider / ContextSummarizer）
   fakes/                  # 内存 Repository、确定性 FakeStreamFn / FakeVisionIntakeProvider 与脱敏测试夹具
 ```
@@ -99,7 +102,7 @@ packages/
 依赖方向铁律：
 
 - `packages/protocol` 不依赖仓库内任何其他包，仅允许极简运行时校验库（如 `zod`）。
-- `packages/core` 只依赖 `packages/protocol` 与自身定义的抽象接口（Repository、AgentRuntime、VisionIntakeProvider、ContextSummarizer、Clock、ImageStore），**禁止**导入任何 HTTP 框架、React、SQLite 驱动或特定厂商模型 SDK。
+- `packages/core` 只依赖 `packages/protocol` 与自身定义的抽象接口（Repository、AgentRuntime、VisionIntakeProvider、ContextSummarizer、Clock、ImageStore），**禁止**导入任何 HTTP 框架、React、SQLite 驱动、原生图像二进制库（如 Sharp/OpenCV）或特定厂商模型 SDK；`packages/core/src/intake/pipeline/` 全部算子与图片头解析器均保持纯 TypeScript 零原生依赖。
 - `packages/adapters` 依赖 `packages/protocol` 与 `packages/core` 的抽象接口；同级适配器之间（如 SQLite 与 OpenAI 适配器）互不依赖。
 - `apps/web` 仅依赖 `packages/protocol`（类型与前端校验），通过 HTTP/SSE 与 `apps/server` 通信。
 - 仅 `apps/server` 作为组装根（Composition Root）负责将具体 `adapters` 注入 `core`。

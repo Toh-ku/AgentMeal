@@ -77,6 +77,7 @@ export interface IntakeDraftRepository {
   deleteReceiptImage(id: string): boolean;
   listOrphanReceiptImages(olderThanIso: string): ReceiptImage[];
   findLatestDraftByReceiptImageId(receiptImageId: string): IntakeDraft | null;
+  findReusableDraftByImageHashes(sha256List: string[]): IntakeDraft | null;
   createDraft(draft: IntakeDraft): IntakeDraft;
   findDraftById(id: string): IntakeDraft | null;
   updateDraft(draft: IntakeDraft): IntakeDraft;

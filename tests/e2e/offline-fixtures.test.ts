@@ -138,7 +138,9 @@ describe("E2E-OFFLINE-FIXTURES", () => {
     const tofu = dirtyDraft.items.find((i) => i.name === "嫩豆腐");
     expect(tofu?.quantity).toBe(2);
     expect(tofu?.location).toBe("fridge");
-    expect(tofu?.expiresAt).toBeNull();
+    // ADR 0032: ShelfLifeAndLocationEnrichOp fills missing shelf life for tofu (4 days from 2026-12-06T12:00:00.000Z)
+    expect(tofu?.expiresAt).toBe("2026-12-10T12:00:00.000Z");
+    expect(tofu?.operatorNotes).toContain("shelf_life_enriched");
     expect(dirtyDraft.items.find((i) => i.name === "抽纸")?.selected).toBe(
       false,
     );

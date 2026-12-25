@@ -412,4 +412,15 @@ CREATE INDEX IF NOT EXISTS idx_reminder_settings_due
   ON reminder_settings(enabled, next_retry_at);
 `,
   },
+  {
+    version: "0004_receipt_pipeline_metadata",
+    sql: `
+-- Receipt pipeline observability and item enrichment metadata (ADR 0032 & ADR 0033)
+ALTER TABLE intake_drafts ADD COLUMN cache_hit INTEGER NOT NULL DEFAULT 0 CHECK (cache_hit IN (0, 1));
+ALTER TABLE intake_drafts ADD COLUMN pipeline_summary_json TEXT;
+ALTER TABLE intake_draft_items ADD COLUMN canonical_name TEXT;
+ALTER TABLE intake_draft_items ADD COLUMN allergen_warnings_json TEXT;
+ALTER TABLE intake_draft_items ADD COLUMN operator_notes_json TEXT;
+`,
+  },
 ];

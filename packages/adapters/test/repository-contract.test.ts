@@ -455,6 +455,282 @@ for (const [label, factory] of [
       expect(fx.conversations.getLatestContextSummary("conv_1")).toBeNull();
       expect(fx.pendingActions.listByConversation("conv_1")).toHaveLength(0);
     });
+
+    it("persists receipt pipeline metadata and resolves findReusableDraftByImageHashes by exact ordered hashes", () => {
+      const fx = factory();
+      cleanups.push(fx.cleanup);
+
+      const hash1 = "c".repeat(64);
+      const hash2 = "d".repeat(64);
+      const hash3 = "e".repeat(64);
+
+      const img1 = fx.drafts.createReceiptImage({
+        id: "img_p1",
+        sha256: hash1,
+        sourceType: "receipt_photo",
+        mimeType: "image/jpeg",
+        sizeBytes: 256,
+        relativePath: "2026-12/img_p1.jpg",
+        createdAt: "2026-12-25T08:00:00.000Z",
+        purgedAt: null,
+      });
+      const img2 = fx.drafts.createReceiptImage({
+        id: "img_p2",
+        sha256: hash2,
+        sourceType: "receipt_photo",
+        mimeType: "image/png",
+        sizeBytes: 512,
+        relativePath: "2026-12/img_p2.png",
+        createdAt: "2026-12-25T08:00:01.000Z",
+        purgedAt: null,
+      });
+      const img3 = fx.drafts.createReceiptImage({
+        id: "img_p3",
+        sha256: hash3,
+        sourceType: "receipt_photo",
+        mimeType: "image/webp",
+        sizeBytes: 128,
+        relativePath: "2026-12/img_p3.webp",
+        createdAt: "2026-12-25T08:00:02.000Z",
+        purgedAt: null,
+      });
+
+      expect(fx.drafts.findReusableDraftByImageHashes([])).toBeNull();
+      expect(fx.drafts.findReusableDraftByImageHashes([hash1])).toBeNull();
+
+      const summary = {
+        pipelineVersion: "1.0.0",
+        totalDurationMs: 88.5,
+        cacheHit: false,
+        reusedFromDraftId: null,
+        inputImageCount: 2,
+        dedupedImageCount: 2,
+        droppedItemCount: 1,
+        operators: [
+          {
+            name: "NonFoodFilterOp",
+            stage: "post_process" as const,
+            version: "1.0.0",
+            durationMs: 1.2,
+            inputCount: 3,
+            outputCount: 3,
+            filteredCount: 1,
+            mergedCount: 0,
+            modifiedCount: 1,
+            status: "ok" as const,
+            note: "已拦截 1 条非食品",
+          },
+        ],
+      };
+
+      // 1. Multi-image confirmed draft with enriched item fields & pipeline summary
+      fx.drafts.createDraft({
+        id: "draft_multi_1",
+        receiptImageId: img1.id,
+        receiptImageIds: [img1.id, img2.id],
+        status: "confirmed",
+        duplicateOfDraftId: null,
+        purchasedAt: "2026-12-25T07:50:00.000Z",
+        errorSummary: null,
+        items: [
+          {
+            id: "ditem_p1",
+            rawText: "【特惠】香脆花生米 250g",
+            name: "花生米",
+            category: "snack",
+            quantity: 250,
+            unit: "g",
+            location: "pantry",
+            expiresAt: "2027-06-25T00:00:00.000Z",
+            confidence: 0.94,
+            selected: true,
+            isFood: true,
+            canonicalName: "花生",
+            allergenWarnings: ["花生"],
+            operatorNotes: ["allergen_flagged", "canonicalized"],
+          },
+        ],
+        cacheHit: false,
+        pipelineSummary: summary,
+        createdAt: "2026-12-25T08:01:00.000Z",
+        updatedAt: "2026-12-25T08:02:00.000Z",
+        confirmedAt: "2026-12-25T08:02:00.000Z",
+      });
+
+      const loadedMulti = fx.drafts.findDraftById("draft_multi_1");
+      expect(loadedMulti?.cacheHit).toBe(false);
+      expect(loadedMulti?.pipelineSummary).toEqual(summary);
+      expect(loadedMulti?.items[0]?.canonicalName).toBe("花生");
+      expect(loadedMulti?.items[0]?.allergenWarnings).toEqual(["花生"]);
+      expect(loadedMulti?.items[0]?.operatorNotes).toEqual([
+        "allergen_flagged",
+        "canonicalized",
+      ]);
+
+      // Exact ordered multi-image lookup matches; reversed or partial does not
+      expect(
+        fx.drafts.findReusableDraftByImageHashes([hash1, hash2])?.id,
+      ).toBe("draft_multi_1");
+      expect(
+        fx.drafts.findReusableDraftByImageHashes([hash2, hash1]),
+      ).toBeNull();
+      expect(fx.drafts.findReusableDraftByImageHashes([hash1])).toBeNull();
+
+      // 2. Newer failed and cancelled drafts for [hash1, hash2] must be ignored
+      fx.drafts.createDraft({
+        id: "draft_multi_failed",
+        receiptImageId: img1.id,
+        receiptImageIds: [img1.id, img2.id],
+        status: "failed",
+        duplicateOfDraftId: null,
+        purchasedAt: null,
+        errorSummary: "VLM error",
+        items: [],
+        createdAt: "2026-12-25T08:05:00.000Z",
+        updatedAt: "2026-12-25T08:05:00.000Z",
+        confirmedAt: null,
+      });
+      fx.drafts.createDraft({
+        id: "draft_multi_cancelled",
+        receiptImageId: img1.id,
+        receiptImageIds: [img1.id, img2.id],
+        status: "cancelled",
+        duplicateOfDraftId: null,
+        purchasedAt: null,
+        errorSummary: null,
+        items: [],
+        createdAt: "2026-12-25T08:06:00.000Z",
+        updatedAt: "2026-12-25T08:06:00.000Z",
+        confirmedAt: null,
+      });
+      expect(
+        fx.drafts.findReusableDraftByImageHashes([hash1, hash2])?.id,
+      ).toBe("draft_multi_1");
+
+      // 3. Newer pending_review cached draft becomes the most recent reusable match
+      const cachedSummary = {
+        ...summary,
+        totalDurationMs: 2.1,
+        cacheHit: true,
+        reusedFromDraftId: "draft_multi_1",
+        droppedItemCount: 0,
+        operators: [],
+      };
+      fx.drafts.createDraft({
+        id: "draft_multi_cached",
+        receiptImageId: img1.id,
+        receiptImageIds: [img1.id, img2.id],
+        status: "pending_review",
+        duplicateOfDraftId: "draft_multi_1",
+        purchasedAt: "2026-12-25T07:50:00.000Z",
+        errorSummary: null,
+        items: [
+          {
+            id: "ditem_p2",
+            rawText: "【特惠】香脆花生米 250g",
+            name: "花生米",
+            category: "snack",
+            quantity: 250,
+            unit: "g",
+            location: "pantry",
+            expiresAt: "2027-06-25T00:00:00.000Z",
+            confidence: 0.94,
+            selected: true,
+            isFood: true,
+            canonicalName: "花生",
+            allergenWarnings: ["花生"],
+            operatorNotes: ["reused_from_cache"],
+          },
+        ],
+        cacheHit: true,
+        pipelineSummary: cachedSummary,
+        createdAt: "2026-12-25T08:10:00.000Z",
+        updatedAt: "2026-12-25T08:10:00.000Z",
+        confirmedAt: null,
+      });
+      const reusableLatest = fx.drafts.findReusableDraftByImageHashes([
+        hash1,
+        hash2,
+      ]);
+      expect(reusableLatest?.id).toBe("draft_multi_cached");
+      expect(reusableLatest?.cacheHit).toBe(true);
+      expect(reusableLatest?.pipelineSummary).toEqual(cachedSummary);
+      expect(reusableLatest?.items[0]?.operatorNotes).toEqual([
+        "reused_from_cache",
+      ]);
+
+      // 4. Single-image draft lookup and updateDraft persistence of pipeline metadata
+      fx.drafts.createDraft({
+        id: "draft_single_failed",
+        receiptImageId: img3.id,
+        receiptImageIds: [img3.id],
+        status: "failed",
+        duplicateOfDraftId: null,
+        purchasedAt: null,
+        errorSummary: "failed",
+        items: [],
+        createdAt: "2026-12-25T08:11:00.000Z",
+        updatedAt: "2026-12-25T08:11:00.000Z",
+        confirmedAt: null,
+      });
+      expect(fx.drafts.findReusableDraftByImageHashes([hash3])).toBeNull();
+
+      const singleDraft = fx.drafts.createDraft({
+        id: "draft_single_ok",
+        receiptImageId: img3.id,
+        receiptImageIds: [img3.id],
+        status: "pending_review",
+        duplicateOfDraftId: null,
+        purchasedAt: "2026-12-25T08:00:00.000Z",
+        errorSummary: null,
+        items: [
+          {
+            id: "ditem_s1",
+            rawText: "鲜牛奶 950ml",
+            name: "鲜牛奶",
+            category: "egg_dairy",
+            quantity: 950,
+            unit: "ml",
+            location: "fridge",
+            expiresAt: "2027-01-01T00:00:00.000Z",
+            confidence: 0.95,
+            selected: true,
+            isFood: true,
+            canonicalName: "牛奶",
+          },
+        ],
+        createdAt: "2026-12-25T08:12:00.000Z",
+        updatedAt: "2026-12-25T08:12:00.000Z",
+        confirmedAt: null,
+      });
+      expect(fx.drafts.findReusableDraftByImageHashes([hash3])?.id).toBe(
+        "draft_single_ok",
+      );
+
+      fx.drafts.updateDraft({
+        ...singleDraft,
+        status: "confirmed",
+        confirmedAt: "2026-12-25T08:15:00.000Z",
+        updatedAt: "2026-12-25T08:15:00.000Z",
+        cacheHit: true,
+        pipelineSummary: cachedSummary,
+        items: [
+          {
+            ...singleDraft.items[0]!,
+            allergenWarnings: ["牛奶"],
+            operatorNotes: ["shelf_life_enriched"],
+          },
+        ],
+      });
+      const updatedSingle = fx.drafts.findDraftById("draft_single_ok");
+      expect(updatedSingle?.cacheHit).toBe(true);
+      expect(updatedSingle?.pipelineSummary).toEqual(cachedSummary);
+      expect(updatedSingle?.items[0]?.canonicalName).toBe("牛奶");
+      expect(updatedSingle?.items[0]?.allergenWarnings).toEqual(["牛奶"]);
+      expect(updatedSingle?.items[0]?.operatorNotes).toEqual([
+        "shelf_life_enriched",
+      ]);
+    });
   });
 }
 
@@ -722,6 +998,12 @@ describe("Single-DB SQLite multi-tenant isolation, PRAGMAs, and schema hardening
     ).toBeNull();
     expect(repoB.drafts.findDraftById("draft_a1")).toBeNull();
     expect(repoB.drafts.findLatestDraftByReceiptImageId("img_a1")).toBeNull();
+    expect(
+      repoA.drafts.findReusableDraftByImageHashes(["1".repeat(64)])?.id,
+    ).toBe("draft_a1");
+    expect(
+      repoB.drafts.findReusableDraftByImageHashes(["1".repeat(64)]),
+    ).toBeNull();
 
     // Update draft attempt by B does not mutate A's draft or draft items
     repoB.drafts.updateDraft({
