@@ -107,30 +107,18 @@ describe("Distributed E2E: Idempotency, Rate Limiting, Gateway Fallback, Outbox 
     async () => {
       const suffix = stack.stackId;
 
-      // Bootstrap admin + register regular user
-      const bootRes = await fetch(`${stack.api1Url}/api/v1/auth/bootstrap`, {
+      // Login as declaratively seeded admin on api-1 + self-service register regular user on api-2
+      const adminLoginRes = await fetch(`${stack.api1Url}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: `e2e_dist_c_adm_${suffix}`,
-          password: "AdminPassword123!",
-        }),
+        body: JSON.stringify(stack.adminCredentials),
       });
-      expect(bootRes.status).toBe(201);
-      const adminCookie = extractCookie(bootRes);
-      const adminUser = ((await bootRes.json()) as { user: { id: string } })
-        .user;
+      expect(adminLoginRes.status).toBe(200);
+      const adminCookie = extractCookie(adminLoginRes);
+      const adminUser = (
+        (await adminLoginRes.json()) as { user: { id: string } }
+      ).user;
       stack.trackUserId(adminUser.id);
-
-      const invRes = await fetch(`${stack.api1Url}/api/v1/admin/invites`, {
-        method: "POST",
-        headers: {
-          Cookie: adminCookie,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ maxUses: 2 }),
-      });
-      const { invite } = (await invRes.json()) as { invite: { code: string } };
 
       const regRes = await fetch(`${stack.api2Url}/api/v1/auth/register`, {
         method: "POST",
@@ -138,7 +126,6 @@ describe("Distributed E2E: Idempotency, Rate Limiting, Gateway Fallback, Outbox 
         body: JSON.stringify({
           username: `e2e_dist_c_usr_${suffix}`,
           password: "UserPassword123!",
-          inviteCode: invite.code,
         }),
       });
       expect(regRes.status).toBe(201);

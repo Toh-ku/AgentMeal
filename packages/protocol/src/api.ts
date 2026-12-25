@@ -6,7 +6,6 @@ import {
   IntakeDraftSchema,
   InventoryItemSchema,
   InventoryStatusSchema,
-  InviteCodeSchema,
   IsoDateStringSchema,
   MealLogUsedItemSchema,
   MealSlotSchema,
@@ -276,7 +275,7 @@ export type AdminAdjustCreditsInput = z.infer<
 
 export const AuthStatusViewSchema = z.object({
   authenticated: z.boolean(),
-  bootstrapRequired: z.boolean(),
+  registrationEnabled: z.boolean(),
   user: UserAccountSchema.nullable(),
 });
 export type AuthStatusView = z.infer<typeof AuthStatusViewSchema>;
@@ -291,18 +290,9 @@ const PasswordInputSchema = z
   .min(8, "密码长度至少 8 位")
   .max(128, "密码长度不能超过 128 位");
 
-export const AuthBootstrapAdminInputSchema = z.object({
-  username: UsernameInputSchema,
-  password: PasswordInputSchema,
-});
-export type AuthBootstrapAdminInput = z.infer<
-  typeof AuthBootstrapAdminInputSchema
->;
-
 export const AuthRegisterInputSchema = z.object({
   username: UsernameInputSchema,
   password: PasswordInputSchema,
-  inviteCode: z.string().trim().min(6).max(64),
 });
 export type AuthRegisterInput = z.infer<typeof AuthRegisterInputSchema>;
 
@@ -311,13 +301,6 @@ export const AuthLoginInputSchema = z.object({
   password: z.string().min(1).max(128),
 });
 export type AuthLoginInput = z.infer<typeof AuthLoginInputSchema>;
-
-export const CreateInviteInputSchema = z.object({
-  maxUses: z.number().int().min(1).max(1_000).default(1),
-  expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
-  note: z.string().trim().max(120).nullable().optional(),
-});
-export type CreateInviteInput = z.infer<typeof CreateInviteInputSchema>;
 
 export const AdminUpdateUserInputSchema = z.object({
   status: UserStatusSchema.optional(),
@@ -334,7 +317,6 @@ export type AdminUserSummary = z.infer<typeof AdminUserSummarySchema>;
 export const AdminOverviewSchema = z.object({
   totalUsers: z.number().int().min(0),
   activeUsers: z.number().int().min(0),
-  activeInvites: z.number().int().min(0),
   totalStorageBytes: z.number().int().min(0),
   totalCreditsConsumed: z.number().int().min(0),
   llmGatewayConfigured: z.boolean(),

@@ -72,7 +72,7 @@ export function App() {
       setExpiringCount(0);
       setAuthStatus((prev) => ({
         authenticated: false,
-        bootstrapRequired: prev?.bootstrapRequired ?? false,
+        registrationEnabled: prev?.registrationEnabled ?? true,
         user: null,
       }));
     });
@@ -127,7 +127,7 @@ export function App() {
     } catch {
       setAuthStatus({
         authenticated: false,
-        bootstrapRequired: false,
+        registrationEnabled: authStatus?.registrationEnabled ?? true,
         user: null,
       });
     } finally {
@@ -152,7 +152,7 @@ export function App() {
   if (authStatus && !authStatus.authenticated) {
     return (
       <AuthGate
-        bootstrapRequired={authStatus.bootstrapRequired}
+        registrationEnabled={authStatus.registrationEnabled}
         onAuthenticated={(next) => {
           setAuthStatus(next);
           setRefreshToken((n) => n + 1);

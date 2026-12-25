@@ -1,15 +1,10 @@
-import crypto from "node:crypto";
 import {
   AdminUpdateUserInputSchema,
-  CreateInviteInputSchema,
   type AdminOverview,
   type AdminUpdateUserInput,
   type AdminUserSummary,
-  type CreateInviteInput,
-  type InviteCode,
   type UserAccount,
 } from "@agent-meal/protocol";
-import { MS_PER_DAY } from "../date-utils.js";
 import { AppError } from "../errors.js";
 import type {
   Clock,
@@ -53,29 +48,18 @@ export class AdminService {
 
   async getOverview(actor: UserAccount): Promise<AdminOverview> {
     this.assertAdmin(actor);
-    const now = this.clock.now();
-    const nowMs = now.getTime();
 
-    const [users, invites, storageByUser, totalCreditsConsumed] =
-      await Promise.all([
-        this.control.listUsers(),
-        this.control.listInvites(),
-        this.control.listReceiptStorageBytesByUser?.() ??
-          Promise.resolve(new Map<string, number>()),
-        this.creditRepo.sumTotalConsumedCredits(),
-      ]);
+    const [users, storageByUser, totalCreditsConsumed] = await Promise.all([
+      this.control.listUsers(),
+      this.control.listReceiptStorageBytesByUser?.() ??
+        Promise.resolve(new Map<string, number>()),
+      this.creditRepo.sumTotalConsumedCredits(),
+    ]);
 
     let totalStorageBytes = 0;
     for (const user of users) {
       totalStorageBytes += storageByUser.get(user.id) ?? 0;
     }
-
-    const activeInvites = invites.filter(
-      (inv) =>
-        inv.revokedAt === null &&
-        inv.usedCount < inv.maxUses &&
-        (!inv.expiresAt || Date.parse(inv.expiresAt) > nowMs),
-    ).length;
 
     const llmGatewayConfigured = this.isLlmGatewayConfigured
       ? await this.isLlmGatewayConfigured()
@@ -84,91 +68,10 @@ export class AdminService {
     return {
       totalUsers: users.length,
       activeUsers: users.filter((u) => u.status === "active").length,
-      activeInvites,
       totalStorageBytes,
       totalCreditsConsumed,
       llmGatewayConfigured,
     };
-  }
-
-  async createInvite(
-    actor: UserAccount,
-    rawInput: CreateInviteInput,
-  ): Promise<InviteCode> {
-    this.assertAdmin(actor);
-    const input = CreateInviteInputSchema.parse(rawInput);
-    const now = this.clock.now();
-    const nowIso = now.toISOString();
-    const expiresAt =
-      input.expiresInDays != null
-        ? new Date(now.getTime() + input.expiresInDays * MS_PER_DAY).toISOString()
-        : null;
-
-    const code = `INV-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
-
-    return this.tx.runInTransaction(async () => {
-      const created = await this.control.createInvite({
-        id: this.ids.nextId("inv"),
-        code,
-        createdByUserId: actor.id,
-        maxUses: input.maxUses,
-        usedCount: 0,
-        expiresAt,
-        revokedAt: null,
-        note: input.note ?? null,
-        createdAt: nowIso,
-      });
-
-      await this.control.appendAdminAudit({
-        id: this.ids.nextId("aaud"),
-        eventType: "admin.invite_created",
-        actor: "user",
-        entityType: "InviteCode",
-        entityId: created.id,
-        payload: redact({
-          adminId: actor.id,
-          maxUses: created.maxUses,
-          expiresAt: created.expiresAt,
-        }),
-        createdAt: nowIso,
-      });
-
-      return created;
-    });
-  }
-
-  async listInvites(actor: UserAccount): Promise<InviteCode[]> {
-    this.assertAdmin(actor);
-    return this.control.listInvites();
-  }
-
-  async revokeInvite(
-    actor: UserAccount,
-    inviteId: string,
-  ): Promise<InviteCode> {
-    this.assertAdmin(actor);
-    const nowIso = this.clock.now().toISOString();
-    return this.tx.runInTransaction(async () => {
-      const updated = await this.control.revokeInvite(inviteId, nowIso);
-      if (!updated) {
-        throw new AppError({
-          code: "NOT_FOUND",
-          message: `未找到邀请码: ${inviteId}`,
-          statusCode: 404,
-        });
-      }
-
-      await this.control.appendAdminAudit({
-        id: this.ids.nextId("aaud"),
-        eventType: "admin.invite_revoked",
-        actor: "user",
-        entityType: "InviteCode",
-        entityId: inviteId,
-        payload: redact({ adminId: actor.id }),
-        createdAt: nowIso,
-      });
-      return updated;
-    });
   }
 
   async listUsers(actor: UserAccount): Promise<AdminUserSummary[]> {

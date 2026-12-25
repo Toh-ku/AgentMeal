@@ -49,3 +49,4 @@
 | [0039](0039-replace-daily-count-quota-with-account-token-credits.md) | 以平台账号额度（Token 积分）取代共享每日次数配额 | 01, 02, 03, 04, 07, 08 | Accepted |
 | [0040](0040-adopt-kustomize-hpa-and-stdout-json-logging.md) | 采用多服务 Docker 与 Kubernetes（Kustomize + HPA）云原生交付 | 02, 03, 04 | Accepted |
 | [0041](0041-remove-fakes-and-test-against-real-containers.md) | 移除 `packages/fakes` 并采用纯函数单测加真实容器集成测试体系 | 02, 04 | Accepted |
+| [0042](0042-self-service-registration-and-declarative-admin.md) | 取缔邀请码与网页初始化管理员，采用自助注册加声明式管理员初始化 | 01, 02, 03, 04, 08 | Accepted |

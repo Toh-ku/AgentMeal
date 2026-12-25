@@ -6,7 +6,6 @@ import {
   type AdminUpdateUserInput,
   type AdminUserSummary,
   type AgentSseEvent,
-  type AuthBootstrapAdminInput,
   type AuthLoginInput,
   type AuthRegisterInput,
   type AuthStatusView,
@@ -16,7 +15,6 @@ import {
   type ConfirmIntakeDraftOutput,
   type Conversation,
   type CreateInventoryItemInput,
-  type CreateInviteInput,
   type CreateMealLogInput,
   type CreateReceiptJobInput,
   type CreateReceiptJobResponse,
@@ -27,7 +25,6 @@ import {
   type ErrorCode,
   type IntakeDraft,
   type InventoryItem,
-  type InviteCode,
   type ListConversationsQuery,
   type ListInventoryQuery,
   type ListShoppingListQuery,
@@ -237,11 +234,7 @@ export const api = {
     return requestJson<AuthStatusView>("/api/v1/auth/status");
   },
 
-  bootstrapAdmin(input: AuthBootstrapAdminInput): Promise<AuthStatusView> {
-    return requestJsonBody<AuthStatusView>("/api/v1/auth/bootstrap", "POST", input);
-  },
-
-  registerWithInvite(input: AuthRegisterInput): Promise<AuthStatusView> {
+  register(input: AuthRegisterInput): Promise<AuthStatusView> {
     return requestJsonBody<AuthStatusView>("/api/v1/auth/register", "POST", input);
   },
 
@@ -260,30 +253,6 @@ export const api = {
       "/api/v1/admin/overview",
     );
     return res.overview;
-  },
-
-  async listAdminInvites(): Promise<InviteCode[]> {
-    const res = await requestJson<{ invites: InviteCode[] }>(
-      "/api/v1/admin/invites",
-    );
-    return res.invites;
-  },
-
-  async createAdminInvite(input: CreateInviteInput): Promise<InviteCode> {
-    const res = await requestJsonBody<{ invite: InviteCode }>(
-      "/api/v1/admin/invites",
-      "POST",
-      input,
-    );
-    return res.invite;
-  },
-
-  async revokeAdminInvite(id: string): Promise<InviteCode> {
-    const res = await requestJson<{ invite: InviteCode }>(
-      `/api/v1/admin/invites/${encodeURIComponent(id)}`,
-      { method: "DELETE" },
-    );
-    return res.invite;
   },
 
   async listAdminUsers(): Promise<AdminUserSummary[]> {

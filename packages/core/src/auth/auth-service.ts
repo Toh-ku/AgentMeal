@@ -1,9 +1,7 @@
 import crypto from "node:crypto";
 import {
-  AuthBootstrapAdminInputSchema,
   AuthLoginInputSchema,
   AuthRegisterInputSchema,
-  type AuthBootstrapAdminInput,
   type AuthLoginInput,
   type AuthRegisterInput,
   type AuthStatusView,
@@ -47,7 +45,13 @@ function generateUserId(): string {
   return `usr_${crypto.randomBytes(8).toString("hex")}`;
 }
 
+export interface AuthServiceOptions {
+  registrationEnabled?: boolean;
+}
+
 export class AuthService {
+  private readonly registrationEnabled: boolean;
+
   constructor(
     private readonly control: ControlRepository,
     private readonly tx: TransactionManager,
@@ -55,77 +59,51 @@ export class AuthService {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly creditService?: CreditService,
-  ) {}
+    options?: AuthServiceOptions,
+  ) {
+    this.registrationEnabled = options?.registrationEnabled ?? true;
+  }
 
-  async isBootstrapRequired(): Promise<boolean> {
-    return (await this.control.countAdmins()) === 0;
+  isRegistrationEnabled(): boolean {
+    return this.registrationEnabled;
   }
 
   async getAuthStatus(sessionToken: string | null): Promise<AuthStatusView> {
-    const bootstrapRequired = await this.isBootstrapRequired();
     const user = sessionToken ? await this.verifySession(sessionToken) : null;
     return {
       authenticated: user !== null,
-      bootstrapRequired,
+      registrationEnabled: this.registrationEnabled,
       user,
     };
   }
 
-  async ensureEnvAdmin(
+  /**
+   * Declarative idempotent admin seeding from environment / K8s Secret (ADR 0042).
+   * Only creates an admin account when no admin exists yet and the username is free.
+   */
+  async ensureSeedAdmin(
     username: string,
     password: string,
   ): Promise<UserAccount | null> {
-    if (!(await this.isBootstrapRequired())) {
+    const input = AuthRegisterInputSchema.parse({ username, password });
+    if ((await this.control.countAdmins()) > 0) {
       return null;
     }
-    const { user } = await this.bootstrapAdmin({ username, password });
-    return user;
-  }
-
-  async bootstrapAdmin(rawInput: AuthBootstrapAdminInput): Promise<{
-    user: UserAccount;
-    sessionToken: string;
-  }> {
-    const input = AuthBootstrapAdminInputSchema.parse(rawInput);
-
-    // Pre-check before expensive async scrypt, then re-verify atomically in tx
-    if ((await this.control.countAdmins()) > 0) {
-      throw new AppError({
-        code: "CONFLICT",
-        message: "系统已完成管理员初始化，请直接登录。",
-        statusCode: 409,
-      });
-    }
     if (await this.control.findUserByUsername(input.username)) {
-      throw new AppError({
-        code: "CONFLICT",
-        message: "该用户名已被占用。",
-        statusCode: 409,
-      });
+      return null;
     }
 
     const passwordHash = await this.hasher.hash(input.password);
 
     return this.tx.runInTransaction(async () => {
       if ((await this.control.countAdmins()) > 0) {
-        throw new AppError({
-          code: "CONFLICT",
-          message: "系统已完成管理员初始化，请直接登录。",
-          statusCode: 409,
-        });
+        return null;
+      }
+      if (await this.control.findUserByUsername(input.username)) {
+        return null;
       }
 
-      const existing = await this.control.findUserByUsername(input.username);
-      if (existing) {
-        throw new AppError({
-          code: "CONFLICT",
-          message: "该用户名已被占用。",
-          statusCode: 409,
-        });
-      }
-
-      const now = this.clock.now();
-      const nowIso = now.toISOString();
+      const nowIso = this.clock.now().toISOString();
       const created = await this.control.createUser({
         id: generateUserId(),
         username: input.username,
@@ -140,10 +118,9 @@ export class AuthService {
         await this.creditService.grantInitialCredits(created.id);
       }
 
-      const sessionToken = await this.issueSession(created.id, now);
       await this.control.appendAdminAudit({
         id: this.ids.nextId("aaud"),
-        eventType: "admin.bootstrapped",
+        eventType: "admin.seeded",
         actor: "system",
         entityType: "UserAccount",
         entityId: created.id,
@@ -151,50 +128,25 @@ export class AuthService {
         createdAt: nowIso,
       });
 
-      return { user: toPublicUser(created), sessionToken };
+      return toPublicUser(created);
     });
   }
 
-  async registerWithInvite(rawInput: AuthRegisterInput): Promise<{
+  async register(rawInput: AuthRegisterInput): Promise<{
     user: UserAccount;
     sessionToken: string;
   }> {
+    if (!this.registrationEnabled) {
+      throw new AppError({
+        code: "FORBIDDEN",
+        message: "当前系统已暂停新用户注册，请联系管理员。",
+        statusCode: 403,
+      });
+    }
+
     const input = AuthRegisterInputSchema.parse(rawInput);
 
-    // Pre-check before async scrypt so invalid invites fail fast without burning CPU
-    if ((await this.control.countAdmins()) === 0) {
-      throw new AppError({
-        code: "CONFLICT",
-        message: "系统尚未初始化管理员，暂不允许普通用户注册。",
-        statusCode: 409,
-      });
-    }
-    const preNow = this.clock.now();
-    const preInvite = await this.control.findInviteByCode(input.inviteCode);
-    if (!preInvite || preInvite.revokedAt !== null) {
-      throw new AppError({
-        code: "VALIDATION_ERROR",
-        message: "邀请码无效或已被吊销。",
-        statusCode: 400,
-      });
-    }
-    if (
-      preInvite.expiresAt &&
-      Date.parse(preInvite.expiresAt) <= preNow.getTime()
-    ) {
-      throw new AppError({
-        code: "VALIDATION_ERROR",
-        message: "邀请码已过期，请联系管理员获取新邀请码。",
-        statusCode: 400,
-      });
-    }
-    if (preInvite.usedCount >= preInvite.maxUses) {
-      throw new AppError({
-        code: "VALIDATION_ERROR",
-        message: "该邀请码使用次数已用尽。",
-        statusCode: 400,
-      });
-    }
+    // Pre-check before expensive async scrypt so duplicate usernames fail fast
     if (await this.control.findUserByUsername(input.username)) {
       throw new AppError({
         code: "CONFLICT",
@@ -206,42 +158,6 @@ export class AuthService {
     const passwordHash = await this.hasher.hash(input.password);
 
     return this.tx.runInTransaction(async () => {
-      if ((await this.control.countAdmins()) === 0) {
-        throw new AppError({
-          code: "CONFLICT",
-          message: "系统尚未初始化管理员，暂不允许普通用户注册。",
-          statusCode: 409,
-        });
-      }
-
-      const now = this.clock.now();
-      const nowIso = now.toISOString();
-
-      const invite = await this.control.findInviteByCode(input.inviteCode);
-      if (!invite || invite.revokedAt !== null) {
-        throw new AppError({
-          code: "VALIDATION_ERROR",
-          message: "邀请码无效或已被吊销。",
-          statusCode: 400,
-        });
-      }
-
-      if (invite.expiresAt && Date.parse(invite.expiresAt) <= now.getTime()) {
-        throw new AppError({
-          code: "VALIDATION_ERROR",
-          message: "邀请码已过期，请联系管理员获取新邀请码。",
-          statusCode: 400,
-        });
-      }
-
-      if (invite.usedCount >= invite.maxUses) {
-        throw new AppError({
-          code: "VALIDATION_ERROR",
-          message: "该邀请码使用次数已用尽。",
-          statusCode: 400,
-        });
-      }
-
       const existing = await this.control.findUserByUsername(input.username);
       if (existing) {
         throw new AppError({
@@ -251,7 +167,8 @@ export class AuthService {
         });
       }
 
-      await this.control.incrementInviteUsedCount(invite.id);
+      const now = this.clock.now();
+      const nowIso = now.toISOString();
       const created = await this.control.createUser({
         id: generateUserId(),
         username: input.username,
@@ -273,10 +190,7 @@ export class AuthService {
         actor: "user",
         entityType: "UserAccount",
         entityId: created.id,
-        payload: redact({
-          username: created.username,
-          inviteId: invite.id,
-        }),
+        payload: redact({ username: created.username }),
         createdAt: nowIso,
       });
 

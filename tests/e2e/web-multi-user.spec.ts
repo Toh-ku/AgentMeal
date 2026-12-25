@@ -1,14 +1,16 @@
 import { expect, test } from "@playwright/test";
 import {
+  E2E_ADMIN_PASSWORD,
+  E2E_ADMIN_USERNAME,
   SAMPLE_JPEG_BUFFER,
   startWebE2eServer,
 } from "./helpers/web-e2e-fixture.js";
 
 test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
-  test("E2E-WEB-MULTI-USER-FLOW: admin bootstrap -> gateway ready & invite -> ?invite= registration -> token credits ledger & adjust -> admin disable", async ({
+  test("E2E-WEB-MULTI-USER-FLOW: declarative admin login -> gateway ready -> self-service registration -> token credits ledger & adjust -> admin disable", async ({
     page,
   }) => {
-    const server = await startWebE2eServer({ skipBootstrap: true });
+    const server = await startWebE2eServer();
     try {
       // 0. Verify PWA manifest.json is served with valid JSON
       const manifestRes = await page.request.get(
@@ -20,49 +22,40 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
         display: "standalone",
       });
 
-      // 1. First-run admin bootstrap
+      // 1. Declaratively seeded admin logs in directly
       await page.goto(server.baseUrl);
-      await expect(page.getByText("初始化管理员账号")).toBeVisible();
-      await page.getByLabel("用户名").fill("boss_admin");
-      await page.getByLabel("密码").fill("BossPassword123!");
-      await page.getByRole("button", { name: "创建管理员并进入" }).click();
+      await expect(page.getByText("登录 AgentMeal")).toBeVisible();
+      await page.getByLabel("用户名").fill(E2E_ADMIN_USERNAME);
+      await page.getByLabel("密码").fill(E2E_ADMIN_PASSWORD);
+      await page.getByRole("button", { name: "登录", exact: true }).click();
 
       await expect(page.getByText("本地服务已连接")).toBeVisible();
       await expect(
         page.getByRole("button", { name: "管理后台", exact: true }),
       ).toBeVisible();
 
-      // 2. Admin checks LLM Gateway readiness & creates 1-use invite code
+      // 2. Admin checks LLM Gateway readiness & confirms legacy invite section is removed
       await page.getByRole("button", { name: "管理后台", exact: true }).click();
       await expect(page.getByText("管理员轻运维后台")).toBeVisible();
       await expect(page.getByTestId("admin-gateway-status")).toContainText(
         "LLM Gateway 已连接就绪",
       );
-
-      await page.locator("#invite-note").fill("E2E亲友");
-      await page.getByRole("button", { name: "生成邀请码" }).click();
-      const codeEl = page.locator("code", { hasText: /^INV-/ }).first();
-      await expect(codeEl).toBeVisible();
-      const inviteCode = (await codeEl.textContent())!.trim();
+      await expect(page.locator("#admin-invites")).toHaveCount(0);
 
       // Admin logs out
       await page.getByRole("button", { name: "退出" }).first().click();
       await expect(page.getByText("登录 AgentMeal")).toBeVisible();
 
-      // 3. Invited user opens registration link with ?invite=<code>
-      await page.goto(
-        `${server.baseUrl}/?invite=${encodeURIComponent(inviteCode)}`,
-      );
-      await expect(page.getByText("使用邀请码注册")).toBeVisible();
-      await expect(page.getByLabel("邀请码")).toHaveValue(inviteCode);
+      // 3. New user self-registers directly with username + password (zero invite code)
+      await page.getByRole("button", { name: "注册新账号" }).click();
+      await expect(page.getByText("注册 AgentMeal 账号")).toBeVisible();
+      await expect(page.locator("#auth-invite-code")).toHaveCount(0);
 
       await page.getByLabel("用户名").fill("alice_e2e");
       await page.getByLabel("密码").fill("AlicePass123!");
       await page.getByRole("button", { name: "注册并进入" }).click();
 
       await expect(page.getByText("本地服务已连接")).toBeVisible();
-      // Invite query param cleaned from URL, and regular user cannot see Admin tab
-      expect(page.url()).not.toContain("invite=");
       await expect(
         page.getByRole("button", { name: "管理后台", exact: true }),
       ).toBeHidden();
@@ -112,8 +105,8 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await expect(page.getByText("登录 AgentMeal")).toBeVisible();
 
       // 6. Admin logs back in, checks alice_e2e credits & object storage, adjusts credits, then disables alice_e2e
-      await page.getByLabel("用户名").fill("boss_admin");
-      await page.getByLabel("密码").fill("BossPassword123!");
+      await page.getByLabel("用户名").fill(E2E_ADMIN_USERNAME);
+      await page.getByLabel("密码").fill(E2E_ADMIN_PASSWORD);
       await page.getByRole("button", { name: "登录", exact: true }).click();
       await page.getByRole("button", { name: "管理后台" }).click();
 

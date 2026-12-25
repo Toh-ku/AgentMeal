@@ -4,38 +4,18 @@ import type { AuthStatusView } from "@agent-meal/protocol";
 import { api } from "../lib/api";
 
 interface AuthGateProps {
-  bootstrapRequired: boolean;
+  registrationEnabled: boolean;
   onAuthenticated: (status: AuthStatusView) => void;
 }
 
-function readInviteParamFromUrl(): string {
-  if (typeof window === "undefined") return "";
-  const params = new URLSearchParams(window.location.search);
-  return params.get("invite")?.trim() ?? "";
-}
-
-function clearInviteParamFromUrl(): void {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  if (url.searchParams.has("invite")) {
-    url.searchParams.delete("invite");
-    const nextSearch = url.searchParams.toString();
-    const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ""}${url.hash}`;
-    window.history.replaceState({}, "", nextUrl);
-  }
-}
-
 export function AuthGate({
-  bootstrapRequired,
+  registrationEnabled,
   onAuthenticated,
 }: AuthGateProps) {
-  const initialInvite = readInviteParamFromUrl();
-  const [mode, setMode] = useState<"login" | "register">(
-    !bootstrapRequired && initialInvite ? "register" : "login",
-  );
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const effectiveMode = registrationEnabled ? mode : "login";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [inviteCode, setInviteCode] = useState(initialInvite);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -44,26 +24,17 @@ export function AuthGate({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      let status: AuthStatusView;
-      if (bootstrapRequired) {
-        status = await api.bootstrapAdmin({
-          username: username.trim(),
-          password,
-        });
-      } else if (mode === "register") {
-        status = await api.registerWithInvite({
-          username: username.trim(),
-          password,
-          inviteCode: inviteCode.trim(),
-        });
-      } else {
-        status = await api.login({
-          username: username.trim(),
-          password,
-        });
-      }
+      const status =
+        effectiveMode === "register"
+          ? await api.register({
+              username: username.trim(),
+              password,
+            })
+          : await api.login({
+              username: username.trim(),
+              password,
+            });
       setPassword("");
-      clearInviteParamFromUrl();
       onAuthenticated(status);
     } catch (err) {
       setErrorMsg(
@@ -82,11 +53,7 @@ export function AuthGate({
             <ChefHat className="h-5 w-5" strokeWidth={1.9} />
           </div>
           <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-ink">
-            {bootstrapRequired
-              ? "初始化管理员账号"
-              : mode === "register"
-                ? "使用邀请码注册"
-                : "登录 AgentMeal"}
+            {effectiveMode === "register" ? "注册 AgentMeal 账号" : "登录 AgentMeal"}
           </h1>
           <p className="mt-1.5 text-sm text-ink-2">
             拍小票管库存，聊两句定三餐
@@ -94,12 +61,6 @@ export function AuthGate({
         </div>
 
         <div className="space-y-4">
-          {bootstrapRequired ? (
-            <p className="notice mb-5 text-xs leading-relaxed">
-              首次启动需要创建首位管理员账号，完成后可在后台生成邀请码邀请亲友注册。
-            </p>
-          ) : null}
-
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div>
               <label htmlFor="auth-username" className="label">
@@ -126,7 +87,7 @@ export function AuthGate({
                 id="auth-password"
                 type="password"
                 autoComplete={
-                  bootstrapRequired || mode === "register"
+                  effectiveMode === "register"
                     ? "new-password"
                     : "current-password"
                 }
@@ -137,23 +98,6 @@ export function AuthGate({
                 className="input"
               />
             </div>
-
-            {!bootstrapRequired && mode === "register" ? (
-              <div>
-                <label htmlFor="auth-invite-code" className="label">
-                  邀请码
-                </label>
-                <input
-                  id="auth-invite-code"
-                  type="text"
-                  value={inviteCode}
-                  disabled={submitting}
-                  onChange={(e) => setInviteCode(e.target.value)}
-                  placeholder="例如：INV-XXXXXXXXXXXX"
-                  className="input font-mono"
-                />
-              </div>
-            ) : null}
 
             {errorMsg ? (
               <div className="notice notice-danger">
@@ -169,30 +113,26 @@ export function AuthGate({
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
-              ) : bootstrapRequired || mode === "register" ? (
+              ) : effectiveMode === "register" ? (
                 <UserPlus className="h-4 w-4" />
               ) : (
                 <LogIn className="h-4 w-4" />
               )}
-              {bootstrapRequired
-                ? "创建管理员并进入"
-                : mode === "register"
-                  ? "注册并进入"
-                  : "登录"}
+              {effectiveMode === "register" ? "注册并进入" : "登录"}
             </button>
           </form>
 
-          {!bootstrapRequired ? (
+          {registrationEnabled ? (
             <div className="mt-5 flex items-center justify-center gap-1 border-t border-line pt-4">
               <button
                 type="button"
-                aria-pressed={mode === "login"}
+                aria-pressed={effectiveMode === "login"}
                 onClick={() => {
                   setMode("login");
                   setErrorMsg(null);
                 }}
                 className={`btn btn-ghost btn-sm ${
-                  mode === "login" ? "bg-muted text-ink" : ""
+                  effectiveMode === "login" ? "bg-muted text-ink" : ""
                 }`}
               >
                 已有账号登录
@@ -202,23 +142,23 @@ export function AuthGate({
               </span>
               <button
                 type="button"
-                aria-pressed={mode === "register"}
+                aria-pressed={effectiveMode === "register"}
                 onClick={() => {
                   setMode("register");
                   setErrorMsg(null);
                 }}
                 className={`btn btn-ghost btn-sm ${
-                  mode === "register" ? "bg-muted text-ink" : ""
+                  effectiveMode === "register" ? "bg-muted text-ink" : ""
                 }`}
               >
-                邀请码注册
+                注册新账号
               </button>
             </div>
           ) : null}
         </div>
 
         <p className="mt-6 text-center text-xs text-ink-3">
-          AgentMeal · 本地优先的家庭饮食助手
+          AgentMeal · 智能食材管理与家庭饮食助手
         </p>
       </div>
     </div>

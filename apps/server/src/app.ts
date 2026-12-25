@@ -166,7 +166,8 @@ export interface CreateServerAppOptions {
   previousSecretsMasterKeys?: string | string[] | null;
   authRateLimit?: Partial<RateLimitConfig>;
   reminderTestRateLimit?: Partial<RateLimitConfig>;
-  bootstrapAdmin?: { username: string; password: string };
+  registrationEnabled?: boolean;
+  seedAdmin?: { username: string; password: string };
   allowInsecureWebhookLocalForTest?: boolean;
 
   // Infrastructure / Adapter injection (defaults to PG/Redis/Kafka/MinIO/Gateway)
@@ -265,6 +266,24 @@ function parsePositiveIntEnv(raw: string | undefined): number | undefined {
   if (!trimmed) return undefined;
   const val = Number(trimmed);
   return Number.isFinite(val) && val > 0 ? Math.floor(val) : undefined;
+}
+
+function parseNonNegativeIntEnv(raw: string | undefined): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const val = Number(trimmed);
+  return Number.isFinite(val) && val >= 0 ? Math.floor(val) : undefined;
+}
+
+function parseBooleanEnv(
+  raw: string | undefined,
+  defaultValue: boolean,
+): boolean {
+  const trimmed = raw?.trim().toLowerCase();
+  if (!trimmed) return defaultValue;
+  if (trimmed === "true" || trimmed === "1" || trimmed === "yes") return true;
+  if (trimmed === "false" || trimmed === "0" || trimmed === "no") return false;
+  return defaultValue;
 }
 
 async function runHealthCheckWithTimeout(
@@ -531,9 +550,12 @@ export function createServerApp(
     {
       defaultInitialCredits:
         options.defaultInitialCredits ??
-        parsePositiveIntEnv(process.env.AGENTMEAL_INITIAL_CREDITS),
+        parseNonNegativeIntEnv(process.env.AGENTMEAL_INITIAL_CREDITS),
     },
   );
+  const registrationEnabled =
+    options.registrationEnabled ??
+    parseBooleanEnv(process.env.AUTH_REGISTRATION_ENABLED, true);
   const authService = new AuthService(
     controlRepo,
     txManager,
@@ -541,6 +563,7 @@ export function createServerApp(
     clock,
     ids,
     creditService,
+    { registrationEnabled },
   );
   const coordinator = new ConversationCoordinator(
     conversationRunStore,
@@ -602,11 +625,11 @@ export function createServerApp(
 
   const ready: Promise<void> = Promise.all([
     subscribeWebhookInvalidation,
-    options.bootstrapAdmin
+    options.seedAdmin
       ? authService
-          .ensureEnvAdmin(
-            options.bootstrapAdmin.username,
-            options.bootstrapAdmin.password,
+          .ensureSeedAdmin(
+            options.seedAdmin.username,
+            options.seedAdmin.password,
           )
           .then(() => undefined)
       : Promise.resolve(),
@@ -925,28 +948,19 @@ export function createServerApp(
     return c.json(await authService.getAuthStatus(token));
   });
 
-  app.post("/api/v1/auth/bootstrap", async (c) => {
-    const ip = resolveClientIp(c.req.raw.headers, trustProxy);
-    await enforceRateLimit(`auth:bootstrap:${ip}`, authRateLimitCfg);
-    const body = await c.req.json();
-    const { user, sessionToken } = await authService.bootstrapAdmin(body);
-    const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
-    c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, secure));
-    return c.json(
-      { authenticated: true, bootstrapRequired: false, user },
-      201,
-    );
-  });
-
   app.post("/api/v1/auth/register", async (c) => {
     const ip = resolveClientIp(c.req.raw.headers, trustProxy);
     await enforceRateLimit(`auth:register:${ip}`, authRateLimitCfg);
     const body = await c.req.json();
-    const { user, sessionToken } = await authService.registerWithInvite(body);
+    const { user, sessionToken } = await authService.register(body);
     const secure = isHttpsRequest(c.req.url, c.req.raw.headers, trustProxy);
     c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, secure));
     return c.json(
-      { authenticated: true, bootstrapRequired: false, user },
+      {
+        authenticated: true,
+        registrationEnabled: authService.isRegistrationEnabled(),
+        user,
+      },
       201,
     );
   });
@@ -968,7 +982,7 @@ export function createServerApp(
     c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, secure));
     return c.json({
       authenticated: true,
-      bootstrapRequired: false,
+      registrationEnabled: authService.isRegistrationEnabled(),
       user,
     });
   });
@@ -980,7 +994,7 @@ export function createServerApp(
     c.header("Set-Cookie", buildClearSessionCookieHeader(secure));
     return c.json({
       authenticated: false,
-      bootstrapRequired: await authService.isBootstrapRequired(),
+      registrationEnabled: authService.isRegistrationEnabled(),
       user: null,
     });
   });
@@ -1022,37 +1036,6 @@ export function createServerApp(
   app.get("/api/v1/admin/overview", async (c) => {
     const overview = await adminService.getOverview(c.get("user"));
     return c.json({ overview });
-  });
-
-  app.get("/api/v1/admin/invites", async (c) => {
-    const invites = await adminService.listInvites(c.get("user"));
-    return c.json({ invites });
-  });
-
-  app.post("/api/v1/admin/invites", async (c) => {
-    let body: Record<string, unknown> = {};
-    try {
-      body = (await c.req.json()) as Record<string, unknown>;
-    } catch {
-      body = {};
-    }
-    const invite = await adminService.createInvite(
-      c.get("user"),
-      body as {
-        maxUses: number;
-        expiresInDays?: number | null;
-        note?: string | null;
-      },
-    );
-    return c.json({ invite }, 201);
-  });
-
-  app.delete("/api/v1/admin/invites/:id", async (c) => {
-    const invite = await adminService.revokeInvite(
-      c.get("user"),
-      c.req.param("id"),
-    );
-    return c.json({ invite });
   });
 
   app.get("/api/v1/admin/users", async (c) => {

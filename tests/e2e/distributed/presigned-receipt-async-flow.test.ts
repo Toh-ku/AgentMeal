@@ -27,32 +27,16 @@ describe("Distributed E2E: Presigned MinIO Upload, Async Receipt Worker, RLS Iso
     async () => {
       const suffix = stack.stackId;
 
-      // 1. Bootstrap admin + register User A & User B
-      const bootRes = await fetch(`${stack.api1Url}/api/v1/auth/bootstrap`, {
+      // 1. Login declaratively seeded admin + self-service register User A & User B
+      const adminLoginRes = await fetch(`${stack.api1Url}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: `e2e_dist_r_adm_${suffix}`,
-          password: "AdminPassword123!",
-        }),
+        body: JSON.stringify(stack.adminCredentials),
       });
-      expect(bootRes.status).toBe(201);
-      const adminCookie = extractCookie(bootRes);
-      const bootJson = (await bootRes.json()) as { user: { id: string } };
-      stack.trackUserId(bootJson.user.id);
-
-      const inviteRes = await fetch(`${stack.api1Url}/api/v1/admin/invites`, {
-        method: "POST",
-        headers: {
-          Cookie: adminCookie,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ maxUses: 5 }),
-      });
-      expect(inviteRes.status).toBe(201);
-      const { invite } = (await inviteRes.json()) as {
-        invite: { code: string };
-      };
+      expect(adminLoginRes.status).toBe(200);
+      const adminCookie = extractCookie(adminLoginRes);
+      const adminJson = (await adminLoginRes.json()) as { user: { id: string } };
+      stack.trackUserId(adminJson.user.id);
 
       const regARes = await fetch(`${stack.api1Url}/api/v1/auth/register`, {
         method: "POST",
@@ -60,7 +44,6 @@ describe("Distributed E2E: Presigned MinIO Upload, Async Receipt Worker, RLS Iso
         body: JSON.stringify({
           username: `e2e_dist_user_a_${suffix}`,
           password: "UserAPassword123!",
-          inviteCode: invite.code,
         }),
       });
       expect(regARes.status).toBe(201);
@@ -74,7 +57,6 @@ describe("Distributed E2E: Presigned MinIO Upload, Async Receipt Worker, RLS Iso
         body: JSON.stringify({
           username: `e2e_dist_user_b_${suffix}`,
           password: "UserBPassword123!",
-          inviteCode: invite.code,
         }),
       });
       expect(regBRes.status).toBe(201);

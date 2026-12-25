@@ -1,6 +1,6 @@
 # 01. 产品规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0028](../adr/0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0028](../adr/0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)。
 
 ## 1. 要解决的问题
 
@@ -18,8 +18,8 @@ AgentMeal 是一款**云原生分布式食材管理与饮食决策 Agent 应用*
 
 ## 3. 目标用户
 
-- **终端用户：** 自己做饭的单身人士或小家庭（1–4 人），直接通过手机/电脑浏览器访问部署域名（支持 PWA 添加到主屏幕），凭邀请码注册登录后即可开箱使用，获赠平台初始 Token 额度，零本地环境安装。
-- **平台/自托管管理员：** 通过 Docker Compose 或 Kubernetes（Kustomize + HPA）部署并运维 AgentMeal 集群的管理员，统一在服务端托管多厂商 LLM 模型池与容断降级策略，通过邀请码控制准入，并在后台查看对象存储占用、全站用量与按人调整账号 Token 额度。
+- **终端用户：** 自己做饭的单身人士或小家庭（1–4 人），直接通过手机/电脑浏览器访问部署域名（支持 PWA 添加到主屏幕），凭用户名与密码自助注册登录后即可开箱使用，获赠平台可配置初始 Token 额度，零本地环境安装。
+- **平台/自托管管理员：** 通过 Docker Compose 或 Kubernetes（Kustomize + HPA）部署并运维 AgentMeal 集群的管理员，通过环境变量/K8s Secret 声明式初始化管理员账号，统一在服务端托管多厂商 LLM 模型池与容断降级策略，并在后台查看对象存储占用、全站用量与按人调整账号 Token 额度。
 - **不面向：** 开放商业化支付订阅、专业医疗/临床营养诊断场景、需要自动代下单外送服务的用户。
 
 ## 4. 产品目标
@@ -31,14 +31,14 @@ AgentMeal 是一款**云原生分布式食材管理与饮食决策 Agent 应用*
 | G3 | v1.0.0 | **四层上下文管理闭环：** 跨会话记住过敏原/忌口/口味/厨具/人数/常备调料；会话内持续维护当餐意图约束；长对话经 Outbox + 异步 Worker 滚动摘要压缩（系统承担压缩成本，不扣用户额度）；采纳后经确认联动扣减库存并写入餐史。 |
 | G4 | v1.0.0 | **可控与可逆的数据管理：** 支持在 Web 界面随时查看、筛选、手动新增/编辑/核销库存，管理个人画像、近期餐史、Token 额度流水与原图清理。 |
 | G5 | v1.0.0 | **云原生多服务部署：** 支持通过根 `docker-compose.yml` 一键拉起多副本分布式栈，或通过 `k8s/` Kustomize（含探针、Ingress、CronJob 与 HPA）部署至 Kubernetes 集群。 |
-| G6 | v1.0.0 | **终端免部署 Web/PWA 客户端：** 受邀用户打开域名链接（可添加到手机主屏），凭邀请码自助注册登录后即可直接使用；首次进入提供非阻塞、可跳过的 3 步新手引导，帮助快速完成过敏原/厨具/常备调料冷启动建档并理解入库与确认门禁。 |
+| G6 | v1.0.0 | **终端免部署 Web/PWA 客户端：** 用户打开域名链接（可添加到手机主屏），直接凭用户名与密码自助注册登录后即可使用；首次进入提供非阻塞、可跳过的 3 步新手引导，帮助快速完成过敏原/厨具/常备调料冷启动建档并理解入库与确认门禁。 |
 | G7 | v1.0.0 | **多用户强制隔离与账号 Token 额度体系：** 每位用户数据通过 PostgreSQL 行级安全策略（`FORCE RLS`）强隔离；平台统一托管无状态 LLM Gateway 模型池与熔断降级，用户凭账号 Token 额度（`CreditAccount` 预冻结 + 真实用量多退少补结算）开箱即用，失败/取消/缓存命中全额退还冻结额度。 |
-| G8 | v1.0.0 | **管理员轻运维面板：** 管理员在 Web 后台查看无状态 LLM Gateway 就绪状态、生成/吊销邀请码、查看用户列表与对象存储占用、启停账号（即时吊销会话并取消进行中任务），以及按人增减 Token 额度。 |
+| G8 | v1.0.0 | **管理员轻运维面板：** 管理员在 Web 后台查看无状态 LLM Gateway 就绪状态、查看用户列表与对象存储占用、启停账号（即时吊销会话并取消进行中任务），以及按人增减 Token 额度。 |
 | G9 | v1.0.0 | **采购核销与临期主动触达闭环：** 支持从低库存或对话待确认提案加入「待买清单」，拍小票确认入库时自动划掉已购待买项（可一键恢复）；支持用户按需配置轻量 Webhook（飞书/企微/Bark/ntfy/通用 JSON），由 Cron 调度 + 异步 Worker 仅在有临期食材时每日主动提醒一次。 |
 
 ## 5. 非目标（Non-goals）
 
-- **不做开放无门槛注册与商业在线支付：** 采用邀请码准入制与平台内部 Token 积分账本，不包含公开匿名注册、支付宝/微信/Stripe 在线充值或商业订阅计费。
+- **不做商业在线支付与第三方身份联邦（暂未接入）：** 采用「用户名 + 密码」自助注册（配合 IP 限流、注册开关与可配置初始 Token 额度控成本），暂不包含支付宝/微信/Stripe 在线充值或 OAuth2/OIDC 第三方登录。
 - **不做原生 iOS / Android 应用商店上架 App：** 通过响应式 Web + PWA（支持「添加到主屏幕」与调用系统相机/相册）覆盖移动端与桌面端。
 - **不做纯本地离线小模型 OCR 识别：** 保持经独立 `llm-gateway` 统一路由的多模态 VLM Provider 架构；离线 OCR 不纳入必选范围。
 - **不做专业医疗 / 精确营养热量计算与外部自动下单。**

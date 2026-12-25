@@ -84,7 +84,7 @@ if (process.env.INIT_INFRA === "1") {
 const server = createServerApp({
   webDistDir: configuredWebDistDir,
   trustProxy: process.env.AGENTMEAL_TRUST_PROXY === "1",
-  bootstrapAdmin:
+  seedAdmin:
     adminUsername && adminPassword
       ? { username: adminUsername, password: adminPassword }
       : undefined,
@@ -138,15 +138,12 @@ const httpServer = serve(
     port,
   },
   async (info) => {
-    const bootstrapRequired = await server.authService
-      .isBootstrapRequired()
-      .catch(() => false);
     await logSink.write({
       level: "info",
       code: "SERVER_STARTED",
       message: `AgentMeal stateless Core API listening on http://${hostname}:${info.port}`,
       webDistDir: configuredWebDistDir ?? null,
-      bootstrapRequired,
+      registrationEnabled: server.authService.isRegistrationEnabled(),
       hasSecretsMasterKey: server.hasSecretsMasterKey,
     });
   },

@@ -1,6 +1,6 @@
 # 04. 交付、测试与验收规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0028](../adr/0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)、[0033](../adr/0033-receipt-pipeline-observability-feedback-diff-and-offline-eval.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0035](../adr/0035-adopt-minio-object-storage-and-presigned-direct-upload.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0040](../adr/0040-adopt-kustomize-hpa-and-stdout-json-logging.md)、[0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0007](../adr/0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[0028](../adr/0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)、[0033](../adr/0033-receipt-pipeline-observability-feedback-diff-and-offline-eval.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0035](../adr/0035-adopt-minio-object-storage-and-presigned-direct-upload.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0040](../adr/0040-adopt-kustomize-hpa-and-stdout-json-logging.md)、[0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)。
 
 > 里程碑进度、核心产出与退出验收标准统一维护在 [`../plans/README.md`](../plans/README.md#里程碑)，本页只保留完成定义、测试策略与 E2E 验收场景契约。
 
@@ -44,11 +44,11 @@
 | `E2E-EXPIRING-WEBHOOK-REMINDER` | 配置临期 Webhook 并存在临期食材 → `cron` 写入 `reminder.expiring_due` Outbox → `worker-async` 投递脱敏摘要并写审计，同日二次巡检幂等不重复发送 | M10 / M12 | `tests/e2e/distributed/outbox-cron-and-coordination.test.ts` |
 | `E2E-WEBHOOK-SSRF-BLOCK` | 尝试配置指向 `http://`、`127.0.0.1`、`10.x`、`169.254.169.254` 的 Webhook URL → 全部 Fail-safe 阻断返回 `SSRF_BLOCKED` 且不发出内网请求 | M10 / M12 | `tests/e2e/distributed/outbox-cron-and-coordination.test.ts` |
 | `E2E-CONVERSATION-BUSY-LOCK` | 同一会话并发发送两条消息 → 第二条立即返回 `409 CONVERSATION_BUSY`；显式 `POST /cancel` 在产出正文前取消流并全额退还预冻结额度 | M6 / M12 | `tests/e2e/distributed/multi-replica-sse-failover.test.ts` |
-| `E2E-INVITE-AUTH-QUOTA` | 管理员初始化并签发邀请码 → 用户凭码注册获得初始 Token 额度 → 额度耗尽返回 `402 INSUFFICIENT_CREDITS` → 管理员调高额度后恢复对话与小票识别 | M4 / M12 | `tests/e2e/distributed/presigned-receipt-async-flow.test.ts` |
+| `E2E-SELF-AUTH-QUOTA` | 用户直接凭用户名密码自助注册获得初始 Token 额度 → 额度耗尽返回 `402 INSUFFICIENT_CREDITS` → 声明式管理员调高额度后恢复对话与小票识别（关闭注册开关返回 `403`） | M4 / M12 / v1.0.1 | `tests/e2e/distributed/presigned-receipt-async-flow.test.ts` |
 | `E2E-RATE-LIMIT-AND-IDEMPOTENCY` | 跨 API 副本触发 `RedisSlidingWindowRateLimiter` 返回 `429 RATE_LIMITED`（含 `Retry-After`）；`Idempotency-Key` 同载荷跨副本重放且改载荷返回 `409 IDEMPOTENCY_CONFLICT` | M12 | `tests/e2e/distributed/outbox-cron-and-coordination.test.ts` |
 | `E2E-WEB-CORE-FLOW` | 浏览器访问分布式 Web UI → 完成「预签名直传小票 + 进度条 + 确认入库 → 多副本流式对话获取推荐 → 查看/移除工作记忆标签 → 点击待确认卡片扣减库存」完整闭环 | M2 / M12 | `tests/e2e/web-core-flow.spec.ts` |
-| `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问分布式 Web UI → 管理员初始化查看 LLM Gateway 就绪状态并生成邀请码 → 新用户凭邀请码注册登录完成入库与推荐并查看 Token 额度与流水 → 管理员后台调额与禁用测试用户 | M5 / M12 | `tests/e2e/web-multi-user.spec.ts` |
-| `E2E-WEB-ONBOARDING` | 邀请码新用户首次登录进入首页 → 自动展示非阻塞 3 步新手引导 → 勾选过敏原/忌口/人数/厨具/调料并点击「保存并去拍小票」直达小票上传弹窗 → 刷新不再重弹、画像已生效，并支持在设置页重新打开与跳过持久化 | M9 / M12 | `tests/e2e/web-onboarding.spec.ts` |
+| `E2E-WEB-MULTI-USER-FLOW` | 浏览器访问分布式 Web UI → 声明式管理员登录查看 LLM Gateway 就绪状态 → 新用户直接自助注册登录完成入库与推荐并查看 Token 额度与流水 → 管理员后台调额与禁用测试用户 | M5 / M12 / v1.0.1 | `tests/e2e/web-multi-user.spec.ts` |
+| `E2E-WEB-ONBOARDING` | 新用户自助注册并首次登录进入首页 → 自动展示非阻塞 3 步新手引导 → 勾选过敏原/忌口/人数/厨具/调料并点击「保存并去拍小票」直达小票上传弹窗 → 刷新不再重弹、画像已生效，并支持在设置页重新打开与跳过持久化 | M9 / M12 / v1.0.1 | `tests/e2e/web-onboarding.spec.ts` |
 | `E2E-WEB-MULTI-IMAGE-INTAKE` | 浏览器端多选 2 张超大 PNG 小票 → 触发客户端 `<canvas>` 预压缩（缩至 `2048px` 并显著减小体积）→ 排队调序并经预签名直传与异步合并识别生成单份草稿 → 确认后合并食材全部入库 | M9 / M12 | `tests/e2e/web-intake-multi-image.spec.ts` |
 | `E2E-WEB-SHOPPING-AND-REMINDERS` | 浏览器端在对话中确认加入待买清单卡片 → 切换待买清单查看 → 预签名上传小票确认后自动划掉待买项并展示提示与核销徽章 → 设置页配置临期 Webhook（飞书通道按需展示并支持配置/清空签名校验密钥、掩码回显）并触发测试推送 | M10 / M12 | `tests/e2e/web-shopping-and-reminders.spec.ts` |
 | `E2E-WEB-CHAT-PERSISTENCE` | 浏览器发起慢速流式对话 → 生成期间切去「食材库存」再切回不断流；生成期间切换历史会话与新建对话并行发消息互不串台；刷新页面后自动按 `afterSeq` 续接流式回复直至完成，并支持显式停止单会话生成 | v0.5.6 / M12 | `tests/e2e/web-chat-persistence.spec.ts` |

@@ -579,10 +579,6 @@ async function cleanupUsersInPgAndMinio(
   }
 
   await pgPools.systemPool.query(
-    `DELETE FROM invite_codes WHERE created_by_user_id = ANY($1::text[])`,
-    [userIds],
-  );
-  await pgPools.systemPool.query(
     `DELETE FROM outbox_events WHERE user_id = ANY($1::text[])`,
     [userIds],
   );
@@ -595,13 +591,10 @@ async function cleanupUsersInPgAndMinio(
 async function cleanupLeftoverWebE2eUsers(
   pgPools: PgPools,
   objectStorage: MinioObjectStorage,
-  skipBootstrap: boolean,
 ): Promise<void> {
   const existing = await pgPools.systemPool.query<{ id: string }>(
-    skipBootstrap
-      ? `SELECT id FROM users`
-      : `SELECT id FROM users WHERE username = ANY($1::text[]) OR username LIKE 'e2e_dist_%'`,
-    skipBootstrap ? [] : [KNOWN_WEB_E2E_USERNAMES],
+    `SELECT id FROM users WHERE username = ANY($1::text[]) OR username LIKE 'e2e_dist_%'`,
+    [KNOWN_WEB_E2E_USERNAMES],
   );
   await cleanupUsersInPgAndMinio(
     pgPools,
@@ -624,7 +617,6 @@ async function main() {
   }
 
   const stackId = crypto.randomBytes(4).toString("hex");
-  const skipBootstrap = process.env.E2E_SKIP_BOOTSTRAP === "1";
 
   const mockLlm = new MockLlmServer();
   await mockLlm.start(0);
@@ -642,7 +634,7 @@ async function main() {
     bucket: E2E_S3_BUCKET,
   });
   await bootstrapS3.ensureBucket();
-  await cleanupLeftoverWebE2eUsers(pgPools, bootstrapS3, skipBootstrap);
+  await cleanupLeftoverWebE2eUsers(pgPools, bootstrapS3);
 
   const initialUsersRes = await pgPools.systemPool.query<{ id: string }>(
     `SELECT id FROM users`,
@@ -735,7 +727,7 @@ async function main() {
   // 2. Start 2 stateless apps/server replicas (api-1 & api-2)
   const createApiReplica = async (
     name: "api-1" | "api-2",
-    bootstrapAdmin?: { username: string; password: string },
+    seedAdmin?: { username: string; password: string },
   ) => {
     const apiPgPools = createPgPools({ maxConnections: 5 });
     const apiTx = new PgTransactionManager(apiPgPools);
@@ -759,7 +751,7 @@ async function main() {
       trustProxy: true,
       sseKeepaliveMs: 1_000,
       secretsMasterKey: E2E_SECRETS_MASTER_KEY,
-      bootstrapAdmin,
+      seedAdmin,
       pgPools: apiPgPools,
       txManager: apiTx,
       controlRepo: new PgControlRepository(apiTx),
@@ -813,13 +805,11 @@ async function main() {
     };
   };
 
-  // Only api-1 bootstraps env admin sequentially before api-2 starts
-  const api1 = await createApiReplica(
-    "api-1",
-    skipBootstrap
-      ? undefined
-      : { username: "e2e_admin", password: "E2eAdminPassword123!" },
-  );
+  // Declaratively seed env admin via api-1 before api-2 starts
+  const api1 = await createApiReplica("api-1", {
+    username: "e2e_admin",
+    password: "E2eAdminPassword123!",
+  });
   const api2 = await createApiReplica("api-2");
   apiTargets.push(api1.url, api2.url);
 

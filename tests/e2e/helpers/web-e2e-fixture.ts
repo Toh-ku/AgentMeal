@@ -16,9 +16,7 @@ export interface StartedFixtureServer {
   stop: () => Promise<void>;
 }
 
-export async function startWebE2eServer(options?: {
-  skipBootstrap?: boolean;
-}): Promise<StartedFixtureServer> {
+export async function startWebE2eServer(): Promise<StartedFixtureServer> {
   const externalBaseUrl = process.env.AGENTMEAL_E2E_BASE_URL?.trim();
   if (externalBaseUrl) {
     return {
@@ -37,7 +35,6 @@ export async function startWebE2eServer(options?: {
     env: {
       ...process.env,
       E2E_PORT: "0",
-      ...(options?.skipBootstrap ? { E2E_SKIP_BOOTSTRAP: "1" } : {}),
     },
     stdio: ["pipe", "pipe", "pipe"],
   });

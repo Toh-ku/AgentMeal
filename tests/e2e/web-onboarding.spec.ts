@@ -5,31 +5,13 @@ test.describe("Web UI First-Run Onboarding E2E (ADR 0017)", () => {
   test("E2E-WEB-ONBOARDING: guides new user through 3-step setup, opens receipt modal, persists across reload, and supports replay + skip", async ({
     page,
   }) => {
-    const server = await startWebE2eServer({ skipBootstrap: true });
+    const server = await startWebE2eServer();
     try {
-      // 1. Bootstrap admin -> generate invite code -> logout
+      // 1. New user self-registers directly with username + password and lands on the 3-step onboarding guide
       await page.goto(server.baseUrl);
-      await expect(page.getByText("初始化管理员账号")).toBeVisible();
-      await page.getByLabel("用户名").fill("guide_admin");
-      await page.getByLabel("密码").fill("GuideAdminPass123!");
-      await page.getByRole("button", { name: "创建管理员并进入" }).click();
-
-      // Admin sees non-blocking onboarding guide AND can still click Admin tab directly
-      await expect(page.getByTestId("onboarding-guide")).toBeVisible();
-      await page.getByRole("button", { name: "管理后台", exact: true }).click();
-      await page.locator("#invite-note").fill("Onboarding用户");
-      await page.getByRole("button", { name: "生成邀请码" }).click();
-      const codeEl = page.locator("code", { hasText: /^INV-/ }).first();
-      await expect(codeEl).toBeVisible();
-      const inviteCode = (await codeEl.textContent())!.trim();
-
-      await page.getByRole("button", { name: "退出" }).first().click();
       await expect(page.getByText("登录 AgentMeal")).toBeVisible();
-
-      // 2. New user registers via invite link and lands on the 3-step onboarding guide
-      await page.goto(
-        `${server.baseUrl}/?invite=${encodeURIComponent(inviteCode)}`,
-      );
+      await page.getByRole("button", { name: "注册新账号" }).click();
+      await expect(page.getByText("注册 AgentMeal 账号")).toBeVisible();
       await page.getByLabel("用户名").fill("newbie_e2e");
       await page.getByLabel("密码").fill("NewbiePass123!");
       await page.getByRole("button", { name: "注册并进入" }).click();

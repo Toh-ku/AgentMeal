@@ -1,8 +1,8 @@
 # 08. PostgreSQL 数据库结构与 RLS 隔离规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)。
 
-本规范汇总 AgentMeal v1.0.0 PostgreSQL 16（`pgvector/pgvector:pg16`）数据库的全部 **27 张表**（控制面 4 表 + 租户业务 16 表 + 密文密钥 2 表 + 额度/用量账本与 Outbox 4 表 + 迁移元表 1 表）、双角色 `FORCE RLS` 策略、复合外键、跨租户触发器、FTS/向量预留列与索引契约；权威 DDL 以 `packages/adapters/src/postgres/migrations/`（`0001_init.sql`、`0002_rls_policies.sql`）与 `infra/postgres/init-roles.sql` 为准。
+本规范汇总 AgentMeal v1.0.1 PostgreSQL 16（`pgvector/pgvector:pg16`）数据库的全部 **26 张表**（控制面 3 表 + 租户业务 16 表 + 密文密钥 2 表 + 额度/用量账本与 Outbox 4 表 + 迁移元表 1 表）、双角色 `FORCE RLS` 策略、复合外键、跨租户触发器、FTS/向量预留列与索引契约；权威 DDL 以 `packages/adapters/src/postgres/migrations/`（`0001_init.sql`、`0002_rls_policies.sql`）与 `infra/postgres/init-roles.sql` 为准。
 
 ## 1. 运行时引擎、双角色连接池与 RLS 隔离机制
 
@@ -10,7 +10,7 @@
 
 | 连接池 / 角色 | PostgreSQL 属性 | 职责范围与权限边界 |
 | --- | --- | --- |
-| `systemPool`（`agentmeal_system`） | `LOGIN BYPASSRLS`（表所有者） | 执行 DDL 迁移、`PgControlRepository`（账号/会话/邀请码/管理员审计）、`PgCreditRepository`（额度初始化/冻结/结算/退还/管理员调额）、`PgLlmUsageLedgerRepository`、`PgOutboxRepository` 跨租户中继（`FOR UPDATE SKIP LOCKED`）、`PgSystemSecretStore` 与 `apps/cron` 跨租户巡检 |
+| `systemPool`（`agentmeal_system`） | `LOGIN BYPASSRLS`（表所有者） | 执行 DDL 迁移、`PgControlRepository`（账号/会话/管理员审计）、`PgCreditRepository`（额度初始化/冻结/结算/退还/管理员调额）、`PgLlmUsageLedgerRepository`、`PgOutboxRepository` 跨租户中继（`FOR UPDATE SKIP LOCKED`）、`PgSystemSecretStore` 与 `apps/cron` 跨租户巡检 |
 | `tenantPool`（`agentmeal_tenant`） | `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS` | 仅获授 17 张租户表（16 张业务表 + `user_secrets`）的 `SELECT/INSERT/UPDATE/DELETE`、`outbox_events` 的 `INSERT` 与 `credit_accounts`/`credit_ledger` 的 `SELECT`；**绝不直接写入额度与用量账本** |
 
 - **`AsyncLocalStorage` 事务与 `SET LOCAL` 上下文传播（`PgTransactionManager`）：**
@@ -26,7 +26,6 @@
 ```mermaid
 erDiagram
   users ||--o{ sessions : owns
-  users ||--o{ invite_codes : creates
   users ||--o| credit_accounts : holds
   users ||--o{ credit_ledger : logs
   users ||--o{ llm_usage_ledger : incurs
@@ -59,7 +58,7 @@ erDiagram
 
 > 除上述实体外，全局单行密文表 `system_secrets`、管理员审计表 `admin_audit_events`、事务发件箱表 `outbox_events` 与迁移元表 `schema_migrations` 供系统控制与异步中继使用。
 
-## 3. 控制面表（4 张，`systemPool`）
+## 3. 控制面表（3 张，`systemPool`）
 
 ### `users`（账号与角色状态）
 
@@ -84,23 +83,12 @@ erDiagram
 
 - 索引：`idx_sessions_user_id(user_id)`、`idx_sessions_expires_revoked(expires_at, revoked_at)`。
 
-### `invite_codes`（注册邀请码）
-
-| 列名 | 类型与约束 | 说明 |
-| --- | --- | --- |
-| `id` | `TEXT PRIMARY KEY` | 邀请码记录 ID |
-| `code` | `TEXT NOT NULL UNIQUE` | 邀请码字符串 |
-| `created_by_user_id` | `TEXT NOT NULL REFERENCES users(id)` | 签发管理员 |
-| `max_uses` / `used_count` | `INTEGER NOT NULL` | 最大可用次数（`>= 1`）与已使用次数（`>= 0`） |
-| `expires_at` / `revoked_at` / `note` | `TIMESTAMPTZ` / `TIMESTAMPTZ` / `TEXT` | 过期时间、吊销时间与备注 |
-| `created_at` | `TIMESTAMPTZ NOT NULL` | 创建时间 |
-
 ### `admin_audit_events`（管理面审计日志）
 
 | 列名 | 类型与约束 | 说明 |
 | --- | --- | --- |
 | `id` | `TEXT PRIMARY KEY` | 审计事件 ID |
-| `event_type` | `TEXT NOT NULL` | 事件类型（邀请码签发、停用账号、管理员调额等） |
+| `event_type` | `TEXT NOT NULL` | 事件类型（管理员初始化、用户注册、停用账号、管理员调额等） |
 | `actor` | `TEXT NOT NULL CHECK (IN ('user','agent','system'))` | 触发主体 |
 | `entity_type` / `entity_id` | `TEXT` | 目标实体类型与 ID |
 | `payload_json` | `JSONB NOT NULL` | 经 `redact()` 脱敏的 JSON 载荷 |
