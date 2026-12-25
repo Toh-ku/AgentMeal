@@ -45,6 +45,14 @@ patches:
   - target:
       group: batch
       version: v1
+      kind: Job
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target:
+      group: batch
+      version: v1
       kind: CronJob
     patch: |-
       - op: add

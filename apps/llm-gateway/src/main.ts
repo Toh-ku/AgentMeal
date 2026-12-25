@@ -10,7 +10,6 @@ import {
   createPgPools,
   createRedisClient,
   pingRedis,
-  runPgMigrations,
 } from "@agent-meal/adapters";
 import { createLlmGatewayApp } from "./app.js";
 import {
@@ -47,9 +46,6 @@ const providerPool = new ProviderPool({
   logSink,
 });
 
-if (process.env.RUN_MIGRATIONS === "1") {
-  await runPgMigrations(pgPools.systemPool);
-}
 await providerPool.reloadFromSecretStore();
 
 const unsubscribeSecrets = await pubSub.subscribe(

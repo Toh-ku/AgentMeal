@@ -40,10 +40,6 @@ spec:
           env:
             - name: PORT
               value: "3000"
-            - name: RUN_MIGRATIONS
-              value: "1"
-            - name: INIT_INFRA
-              value: "1"
             - name: KAFKA_CLIENT_ID
               valueFrom:
                 fieldRef:

@@ -7,5 +7,6 @@ resources:
   - deployments.yaml
   - services.yaml
   - ingress.yaml
+  - bootstrap-job.yaml
   - cronjobs.yaml
   - hpa.yaml

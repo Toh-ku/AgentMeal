@@ -100,6 +100,29 @@ services:
         mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
         mc mb --ignore-existing "local/$${S3_BUCKET}"
 
+  bootstrap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: cron
+    image: agentmeal-cron:local
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *common-infra-env
+      CRON_SUBCOMMAND: "bootstrap"
+      AGENTMEAL_ADMIN_USERNAME: "${AGENTMEAL_ADMIN_USERNAME:-}"
+      AGENTMEAL_ADMIN_PASSWORD: "${AGENTMEAL_ADMIN_PASSWORD:-}"
+      AGENTMEAL_INITIAL_CREDITS: "${AGENTMEAL_INITIAL_CREDITS:-10000}"
+
   llm-gateway:
     build:
       context: .
@@ -110,6 +133,8 @@ services:
     init: true
     stop_grace_period: 15s
     depends_on:
+      bootstrap:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -139,6 +164,8 @@ services:
     init: true
     stop_grace_period: 15s
     depends_on:
+      bootstrap:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -147,8 +174,6 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
       llm-gateway:
         condition: service_healthy
     environment:
@@ -156,11 +181,7 @@ services:
       HOST: "0.0.0.0"
       PORT: "3000"
       KAFKA_CLIENT_ID: "agentmeal-api-1"
-      RUN_MIGRATIONS: "1"
-      INIT_INFRA: "1"
       AGENTMEAL_TRUST_PROXY: "${AGENTMEAL_TRUST_PROXY:-1}"
-      AGENTMEAL_ADMIN_USERNAME: "${AGENTMEAL_ADMIN_USERNAME:-}"
-      AGENTMEAL_ADMIN_PASSWORD: "${AGENTMEAL_ADMIN_PASSWORD:-}"
       AUTH_REGISTRATION_ENABLED: "${AUTH_REGISTRATION_ENABLED:-true}"
       AGENTMEAL_INITIAL_CREDITS: "${AGENTMEAL_INITIAL_CREDITS:-10000}"
       AGENTMEAL_MAX_USER_RECEIPT_BYTES: "${AGENTMEAL_MAX_USER_RECEIPT_BYTES:-209715200}"
@@ -175,8 +196,8 @@ services:
     init: true
     stop_grace_period: 15s
     depends_on:
-      api-1:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -192,8 +213,6 @@ services:
       HOST: "0.0.0.0"
       PORT: "3000"
       KAFKA_CLIENT_ID: "agentmeal-api-2"
-      RUN_MIGRATIONS: "0"
-      INIT_INFRA: "0"
       AGENTMEAL_TRUST_PROXY: "${AGENTMEAL_TRUST_PROXY:-1}"
       AUTH_REGISTRATION_ENABLED: "${AUTH_REGISTRATION_ENABLED:-true}"
       AGENTMEAL_INITIAL_CREDITS: "${AGENTMEAL_INITIAL_CREDITS:-10000}"
@@ -209,8 +228,8 @@ services:
     init: true
     stop_grace_period: 15s
     depends_on:
-      api-1:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -236,8 +255,8 @@ services:
     init: true
     stop_grace_period: 15s
     depends_on:
-      api-1:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -266,8 +285,8 @@ services:
     init: true
     stop_grace_period: 15s
     depends_on:
-      api-1:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -318,8 +337,8 @@ services:
     profiles: ["cron"]
     restart: "no"
     depends_on:
-      api-1:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:

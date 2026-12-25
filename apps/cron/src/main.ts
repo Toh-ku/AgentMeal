@@ -10,7 +10,7 @@ if (!parsed.success) {
     level: "error",
     code: "CRON_INVALID_SUBCOMMAND",
     message:
-      "用法: cron <reminders-sweep|cleanup-expired|cleanup-orphan-objects|all>",
+      "用法: cron <bootstrap|reminders-sweep|cleanup-expired|cleanup-orphan-objects|all>",
     provided: rawSubcommand,
   });
   process.exit(1);

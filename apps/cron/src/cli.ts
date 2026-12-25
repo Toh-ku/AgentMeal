@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import {
   AppError,
+  AuthService,
   CreditService,
   IntakeService,
   InventoryService,
@@ -17,6 +18,7 @@ import {
   type VisionIntakeProvider,
 } from "@agent-meal/core";
 import {
+  KafkaEventBus,
   MinioObjectStorage,
   PgControlRepository,
   PgCreditRepository,
@@ -25,9 +27,11 @@ import {
   PgTransactionManager,
   RedisDistributedLock,
   RedisPubSub,
+  ScryptPasswordHasher,
   createPgPools,
   createPgTenantRepositories,
   createRedisClient,
+  runPgMigrations,
   type MinioObjectStorageOptions,
   type PgPools,
 } from "@agent-meal/adapters";
@@ -35,6 +39,7 @@ import {
 type RedisClient = ReturnType<typeof createRedisClient>;
 
 export const CronSubcommandSchema = z.enum([
+  "bootstrap",
   "reminders-sweep",
   "cleanup-expired",
   "cleanup-orphan-objects",
@@ -79,6 +84,14 @@ const FAIL_CLOSED_VISION_PROVIDER: VisionIntakeProvider = {
   },
 };
 
+export interface BootstrapResult {
+  appliedMigrations: string[];
+  skippedMigrations: string[];
+  bucketEnsured: boolean;
+  topicsEnsured: boolean;
+  seededAdminUsername: string | null;
+}
+
 export interface RemindersSweepResult {
   skipped: boolean;
   enqueuedCount: number;
@@ -115,18 +128,22 @@ export interface CronRunnerOptions {
   receiptRetentionDays?: number | null;
   auditRetentionDays?: number | null;
   receiptJobStaleTimeoutMs?: number;
+  adminCredentials?: { username: string; password: string };
+  defaultInitialCredits?: number;
   clock?: Clock;
   ids?: IdGenerator;
   logSink?: LogSink;
 }
 
 export interface CronRunner {
+  runBootstrap: () => Promise<BootstrapResult>;
   runRemindersSweep: () => Promise<RemindersSweepResult>;
   runCleanupExpired: () => Promise<CleanupExpiredResult>;
   runCleanupOrphanObjects: () => Promise<CleanupOrphanObjectsResult>;
   run: (
     subcommand: CronSubcommand,
   ) => Promise<
+    | BootstrapResult
     | RemindersSweepResult
     | CleanupExpiredResult
     | CleanupOrphanObjectsResult
@@ -491,8 +508,90 @@ export function createCronRunner(options: CronRunnerOptions = {}): CronRunner {
       );
     };
 
+  const runBootstrap = async (): Promise<BootstrapResult> => {
+    const traceId = `trc_${crypto.randomBytes(8).toString("hex")}`;
+    return runWithTraceContext(
+      { traceId, requestId: ids.nextId("req"), service: "cron" },
+      async () => {
+      const migrationResult = await runPgMigrations(pgPools.systemPool);
+
+      let bucketEnsured = false;
+      if ("ensureBucket" in objectStorage && typeof objectStorage.ensureBucket === "function") {
+        await (objectStorage as MinioObjectStorage).ensureBucket();
+        bucketEnsured = true;
+      }
+
+      const eventBus = new KafkaEventBus({
+        clientId: process.env.KAFKA_CLIENT_ID ?? "agentmeal-bootstrap",
+      });
+      let topicsEnsured = false;
+      try {
+        await eventBus.ensureTopics();
+        topicsEnsured = true;
+      } finally {
+        await eventBus.close().catch(() => {});
+      }
+
+      const adminUsername =
+        options.adminCredentials?.username ??
+        process.env.AGENTMEAL_ADMIN_USERNAME?.trim();
+      const adminPassword =
+        options.adminCredentials?.password ??
+        process.env.AGENTMEAL_ADMIN_PASSWORD;
+
+      let seededAdminUsername: string | null = null;
+      if (adminUsername && adminPassword) {
+        const creditService = new CreditService(
+          creditRepo,
+          controlRepo,
+          clock,
+          ids,
+          txManager,
+          {
+            defaultInitialCredits:
+              options.defaultInitialCredits ??
+              parseNonNegativeIntEnv(process.env.AGENTMEAL_INITIAL_CREDITS),
+          },
+        );
+        const authService = new AuthService(
+          controlRepo,
+          txManager,
+          new ScryptPasswordHasher(),
+          clock,
+          ids,
+          creditService,
+        );
+        const seeded = await authService.ensureSeedAdmin(
+          adminUsername,
+          adminPassword,
+        );
+        seededAdminUsername = seeded?.username ?? null;
+      }
+
+      await logSink.write({
+        level: "info",
+        code: "BOOTSTRAP_COMPLETED",
+        appliedMigrations: migrationResult.applied,
+        skippedMigrations: migrationResult.skipped,
+        bucketEnsured,
+        topicsEnsured,
+        seededAdminUsername,
+      });
+
+      return {
+        appliedMigrations: migrationResult.applied,
+        skippedMigrations: migrationResult.skipped,
+        bucketEnsured,
+        topicsEnsured,
+        seededAdminUsername,
+      };
+    });
+  };
+
   const run = async (subcommand: CronSubcommand) => {
     switch (subcommand) {
+      case "bootstrap":
+        return runBootstrap();
       case "reminders-sweep":
         return runRemindersSweep();
       case "cleanup-expired":
@@ -525,6 +624,7 @@ export function createCronRunner(options: CronRunnerOptions = {}): CronRunner {
   };
 
   return {
+    runBootstrap,
     runRemindersSweep,
     runCleanupExpired,
     runCleanupOrphanObjects,

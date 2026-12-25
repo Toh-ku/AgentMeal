@@ -1,8 +1,8 @@
 # ADR 0043: 抽离独立一次性 `bootstrap` 初始化入口，消除 `api-1` 特权与启动期 DDL
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-25
-- 影响规范：—
+- 影响规范：02, 04
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[ADR 0034](0034-adopt-postgresql-with-rls-and-async-ports.md)、[ADR 0037](0037-decompose-stateless-api-async-workers-and-cronjob.md)、[ADR 0040](0040-adopt-kustomize-hpa-and-stdout-json-logging.md)、[ADR 0042](0042-self-service-registration-and-declarative-admin.md)
 
 ## 背景（Context）

@@ -23,7 +23,6 @@ import {
   createPgTenantRepositories,
   createRedisClient,
   pingRedis,
-  runPgMigrations,
 } from "@agent-meal/adapters";
 import { createServerApp } from "./app.js";
 import { resolveBindHost } from "./bind-host.js";
@@ -41,16 +40,9 @@ const configuredWebDistDir =
     ? defaultWebDistDir
     : undefined);
 
-const adminUsername = process.env.AGENTMEAL_ADMIN_USERNAME?.trim();
-const adminPassword = process.env.AGENTMEAL_ADMIN_PASSWORD;
-
 const logSink = new StdoutJsonLogSink({ defaultService: "server" });
 const pgPools = createPgPools();
 const txManager = new PgTransactionManager(pgPools);
-
-if (process.env.RUN_MIGRATIONS === "1") {
-  await runPgMigrations(pgPools.systemPool);
-}
 
 const secretCipher = new SecretEnvelopeCipher();
 const controlRepo = new PgControlRepository(txManager);
@@ -76,18 +68,9 @@ const gatewayClient = new GatewayClient({
   internalToken: process.env.LLM_GATEWAY_INTERNAL_TOKEN ?? "",
 });
 
-if (process.env.INIT_INFRA === "1") {
-  await objectStorage.ensureBucket();
-  await eventBus.ensureTopics();
-}
-
 const server = createServerApp({
   webDistDir: configuredWebDistDir,
   trustProxy: process.env.AGENTMEAL_TRUST_PROXY === "1",
-  seedAdmin:
-    adminUsername && adminPassword
-      ? { username: adminUsername, password: adminPassword }
-      : undefined,
   pgPools,
   txManager,
   controlRepo,
