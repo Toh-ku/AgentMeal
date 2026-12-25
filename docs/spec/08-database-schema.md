@@ -1,8 +1,8 @@
 # 08. PostgreSQL 数据库结构与 RLS 隔离规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)。
 
-本规范汇总 AgentMeal v1.0.1 PostgreSQL 16（`pgvector/pgvector:pg16`）数据库的全部 **26 张表**（控制面 3 表 + 租户业务 16 表 + 密文密钥 2 表 + 额度/用量账本与 Outbox 4 表 + 迁移元表 1 表）、双角色 `FORCE RLS` 策略、复合外键、跨租户触发器、FTS/向量预留列与索引契约；权威 DDL 以 `packages/adapters/src/postgres/migrations/`（`0001_init.sql`、`0002_rls_policies.sql`）与 `infra/postgres/init-roles.sql` 为准。
+本规范汇总 AgentMeal v1.0.3 PostgreSQL 16（`pgvector/pgvector:pg16`）数据库的全部 **25 张表**（控制面 3 表 + 租户业务 16 表 + 密文密钥 1 表 + 额度/用量账本与 Outbox 4 表 + 迁移元表 1 表）、双角色 `FORCE RLS` 策略、复合外键、跨租户触发器、FTS/向量预留列与索引契约；权威 DDL 以 `packages/adapters/src/postgres/migrations/`（`0001_init.sql`、`0002_rls_policies.sql`）与 `infra/postgres/init-roles.sql` 为准。
 
 ## 1. 运行时引擎、双角色连接池与 RLS 隔离机制
 
@@ -10,7 +10,7 @@
 
 | 连接池 / 角色 | PostgreSQL 属性 | 职责范围与权限边界 |
 | --- | --- | --- |
-| `systemPool`（`agentmeal_system`） | `LOGIN BYPASSRLS`（表所有者） | 执行 DDL 迁移、`PgControlRepository`（账号/会话/管理员审计）、`PgCreditRepository`（额度初始化/冻结/结算/退还/管理员调额）、`PgLlmUsageLedgerRepository`、`PgOutboxRepository` 跨租户中继（`FOR UPDATE SKIP LOCKED`）、`PgSystemSecretStore` 与 `apps/cron` 跨租户巡检 |
+| `systemPool`（`agentmeal_system`） | `LOGIN BYPASSRLS`（表所有者） | 执行 DDL 迁移、`PgControlRepository`（账号/会话/管理员审计）、`PgCreditRepository`（额度初始化/冻结/结算/退还/管理员调额）、`PgLlmUsageLedgerRepository`、`PgOutboxRepository` 跨租户中继（`FOR UPDATE SKIP LOCKED`）与 `apps/cron` 跨租户巡检 |
 | `tenantPool`（`agentmeal_tenant`） | `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS` | 仅获授 17 张租户表（16 张业务表 + `user_secrets`）的 `SELECT/INSERT/UPDATE/DELETE`、`outbox_events` 的 `INSERT` 与 `credit_accounts`/`credit_ledger` 的 `SELECT`；**绝不直接写入额度与用量账本** |
 
 - **`AsyncLocalStorage` 事务与 `SET LOCAL` 上下文传播（`PgTransactionManager`）：**
@@ -56,7 +56,7 @@ erDiagram
   conversations ||--o{ pending_actions : proposes
 ```
 
-> 除上述实体外，全局单行密文表 `system_secrets`、管理员审计表 `admin_audit_events`、事务发件箱表 `outbox_events` 与迁移元表 `schema_migrations` 供系统控制与异步中继使用。
+> 除上述实体外，管理员审计表 `admin_audit_events`、事务发件箱表 `outbox_events` 与迁移元表 `schema_migrations` 供系统控制与异步中继使用。
 
 ## 3. 控制面表（3 张，`systemPool`）
 
@@ -337,13 +337,12 @@ erDiagram
 
 - 索引：`idx_audit_events_user_created_at(user_id, created_at DESC)`。
 
-## 5. 密文密钥、账号额度、LLM 用量账本、Outbox 与迁移表（7 张）
+## 5. 密文密钥、账号额度、LLM 用量账本、Outbox 与迁移表（6 张）
 
-### `system_secrets` 与 `user_secrets`（AES-256-GCM 信封加密表）
+### `user_secrets`（AES-256-GCM 信封加密表）
 
-两张表共享信封列结构（`key_id`、`format CHECK (= 'v1:aes-256-gcm')`、`iv`、`tag`、`ciphertext`、`updated_at`），缺失 `AGENTMEAL_SECRETS_MASTER_KEY` 时 Fail-closed 拒绝写入，支持经 `pnpm secrets:rotate` 单事务轮换主密钥：
+表结构包含信封列（`key_id`、`format CHECK (= 'v1:aes-256-gcm')`、`iv`、`tag`、`ciphertext`、`updated_at`），缺失 `AGENTMEAL_SECRETS_MASTER_KEY` 时 Fail-closed 拒绝写入，支持经 `pnpm secrets:rotate` 单事务轮换主密钥：
 
-- `system_secrets`（`id TEXT PRIMARY KEY CHECK (id = 'default')`，AAD = `system_secrets:default`，由 `systemPool` 读写）：存储管理员可选覆盖的 Gateway 厂商池凭据。
 - `user_secrets`（`user_id TEXT PRIMARY KEY`，AAD = `user_secrets:<userId>`，启用 `FORCE RLS`）：存储用户临期 Webhook URL、鉴权密钥与飞书签名密钥；清空全部凭据时直接 `DELETE` 整行。
 
 ### `credit_accounts`（账号 Token 额度账户）

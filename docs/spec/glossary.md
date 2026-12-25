@@ -30,7 +30,7 @@
 | **采购清单项** | `ShoppingListItem` | 用户计划购买的单条食材记录（含标准化名称、数量、单位、来源、关联核销草稿 ID 与状态 `pending` / `purchased` / `cancelled`），小票确认入库时按标准化名自动核销 | 购物车、补货草稿、想买项 |
 | **临期提醒配置** | `ReminderSettings` | 绑定单个租户的临期主动提醒非敏感元数据（启停开关、通道类型、提前天数、提醒整点、时区、退避状态与最近送达状态）；对应 Webhook URL/Secret 经强制信封加密存放于 `user_secrets` 表 | 推送任务、告警规则 |
 | **Webhook 出站安全守卫** | `WebhookUrlGuard` | 对用户配置的外部 Webhook 目标执行 HTTPS 校验、本地域名拦截、DNS 全量 IPv4/IPv6 私网拦截与禁用重定向的 SSRF 防护组件 | URL 过滤器、代理网关 |
-| **密文密钥信封** | `EncryptedSecretEnvelope` | 使用 `AGENTMEAL_SECRETS_MASTER_KEY` 经 `AES-256-GCM` + 随机 IV + AAD 派生的密文存储结构（含 `key_id`、`format`、`iv`、`tag`、`ciphertext`），仅存密文于 `system_secrets` / `user_secrets` 表并支持主密钥平滑轮换 | 明文密钥行、密钥配置 JSON |
+| **密文密钥信封** | `EncryptedSecretEnvelope` | 使用 `AGENTMEAL_SECRETS_MASTER_KEY` 经 `AES-256-GCM` + 随机 IV + AAD 派生的密文存储结构（含 `key_id`、`format`、`iv`、`tag`、`ciphertext`），仅存密文于 `user_secrets` 表并支持主密钥平滑轮换 | 明文密钥行、密钥配置 JSON |
 | **后台对话回合** | `ConversationRun` | 与单条客户端 HTTP/SSE 连接解耦的分布式会话推理任务（Kafka `conversation.commands` 驱动 `worker-agent`，Redis `run:events:<runId>` 缓冲与 Pub/Sub 跨 API 副本播报），支持切走/宕机后按 `afterSeq` 续流及显式取消 | SSE 任务、流连接、进程内内存 Map |
 | **小票算子管线** | `ReceiptPipeline` | 位于 `packages/core/src/intake/pipeline/` 的三段式可插拔小票入库数据处理引擎（Stage 1 前置门禁与去重、Stage 2 抽取与条目级容错、Stage 3 确定性后置清洗与富化），由 `ReceiptPipelineRunner` 按阶段编排执行并输出 `pending_review` 草稿 | 小票脚本、识别函数、后处理钩子 |
 | **小票管线算子** | `ReceiptOperator` | `ReceiptPipeline` 中具备统一输入输出契约的单个纯函数或异步步骤单元（声明 `name`、`stage`、`version` 与 `execute()`），可独立单测、替换与采集耗时及过滤/合并计数 | 过滤器、清洗插件、规则函数 |

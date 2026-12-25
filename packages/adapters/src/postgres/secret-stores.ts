@@ -30,7 +30,7 @@ export interface PgSecretCipher {
 }
 
 export function buildPgSecretAad(
-  tableName: "system_secrets" | "user_secrets",
+  tableName: "user_secrets",
   subjectId: string,
 ): string {
   return `agentmeal:secret:v1:${tableName}:${subjectId}`;
@@ -43,81 +43,6 @@ interface SecretEnvelopeRow {
   tag: string;
   ciphertext: string;
   updated_at: Date | string;
-}
-
-export class PgSystemSecretStore {
-  constructor(
-    private readonly txManager: PgTransactionManager,
-    private readonly cipher: PgSecretCipher,
-  ) {}
-
-  async getJson<T = unknown>(): Promise<T | null> {
-    const raw = await this.get();
-    if (!raw) return null;
-    return JSON.parse(raw) as T;
-  }
-
-  async get(): Promise<string | null> {
-    return this.txManager.withSystemClient(async (client) => {
-      const res = await client.query<SecretEnvelopeRow>(
-        `SELECT key_id, format, iv, tag, ciphertext, updated_at
-         FROM system_secrets
-         WHERE id = 'default'`,
-      );
-      const row = res.rows[0];
-      if (!row) return null;
-      if (row.format !== PG_SECRET_ENVELOPE_FORMAT) {
-        throw new Error(`Unsupported system_secrets format: ${row.format}`);
-      }
-      const { plaintext } = this.cipher.decrypt(
-        {
-          keyId: row.key_id,
-          format: PG_SECRET_ENVELOPE_FORMAT,
-          iv: row.iv,
-          tag: row.tag,
-          ciphertext: row.ciphertext,
-        },
-        buildPgSecretAad("system_secrets", "default"),
-      );
-      return plaintext;
-    });
-  }
-
-  async set(plaintext: string, updatedAt: string): Promise<void> {
-    const envelope = this.cipher.encrypt(
-      plaintext,
-      buildPgSecretAad("system_secrets", "default"),
-    );
-    await this.txManager.withSystemTransaction(async (client) => {
-      await client.query(
-        `INSERT INTO system_secrets (
-           id, key_id, format, iv, tag, ciphertext, updated_at
-         )
-         VALUES ('default', $1, $2, $3, $4, $5, $6)
-         ON CONFLICT (id) DO UPDATE SET
-           key_id = EXCLUDED.key_id,
-           format = EXCLUDED.format,
-           iv = EXCLUDED.iv,
-           tag = EXCLUDED.tag,
-           ciphertext = EXCLUDED.ciphertext,
-           updated_at = EXCLUDED.updated_at`,
-        [
-          envelope.keyId,
-          envelope.format,
-          envelope.iv,
-          envelope.tag,
-          envelope.ciphertext,
-          updatedAt,
-        ],
-      );
-    });
-  }
-
-  async delete(): Promise<void> {
-    await this.txManager.withSystemTransaction(async (client) => {
-      await client.query(`DELETE FROM system_secrets WHERE id = 'default'`);
-    });
-  }
 }
 
 export class PgUserWebhookSecretStore implements WebhookSecretStore {

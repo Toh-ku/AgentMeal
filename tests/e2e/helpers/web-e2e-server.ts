@@ -16,7 +16,6 @@ import {
   PgLlmUsageLedgerRepository,
   PgOutboxRepository,
   PgReceiptJobRepository,
-  PgSystemSecretStore,
   PgTransactionManager,
   RedisDistributedLock,
   RedisIdempotencyStore,
@@ -759,7 +758,6 @@ async function main() {
       outboxRepo: new PgOutboxRepository(apiTx),
       receiptJobRepo: new PgReceiptJobRepository(apiTx),
       llmUsageRepo: new PgLlmUsageLedgerRepository(apiTx),
-      systemSecretStore: new PgSystemSecretStore(apiTx, apiCipher),
       tenantReposFactory: (userId) =>
         createPgTenantRepositories(apiTx, userId, {
           pubSub: apiPubSub,

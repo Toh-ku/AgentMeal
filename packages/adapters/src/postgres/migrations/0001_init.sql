@@ -331,18 +331,8 @@ CREATE TABLE audit_events (
 CREATE INDEX idx_audit_events_user_created_at ON audit_events (user_id, created_at DESC);
 
 -- ============================================================================
--- 3. Encrypted Secret Tables
+-- 3. Encrypted Secret Table
 -- ============================================================================
-
-CREATE TABLE system_secrets (
-  id TEXT PRIMARY KEY CHECK (id = 'default'),
-  key_id TEXT NOT NULL,
-  format TEXT NOT NULL CHECK (format = 'v1:aes-256-gcm'),
-  iv TEXT NOT NULL,
-  tag TEXT NOT NULL,
-  ciphertext TEXT NOT NULL,
-  updated_at TIMESTAMPTZ NOT NULL
-);
 
 CREATE TABLE user_secrets (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

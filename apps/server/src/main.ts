@@ -12,7 +12,6 @@ import {
   PgLlmUsageLedgerRepository,
   PgOutboxRepository,
   PgReceiptJobRepository,
-  PgSystemSecretStore,
   PgTransactionManager,
   RedisDistributedLock,
   RedisIdempotencyStore,
@@ -50,7 +49,6 @@ const creditRepo = new PgCreditRepository(txManager);
 const outboxRepo = new PgOutboxRepository(txManager);
 const receiptJobRepo = new PgReceiptJobRepository(txManager);
 const llmUsageRepo = new PgLlmUsageLedgerRepository(txManager);
-const systemSecretStore = new PgSystemSecretStore(txManager, secretCipher);
 
 const redis = createRedisClient();
 const pubSub = new RedisPubSub();
@@ -78,7 +76,6 @@ const server = createServerApp({
   outboxRepo,
   receiptJobRepo,
   llmUsageRepo,
-  systemSecretStore,
   tenantReposFactory: (userId) =>
     createPgTenantRepositories(txManager, userId, {
       pubSub,

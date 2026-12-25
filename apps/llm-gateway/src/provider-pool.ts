@@ -1,11 +1,7 @@
 import { AppError, estimateTokens, type LogSink } from "@agent-meal/core";
 import type { LlmUsageOperation } from "@agent-meal/protocol";
-import type { PgSystemSecretStore } from "@agent-meal/adapters";
 import { z } from "zod";
 import { SlidingWindowCircuitBreaker } from "./circuit-breaker.js";
-
-export const LLM_PROVIDERS_INVALIDATION_CHANNEL =
-  "secrets:llm-providers:invalidate";
 
 export const GatewayProviderApiSchema = z.enum([
   "openai-completions",
@@ -450,7 +446,6 @@ export function loadProvidersFromEnv(): GatewayProviderConfig[] {
 
 export interface ProviderPoolOptions {
   providers?: GatewayProviderConfig[];
-  secretStore?: PgSystemSecretStore;
   circuitBreaker?: SlidingWindowCircuitBreaker;
   logSink?: LogSink;
   fetchFn?: typeof globalThis.fetch;
@@ -458,18 +453,14 @@ export interface ProviderPoolOptions {
 
 export class ProviderPool {
   private providers: GatewayProviderConfig[];
-  private readonly explicitProviders: boolean;
-  private readonly secretStore?: PgSystemSecretStore;
   readonly circuitBreaker: SlidingWindowCircuitBreaker;
   private readonly logSink?: LogSink;
   private readonly fetchFn: typeof globalThis.fetch;
 
   constructor(options: ProviderPoolOptions = {}) {
-    this.explicitProviders = options.providers !== undefined;
     this.providers = (options.providers ?? loadProvidersFromEnv())
       .map((p) => GatewayProviderConfigSchema.parse(p))
       .sort((a, b) => a.priority - b.priority);
-    this.secretStore = options.secretStore;
     this.circuitBreaker =
       options.circuitBreaker ?? new SlidingWindowCircuitBreaker();
     this.logSink = options.logSink;
@@ -484,31 +475,6 @@ export class ProviderPool {
     this.providers = providers
       .map((p) => GatewayProviderConfigSchema.parse(p))
       .sort((a, b) => a.priority - b.priority);
-  }
-
-  async reloadFromSecretStore(): Promise<boolean> {
-    if (this.explicitProviders || !this.secretStore) {
-      return false;
-    }
-    try {
-      const secretData = await this.secretStore.getJson<
-        GatewayProviderConfig[] | { providers?: GatewayProviderConfig[] }
-      >();
-      const rawList = Array.isArray(secretData)
-        ? secretData
-        : secretData?.providers;
-      if (rawList && rawList.length > 0) {
-        this.setProviders(rawList);
-        return true;
-      }
-    } catch (err) {
-      await this.logSink?.write({
-        level: "warn",
-        code: "PROVIDER_POOL_SECRET_RELOAD_FAILED",
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
-    return false;
   }
 
   private selectOrderedProviders(operation: LlmUsageOperation): GatewayProviderConfig[] {

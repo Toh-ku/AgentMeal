@@ -133,7 +133,7 @@ kubectl get pods,svc,ingress,cronjob,hpa
 
 | 命令 | 说明 |
 | --- | --- |
-| `pnpm secrets:rotate` | 将 PostgreSQL `system_secrets` / `user_secrets` 事务重加密至最新主密钥 |
+| `pnpm secrets:rotate` | 将 PostgreSQL `user_secrets` 事务重加密至最新主密钥 |
 | `pnpm check:docs` | 校验 ADR/计划索引、E2E 路径、文档相对链接与 `.github/` 治理文件 |
 | `pnpm check:deps` | 校验 Monorepo 包与各服务/Worker 边界（禁止 `@agent-meal/fakes` 与跨层依赖） |
 | `pnpm typecheck` | 全工作区严格 TypeScript 类型检查（含全部 `apps/*`、`packages/*` 与测试集） |

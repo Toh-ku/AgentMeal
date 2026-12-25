@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Re-encrypts all AES-256-GCM rows in `system_secrets` and `user_secrets`
+ * Re-encrypts all AES-256-GCM rows in `user_secrets`
  * inside PostgreSQL using the current `AGENTMEAL_SECRETS_MASTER_KEY`.
  *
  * Usage:
@@ -151,41 +151,11 @@ async function main() {
 
   try {
     const nowIso = new Date().toISOString();
-    let rotatedSystem = 0;
     let rotatedUsers = 0;
-    let skippedSystem = 0;
     let skippedUsers = 0;
 
     await client.query("BEGIN");
     try {
-      const systemRes = await client.query(
-        "SELECT id, key_id, format, iv, tag, ciphertext FROM system_secrets FOR UPDATE",
-      );
-      for (const row of systemRes.rows) {
-        const aad = buildAad("system_secrets", row.id);
-        const { plaintext, usedKeyId } = decryptEnvelope(ring, row, aad);
-        if (usedKeyId === current.keyId && row.key_id === current.keyId) {
-          skippedSystem += 1;
-          continue;
-        }
-        const next = encryptEnvelope(current, plaintext, aad);
-        await client.query(
-          `UPDATE system_secrets
-           SET key_id = $1, format = $2, iv = $3, tag = $4, ciphertext = $5, updated_at = $6
-           WHERE id = $7`,
-          [
-            next.keyId,
-            next.format,
-            next.iv,
-            next.tag,
-            next.ciphertext,
-            nowIso,
-            row.id,
-          ],
-        );
-        rotatedSystem += 1;
-      }
-
       const userRes = await client.query(
         "SELECT user_id, key_id, format, iv, tag, ciphertext FROM user_secrets FOR UPDATE",
       );
@@ -224,9 +194,7 @@ async function main() {
       JSON.stringify({
         ok: true,
         targetKeyId: current.keyId,
-        rotatedSystem,
         rotatedUsers,
-        skippedSystem,
         skippedUsers,
       }),
     );

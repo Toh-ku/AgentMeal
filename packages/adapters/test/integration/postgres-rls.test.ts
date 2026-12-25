@@ -10,7 +10,6 @@ import {
   PgLlmUsageLedgerRepository,
   PgOutboxRepository,
   PgReceiptJobRepository,
-  PgSystemSecretStore,
   PgTransactionManager,
   SecretEnvelopeCipher,
   createPgPools,
@@ -261,12 +260,6 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
     expect((await reposA.webhookSecrets.getWebhookSecrets())?.authSecret).toBe(
       "bearer-a",
     );
-
-    const sysSecrets = new PgSystemSecretStore(txManager, cipher);
-    await sysSecrets.set(JSON.stringify({ apiKey: "sys-key-1" }), now);
-    expect(await sysSecrets.getJson<{ apiKey: string }>()).toEqual({
-      apiKey: "sys-key-1",
-    });
 
     await llmUsage.record({
       id: uid("usg"),
@@ -764,12 +757,10 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
     expect(await credits.sumTotalConsumedCredits()).toBeGreaterThanOrEqual(35);
   });
 
-  it("rotates system_secrets and user_secrets in PostgreSQL via scripts/rotate-master-key.mjs", async () => {
+  it("rotates user_secrets in PostgreSQL via scripts/rotate-master-key.mjs", async () => {
     const reposA = createPgTenantRepositories(txManager, USER_A, { cipher });
-    const sysSecrets = new PgSystemSecretStore(txManager, cipher);
     const now = "2026-12-25T09:10:00.000Z";
 
-    await sysSecrets.set(JSON.stringify({ sharedToken: "sys-abc" }), now);
     await reposA.webhookSecrets.saveWebhookSecrets({
       webhookUrl: "https://hooks.example.com/rotate-test",
       authSecret: "bearer-rotate",
@@ -790,29 +781,21 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
     });
     const summary = JSON.parse(stdout.trim()) as {
       ok: boolean;
-      rotatedSystem: number;
       rotatedUsers: number;
     };
     expect(summary.ok).toBe(true);
-    expect(summary.rotatedSystem).toBeGreaterThanOrEqual(1);
     expect(summary.rotatedUsers).toBeGreaterThanOrEqual(1);
 
     // Decrypt using ONLY the new master key (old key removed)
     const newCipher = new SecretEnvelopeCipher({ masterKey: NEW_MASTER_KEY });
-    const newSysSecrets = new PgSystemSecretStore(txManager, newCipher);
     const newReposA = createPgTenantRepositories(txManager, USER_A, {
       cipher: newCipher,
     });
 
-    expect(await newSysSecrets.getJson<{ sharedToken: string }>()).toEqual({
-      sharedToken: "sys-abc",
-    });
     expect(await newReposA.webhookSecrets.getWebhookSecrets()).toMatchObject({
       webhookUrl: "https://hooks.example.com/rotate-test",
       authSecret: "bearer-rotate",
       signingSecret: "sign-rotate",
     });
-
-    await sysSecrets.delete();
   });
 });

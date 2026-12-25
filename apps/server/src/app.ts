@@ -76,7 +76,6 @@ import {
   PgOutboxRepository,
   PgPools,
   PgReceiptJobRepository,
-  PgSystemSecretStore,
   PgTransactionManager,
   RedisDistributedLock,
   RedisIdempotencyStore,
@@ -178,7 +177,6 @@ export interface CreateServerAppOptions {
   outboxRepo?: OutboxRepository;
   receiptJobRepo?: ReceiptJobRepository;
   llmUsageRepo?: LlmUsageLedgerRepository;
-  systemSecretStore?: PgSystemSecretStore;
   tenantReposFactory?: (userId: string) => ServerTenantRepos;
   objectStorage?: ObjectStorage & { checkHealth?: () => Promise<boolean> };
   eventBus?: EventBus & {
@@ -217,7 +215,6 @@ export interface ServerAppContext {
   outboxRepo?: OutboxRepository;
   receiptJobRepo?: ReceiptJobRepository;
   llmUsageRepo?: LlmUsageLedgerRepository;
-  systemSecretStore?: PgSystemSecretStore;
   objectStorage: ObjectStorage;
   eventBus: EventBus;
   distributedLock?: DistributedLock;
@@ -352,11 +349,6 @@ export function createServerApp(
   const llmUsageRepo: LlmUsageLedgerRepository | undefined =
     options.llmUsageRepo ??
     (pgTxManager ? new PgLlmUsageLedgerRepository(pgTxManager) : undefined);
-  const systemSecretStore: PgSystemSecretStore | undefined =
-    options.systemSecretStore ??
-    (pgTxManager
-      ? new PgSystemSecretStore(pgTxManager, secretCipher)
-      : undefined);
 
   const needsDefaultRedis =
     !options.rateLimiter ||
@@ -2171,7 +2163,6 @@ export function createServerApp(
     outboxRepo,
     receiptJobRepo,
     llmUsageRepo,
-    systemSecretStore,
     objectStorage,
     eventBus,
     distributedLock,

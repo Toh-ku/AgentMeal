@@ -80,7 +80,7 @@ export function parsePreviousSecretMasterKeys(
 }
 
 export function buildSecretAad(
-  tableName: "system_secrets" | "user_secrets",
+  tableName: "user_secrets",
   subjectId: string,
 ): string {
   return `agentmeal:secret:v1:${tableName}:${subjectId}`;

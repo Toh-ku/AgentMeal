@@ -2,20 +2,14 @@ import { serve } from "@hono/node-server";
 import { StdoutJsonLogSink, redact } from "@agent-meal/core";
 import {
   PgLlmUsageLedgerRepository,
-  PgSystemSecretStore,
   PgTransactionManager,
-  RedisPubSub,
   RedisSlidingWindowRateLimiter,
-  SecretEnvelopeCipher,
   createPgPools,
   createRedisClient,
   pingRedis,
 } from "@agent-meal/adapters";
 import { createLlmGatewayApp } from "./app.js";
-import {
-  LLM_PROVIDERS_INVALIDATION_CHANNEL,
-  ProviderPool,
-} from "./provider-pool.js";
+import { ProviderPool } from "./provider-pool.js";
 
 function parseOptionalPositiveInt(raw?: string): number | undefined {
   if (!raw || !raw.trim()) return undefined;
@@ -30,30 +24,15 @@ const logSink = new StdoutJsonLogSink({ defaultService: "llm-gateway" });
 const pgPools = createPgPools();
 const txManager = new PgTransactionManager(pgPools);
 const usageLedger = new PgLlmUsageLedgerRepository(txManager);
-const cipher = new SecretEnvelopeCipher();
-const secretStore = cipher.hasCurrentMasterKey()
-  ? new PgSystemSecretStore(txManager, cipher)
-  : undefined;
 
 const redis = createRedisClient();
-const pubSub = new RedisPubSub();
 const requestRateLimiter = new RedisSlidingWindowRateLimiter(redis, {
   keyPrefix: "gw:ratelimit:req:",
 });
 
 const providerPool = new ProviderPool({
-  secretStore,
   logSink,
 });
-
-await providerPool.reloadFromSecretStore();
-
-const unsubscribeSecrets = await pubSub.subscribe(
-  LLM_PROVIDERS_INVALIDATION_CHANNEL,
-  () => {
-    void providerPool.reloadFromSecretStore();
-  },
-);
 
 const gateway = createLlmGatewayApp({
   providerPool,
@@ -115,8 +94,6 @@ const gracefulShutdown = async (signal: string, exitCode = 0) => {
   });
 
   await Promise.all([closeHttp, gateway.beginShutdown(10_000)]);
-  await unsubscribeSecrets().catch(() => {});
-  await pubSub.close().catch(() => {});
   await redis.quit().catch(() => {});
   await pgPools.close().catch(() => {});
   process.exit(exitCode);

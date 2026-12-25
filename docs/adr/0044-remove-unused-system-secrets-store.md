@@ -1,8 +1,8 @@
 # ADR 0044: 移除无写入口的 `system_secrets` 表与 `PgSystemSecretStore`
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-25
-- 影响规范：—
+- 影响规范：02, 03, 08
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[ADR 0022](0022-encrypted-secret-tables-with-key-rotation.md)、[ADR 0038](0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[ADR 0039](0039-replace-daily-count-quota-with-account-token-credits.md)
 
 ## 背景（Context）

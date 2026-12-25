@@ -5,11 +5,8 @@ import { StdoutJsonLogSink } from "@agent-meal/core";
 import {
   PgControlRepository,
   PgLlmUsageLedgerRepository,
-  PgSystemSecretStore,
   PgTransactionManager,
-  RedisPubSub,
   RedisSlidingWindowRateLimiter,
-  SecretEnvelopeCipher,
   createPgPools,
   createRedisClient,
   pingRedis,
@@ -17,7 +14,6 @@ import {
   type PgPools,
 } from "@agent-meal/adapters";
 import {
-  LLM_PROVIDERS_INVALIDATION_CHANNEL,
   PricingCalculator,
   ProviderPool,
   SlidingWindowCircuitBreaker,
@@ -779,107 +775,61 @@ describe("LLM Gateway routing, circuit breaker, rate limit & usage ledger integr
     expect(embJson.usage.inputTokens).toBe(15);
   });
 
-  it("supports MockLlmServer HTTP control routes and ProviderPool hot-reload from system_secrets + Redis Pub/Sub", async () => {
-    const testMasterKey =
-      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    const cipher = new SecretEnvelopeCipher({ masterKey: testMasterKey });
-    const secretStore = new PgSystemSecretStore(txManager, cipher);
-    const pubSub = new RedisPubSub();
-    const channel = `${LLM_PROVIDERS_INVALIDATION_CHANNEL}:${crypto.randomUUID()}`;
-
-    try {
-      await secretStore.set(
-        JSON.stringify({
-          providers: [
-            {
-              id: "primary",
-              priority: 0,
-              baseUrl: mockLlm.providerBaseUrl("primary"),
-              apiKey: "sk-secret-v1",
-              chatModel: "deepseek-chat",
-            },
-          ],
-        }),
-        "2026-12-25T10:05:00.000Z",
-      );
-
-      const pool = new ProviderPool({ secretStore });
-      expect(await pool.reloadFromSecretStore()).toBe(true);
-      expect(pool.getProviders().map((p) => p.id)).toEqual(["primary"]);
-
-      const unsub = await pubSub.subscribe(channel, () => {
-        void pool.reloadFromSecretStore();
-      });
-
-      // Update system_secrets and trigger invalidation via Redis Pub/Sub
-      await secretStore.set(
-        JSON.stringify({
-          providers: [
-            {
-              id: "backup",
-              priority: 0,
-              baseUrl: mockLlm.providerBaseUrl("backup"),
-              apiKey: "sk-secret-v2",
-              chatModel: "gpt-4o-mini",
-            },
-          ],
-        }),
-        "2026-12-25T10:06:00.000Z",
-      );
-      await pubSub.publish(channel, JSON.stringify({ updated: true }));
-
-      const deadline = Date.now() + 3_000;
-      while (
-        pool.getProviders()[0]?.id !== "backup" &&
-        Date.now() < deadline
-      ) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      await unsub();
-      expect(pool.getProviders().map((p) => p.id)).toEqual(["backup"]);
-
-      // Verify MockLlmServer HTTP control routes
-      const queueRes = await fetch(`${mockLlm.baseUrl}/_control/queue`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          provider: "backup",
-          response: {
-            textChunks: ["HTTP控制队列响应"],
-            usage: { prompt_tokens: 40, completion_tokens: 10 },
-          },
-        }),
-      });
-      expect(queueRes.status).toBe(200);
-
-      const gw = createLlmGatewayApp({
-        internalToken: INTERNAL_TOKEN,
-        providerPool: pool,
-        usageLedger,
-      });
-      const chatRes = await gw.app.request("/internal/v1/chat/stream", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Internal-Token": INTERNAL_TOKEN,
-          "X-User-Id": USER_ID,
+  it("supports MockLlmServer HTTP control routes with explicit ProviderPool configuration", async () => {
+    const pool = new ProviderPool({
+      providers: [
+        {
+          id: "backup",
+          priority: 0,
+          enabled: true,
+          api: "openai-completions",
+          baseUrl: mockLlm.providerBaseUrl("backup"),
+          apiKey: "sk-secret-v2",
+          chatModel: "gpt-4o-mini",
+          embeddingModel: "text-embedding-3-small",
+          timeoutMs: 10_000,
         },
-        body: JSON.stringify({
-          messages: [{ role: "user", content: "HTTP控制接口测试" }],
-        }),
-      });
-      expect(chatRes.status).toBe(200);
-      const sse = parseSsePayload(await chatRes.text());
-      expect(sse.find((e) => e.event === "delta")?.data).toEqual({
-        delta: "HTTP控制队列响应",
-      });
+      ],
+    });
 
-      const reqsRes = await fetch(`${mockLlm.baseUrl}/_control/requests`);
-      const reqsBody = (await reqsRes.json()) as { requests: unknown[] };
-      expect(reqsBody.requests.length).toBeGreaterThanOrEqual(1);
-    } finally {
-      await secretStore.delete().catch(() => {});
-      await pubSub.close().catch(() => {});
-    }
+    // Verify MockLlmServer HTTP control routes
+    const queueRes = await fetch(`${mockLlm.baseUrl}/_control/queue`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "backup",
+        response: {
+          textChunks: ["HTTP控制队列响应"],
+          usage: { prompt_tokens: 40, completion_tokens: 10 },
+        },
+      }),
+    });
+    expect(queueRes.status).toBe(200);
+
+    const gw = createLlmGatewayApp({
+      internalToken: INTERNAL_TOKEN,
+      providerPool: pool,
+      usageLedger,
+    });
+    const chatRes = await gw.app.request("/internal/v1/chat/stream", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Token": INTERNAL_TOKEN,
+        "X-User-Id": USER_ID,
+      },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "HTTP控制接口测试" }],
+      }),
+    });
+    expect(chatRes.status).toBe(200);
+    const sse = parseSsePayload(await chatRes.text());
+    expect(sse.find((e) => e.event === "delta")?.data).toEqual({
+      delta: "HTTP控制队列响应",
+    });
+
+    const reqsRes = await fetch(`${mockLlm.baseUrl}/_control/requests`);
+    const reqsBody = (await reqsRes.json()) as { requests: unknown[] };
+    expect(reqsBody.requests.length).toBeGreaterThanOrEqual(1);
   });
 });
