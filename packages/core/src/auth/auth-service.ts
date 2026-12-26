@@ -91,7 +91,7 @@ export class AuthService {
   }
 
   /**
-   * Declarative idempotent admin seeding from environment / K8s Secret (ADR 0042).
+   * Declarative idempotent admin seeding from environment variables (ADR 0042).
    * Only creates an admin account when no admin exists yet and the username is free.
    */
   async ensureSeedAdmin(

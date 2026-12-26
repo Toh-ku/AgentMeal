@@ -1,8 +1,8 @@
 # ADR 0040: 采用多服务 Docker 与 Kubernetes（Kustomize + HPA）云原生交付
 
-- 状态：Accepted
+- 状态：Superseded by 0049
 - 日期：2026-12-25
-- 影响规范：02, 03, 04
+- 影响规范：—
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[ADR 0006](0006-single-process-tenant-per-directory-multi-user.md)、[ADR 0035](0035-adopt-minio-object-storage-and-presigned-direct-upload.md)、[ADR 0037](0037-decompose-stateless-api-async-workers-and-cronjob.md)、[ADR 0038](0038-extract-stateless-llm-gateway-with-usage-ledger.md)
 
 ## 背景（Context）

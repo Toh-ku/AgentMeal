@@ -17,7 +17,7 @@ AgentMeal 将视觉大模型（VLM）作为**可插拔的多模态小票/生鲜�
 ```mermaid
 flowchart LR
   UI["apps/web\nReceiptIntakeModal\n+ image-compress.ts"]
-  PROXY["Nginx / Ingress\n/s3/ -> minio:9000 (保留 Host)"]
+  PROXY["Nginx 反向代理\n/s3/ -> minio:9000 (保留 Host)"]
   S3[("MinIO\nreceipts/<userId>/yyyy-mm/<id>.<ext>")]
   API["apps/server\n/receipt-uploads/presign\n/receipt-jobs (202)\n/receipt-jobs/:id/stream (SSE)"]
   KAFKA["Kafka\nreceipt.jobs (.dlq)"]
@@ -64,7 +64,7 @@ flowchart LR
 | 端点 | 方法与入参 | 行为与约束 |
 | --- | --- | --- |
 | `/api/v1/receipt-uploads/presign` | `POST JSON`（`ReceiptUploadPresignRequestSchema`：`files[1..4]`、`sourceType`） | 校验文件名、允许 MIME（`image/jpeg` / `image/png` / `image/webp`）、单文件 `<= 10 MB` 及 `unpurgedBytes + sum(sizeBytes) <= maxUserReceiptBytes`（默认 `200 MB`，超限 `413 PAYLOAD_TOO_LARGE`）；生成 `objectKey = receipts/<userId>/<yyyy-mm>/<uuid>.<ext>`，使用仅含 Origin 的 `signerClient` 绑定 `ContentType` 与精确 `ContentLength` 签发预签名 URL，并将路径拼接 `/s3/` 前缀返回（`headers` 仅含 `{ "Content-Type" }`） |
-| 浏览器直传 `PUT /s3/<bucket>/<objectKey>` | 浏览器直接 `fetch` `PUT` 二进制文件 | Nginx / K8s Ingress 将 `/s3/(.*)` 重写为 `/$1` 转发至 MinIO 并保留 `Host` 头，满足浏览器 `CSP connect-src 'self'`；大图片字节流完全绕过 Core API |
+| 浏览器直传 `PUT /s3/<bucket>/<objectKey>` | 浏览器直接 `fetch` `PUT` 二进制文件 | Nginx 将 `/s3/(.*)` 重写为 `/$1` 转发至 MinIO 并保留 `Host` 头，满足浏览器 `CSP connect-src 'self'`；大图片字节流完全绕过 Core API |
 | `/api/v1/receipt-jobs` | `POST JSON`（`CreateReceiptJobInputSchema`：`objectKeys[1..4]`、`sourceType`，支持 `Idempotency-Key`） | 严格正则校验每个 `objectKey` 归属当前 `userId` 且无 `..` 穿越（越权返回 `403 FORBIDDEN`）；调用 `ObjectStorage.headObject()` 核实对象存在、非空且总大小与单用户配额未超限（`413`）；调用 `CreditService.freezeForVision(userId, jobId)` 预冻结 `100` Credits（余额不足返回 `402 INSUFFICIENT_CREDITS`）；落库 `receipt_jobs`（`queued`）并向 Kafka `receipt.jobs` 投递后返回 `202 Accepted { jobId, status, job }`（投递失败即标记失败并全额退还冻结额度） |
 | `/api/v1/receipt-jobs/:id`、`.../stream` | `GET` / `GET SSE` | 查询任务状态或订阅算子实时进度（API 先订阅 Redis `receipt:job:<jobId>` 再读 PG 初始态防竞态），流式推送 `job_status`、`operator_progress`、`job_completed`、`job_failed` |
 | `/api/v1/intake-drafts/:id` | `GET` | 按当前租户（PG `FORCE RLS`）返回指定草稿及全部条目与关联图片 ID 列表（跨租户返回 `404`） |

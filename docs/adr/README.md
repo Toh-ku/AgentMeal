@@ -47,7 +47,7 @@
 | [0037](0037-decompose-stateless-api-async-workers-and-cronjob.md) | 拆解为无状态 Core API、独立异步 Worker 群组与 K8s CronJob | 01, 02, 03, 04, 05, 06, 07 | Accepted |
 | [0038](0038-extract-stateless-llm-gateway-with-usage-ledger.md) | 拆分独立无状态 LLM Gateway 统一收口模型路由、熔断与成本账本 | 02, 03, 05, 07, 08 | Accepted |
 | [0039](0039-replace-daily-count-quota-with-account-token-credits.md) | 以平台账号额度（Token 积分）取代共享每日次数配额 | 01, 02, 03, 04, 07, 08 | Accepted |
-| [0040](0040-adopt-kustomize-hpa-and-stdout-json-logging.md) | 采用多服务 Docker 与 Kubernetes（Kustomize + HPA）云原生交付 | 02, 03, 04 | Accepted |
+| [0040](0040-adopt-kustomize-hpa-and-stdout-json-logging.md) | 采用多服务 Docker 与 Kubernetes（Kustomize + HPA）云原生交付 | — | Superseded by 0049 |
 | [0041](0041-remove-fakes-and-test-against-real-containers.md) | 移除 `packages/fakes` 并采用纯函数单测加真实容器集成测试体系 | 02, 04 | Accepted |
 | [0042](0042-self-service-registration-and-declarative-admin.md) | 取缔邀请码与网页初始化管理员，采用自助注册加声明式管理员初始化 | 01, 02, 03, 04, 08 | Accepted |
 | [0043](0043-extract-one-shot-bootstrap-command.md) | 抽离独立一次性 `bootstrap` 初始化入口，消除 `api-1` 特权与启动期 DDL | 02, 04 | Accepted |
@@ -56,3 +56,4 @@
 | [0046](0046-split-api-routes-and-drop-webhook-memory-cache.md) | 按领域拆分 `apps/server` 单体路由并移除 Webhook 进程内缓存链路 | 02, 03, 06 | Accepted |
 | [0047](0047-simplify-container-bind-host-and-drop-cloudflared.md) | 容器默认监听 `0.0.0.0` 并移除 `docker-compose.yml` 的 `cloudflared` 侧车 | 02, 03, 04 | Accepted |
 | [0048](0048-redis-session-cache-and-supersede-adr-0013.md) | 采用 Redis 活跃会话读缓存（即时失效）并理顺历史 ADR 0013 状态 | 02, 03 | Accepted |
+| [0049](0049-standardize-docker-compose-delivery-and-drop-kubernetes.md) | 统一采用 Docker Compose 多服务交付并移除 Kubernetes 清单 | 01, 02, 03, 04 | Accepted |

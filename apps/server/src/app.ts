@@ -759,7 +759,7 @@ export function createServerApp(
     return c.json(appErr.toApiError(), 500);
   });
 
-  // Kubernetes liveness & readiness probes
+  // Container liveness & readiness probes
   app.get("/healthz", (c) =>
     c.json({ ok: true, status: "healthy", service: "server" }),
   );

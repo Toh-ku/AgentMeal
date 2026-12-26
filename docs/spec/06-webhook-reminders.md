@@ -88,11 +88,11 @@ flowchart LR
 
 ### 6.1 巡检筛选与异步执行链路
 
-1. `apps/cron reminders-sweep`（K8s `CronJob`，设 `concurrencyPolicy: Forbid`）执行前先尝试获取 `RedisDistributedLock`（键 `cron:reminders-sweep`，TTL `120s`、每 `40s` 续约）防止重入，随后使用 `systemPool` 调用 `PgControlRepository.listDueReminderUserIds(nowIso)`：
+1. `apps/cron reminders-sweep`（由 Docker Compose `cron` profile 或宿主机定时调度器触发）执行前先尝试获取 `RedisDistributedLock`（键 `cron:reminders-sweep`，TTL `120s`、每 `40s` 续约）防止重入，随后使用 `systemPool` 调用 `PgControlRepository.listDueReminderUserIds(nowIso)`：
    - SQL 利用 `idx_reminder_settings_due(enabled, next_retry_at)` 筛出 `users.status = 'active'`、`rs.enabled = TRUE` 且 `(rs.next_retry_at IS NULL OR rs.next_retry_at <= nowIso)` 的租户；
    - 随即按各租户 IANA 时区前置过滤掉：本地小时 `< remind_hour`、当日 `last_sent_local_date === localDate`、以及当日失败次数 `>= 3` 的租户。
 2. 对命中租户逐条写入 PostgreSQL `outbox_events`（`aggregateType: "ReminderSettings"`、`eventType: "reminder.expiring_due"`）。
-3. `apps/worker-async` 通过 `FOR UPDATE SKIP LOCKED` 拉取未发布 `outbox_events` 投递至 Kafka `outbox.events`（带 `.dlq`），并在消费侧创建租户 `ReminderService`（复用 LRU 缓存的 `StoredWebhookGateway`，受 Redis `secrets:webhook:invalidate` 实时失效）执行 `runScheduledCheck()`；单租户失败由 Kafka 重试或记入状态，绝不影响其余租户。
+3. `apps/worker-async` 通过 `FOR UPDATE SKIP LOCKED` 拉取未发布 `outbox_events` 投递至 Kafka `outbox.events`（带 `.dlq`），并在消费侧创建租户 `ReminderService`（按需经 `PgUserWebhookSecretStore` 直接从 PostgreSQL 解密读取凭据）执行 `runScheduledCheck()`；单租户失败由 Kafka 重试或记入状态，绝不影响其余租户。
 
 ### 6.2 状态转换与退避规则
 

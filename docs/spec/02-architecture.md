@@ -1,6 +1,6 @@
 # 02. 架构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0032](../adr/0032-operator-based-receipt-intake-pipeline.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0035](../adr/0035-adopt-minio-object-storage-and-presigned-direct-upload.md)、[0036](../adr/0036-adopt-kafka-event-bus-and-redis-coordination.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0040](../adr/0040-adopt-kustomize-hpa-and-stdout-json-logging.md)、[0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0043](../adr/0043-extract-one-shot-bootstrap-command.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)、[0045](../adr/0045-remove-static-web-hosting-from-api.md)、[0046](../adr/0046-split-api-routes-and-drop-webhook-memory-cache.md)、[0047](../adr/0047-simplify-container-bind-host-and-drop-cloudflared.md)、[0048](../adr/0048-redis-session-cache-and-supersede-adr-0013.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0032](../adr/0032-operator-based-receipt-intake-pipeline.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0035](../adr/0035-adopt-minio-object-storage-and-presigned-direct-upload.md)、[0036](../adr/0036-adopt-kafka-event-bus-and-redis-coordination.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0043](../adr/0043-extract-one-shot-bootstrap-command.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)、[0045](../adr/0045-remove-static-web-hosting-from-api.md)、[0046](../adr/0046-split-api-routes-and-drop-webhook-memory-cache.md)、[0047](../adr/0047-simplify-container-bind-host-and-drop-cloudflared.md)、[0048](../adr/0048-redis-session-cache-and-supersede-adr-0013.md)、[0049](../adr/0049-standardize-docker-compose-delivery-and-drop-kubernetes.md)。
 
 ## 1. 系统拓扑与分层数据流
 
@@ -8,7 +8,7 @@ AgentMeal v1.0.0 采用**云原生无状态多副本分布式架构**，将交�
 
 ```mermaid
 flowchart TB
-  USER["手机 / 桌面浏览器（apps/web PWA）"] -->|"HTTPS / SSE"| ING["Nginx / K8s Ingress\nSSE proxy_buffering off + /s3/ 同域反代"]
+  USER["手机 / 桌面浏览器（apps/web PWA）"] -->|"HTTPS / SSE"| ING["Nginx 反向代理\nSSE proxy_buffering off + /s3/ 同域反代"]
 
   ING -->|"/api/* (负载均衡)"| API["apps/server (api-1, api-2...)\n无状态 Core API / 鉴权 / 限流 / 幂等 / 预签名"]
   ING -->|"/s3/* (直传 MinIO)"| S3[("MinIO / S3\n凭证原图对象存储")]
@@ -22,7 +22,7 @@ flowchart TB
   KAFKA -->|"receipt.jobs"| WR["apps/worker-receipt\n三段式 ReceiptPipeline + 魔数校验"]
   PG -->|"outbox_events (SKIP LOCKED)"| WAS["apps/worker-async\nOutbox Relay / 上下文压缩 / Webhook 投递"]
   KAFKA -->|"outbox.events"| WAS
-  CRON["apps/cron (K8s CronJob)\nreminders-sweep / cleanup-expired / cleanup-orphan-objects"] -->|"Redis 分布式锁 + Outbox"| PG
+  CRON["apps/cron (bootstrap / cron CLI)\nbootstrap / reminders-sweep / cleanup-expired / cleanup-orphan-objects"] -->|"Redis 分布式锁 + Outbox"| PG
 
   WA -->|"/internal/v1/chat/stream"| GW["apps/llm-gateway\n多厂商池 / 熔断降级 / Token 限流 / 用量账本"]
   WR -->|"/internal/v1/vision/extract"| GW
@@ -39,7 +39,7 @@ flowchart TB
 ### 核心主路径 A：预签名直传与异步小票入库
 
 1. `apps/web` 选择单张或分段多张（最多 4 张）图片并在浏览器端预压缩后，向 `apps/server` 请求 `POST /api/v1/receipt-uploads/presign`。服务端校验张数、MIME、单图 `10MB` 上限及单用户未清理原图配额（默认 `200MB`），签发同域 `/s3/...` 预签名 `PUT` URL（绑定 `Content-Type` 与精确 `ContentLength`）。
-2. 浏览器并行直接 `PUT` 上传至 Nginx/Ingress `/s3/`（代理至 MinIO，二进制流完全绕过 Core API）。
+2. 浏览器并行直接 `PUT` 上传至 Nginx `/s3/`（代理至 MinIO，二进制流完全绕过 Core API）。
 3. 浏览器调用 `POST /api/v1/receipt-jobs`（支持 `Idempotency-Key`）。`apps/server` 校验 `objectKey` 正则防穿越与归属、`headObject` 核实字节数、调用 `CreditService.freezeForVision()` 预冻结视觉额度，落库 `receipt_jobs`（`queued`）并向 Kafka `receipt.jobs` 投递任务后立即返回 `202 Accepted`。
 4. `apps/worker-receipt` 消费任务，幂等抢占 `receipt_jobs` 后从 MinIO 拉取对象流并执行零信任文件头魔数/大小校验；随后运行三段式 `ReceiptPipelineRunner`（通过 Redis Pub/Sub `receipt:job:<jobId>` 实时向 API SSE 推送 `operator_progress`），未命中缓存时通过 `GatewayVisionIntakeProvider` 调用 `apps/llm-gateway`。
 5. 管线完成后落库 `pending_review` `IntakeDraft` 并更新任务为 `succeeded`，按 `llm_usage_ledger` 中 `correlation_id = jobId` 的实际费用结算 `CreditService.settleFromUsage()`；若命中哈希缓存或识别失败，自动全额退还冻结额度（`refundOnFailureOrCacheHit()`）。
@@ -57,12 +57,12 @@ flowchart TB
 
 | 服务 / 进程 | 职责 | 状态与扩缩容特性 |
 | --- | --- | --- |
-| `apps/server`（Core API） | 托管 `/api/v1/*` HTTP + SSE 接口、Cookie 会话鉴权、Redis 限流与幂等中间件、MinIO 预签名、Credit 预冻结与写操作审批；暴露 `/healthz` 与 `/readyz` | 完全无状态，可多副本水平扩容（`HPA`），收到 `SIGTERM` 后 10s 优雅排空 |
-| `apps/llm-gateway`（LLM 网关） | 托管 `/internal/v1/{chat/stream,vision/extract,summarize,embeddings}`；管理多厂商 Provider Pool、滑动窗口熔断器与自动降级、Redis Token 级限流与 `llm_usage_ledger` 落账 | 完全无状态，校验 `X-Internal-Token`；支持 `HPA` 独立扩容 |
+| `apps/server`（Core API） | 托管 `/api/v1/*` HTTP + SSE 接口、Cookie 会话鉴权、Redis 限流/幂等/活跃会话缓存、MinIO 预签名、Credit 预冻结与写操作审批；暴露 `/healthz` 与 `/readyz` | 完全无状态，支持多副本水平扩容（Docker Compose `api-1`/`api-2`），收到 `SIGTERM` 后 10s 优雅排空 |
+| `apps/llm-gateway`（LLM 网关） | 托管 `/internal/v1/{chat/stream,vision/extract,summarize,embeddings}`；管理多厂商 Provider Pool、滑动窗口熔断器与自动降级、Redis Token 级限流与 `llm_usage_ledger` 落账 | 完全无状态，校验 `X-Internal-Token`；支持独立水平扩容 |
 | `apps/worker-agent` | 消费 Kafka `conversation.commands`，执行四层上下文拼装、Pi SDK Agent Loop、`PendingAction` 门禁与过敏原硬拦截，实时发布有序 SSE 帧并结算对话额度 | 无状态消费者组，支持按分区横向扩容 |
-| `apps/worker-receipt` | 消费 Kafka `receipt.jobs`（含 `.dlq`），零信任下载并校验 MinIO 图片魔数，运行三段式 `ReceiptPipelineRunner` 并推送算子进度，落库 `IntakeDraft` 并结算视觉额度 | 无状态消费者组，支持 `HPA` 横向扩容 |
-| `apps/worker-async` | 轮询转发 PG `outbox_events` 至 Kafka `outbox.events`（含 `.dlq`），异步执行 `context.compaction_requested` 摘要压缩与 `reminder.expiring_due` Webhook 投递 | 无状态中继与消费者，订阅 Redis `secrets:webhook:invalidate` 实时失效缓存 |
-| `apps/cron` | CLI 批处理任务：`reminders-sweep`、`cleanup-expired`、`cleanup-orphan-objects`（含超时 `receipt_jobs` 回收退费与 24h MinIO 孤儿宽限期清理） | K8s `CronJob`（`concurrencyPolicy: Forbid`）+ Redis 分布式锁防重入 |
+| `apps/worker-receipt` | 消费 Kafka `receipt.jobs`（含 `.dlq`），零信任下载并校验 MinIO 图片魔数，运行三段式 `ReceiptPipelineRunner` 并推送算子进度，落库 `IntakeDraft` 并结算视觉额度 | 无状态消费者组，支持横向扩容 |
+| `apps/worker-async` | 轮询转发 PG `outbox_events` 至 Kafka `outbox.events`（含 `.dlq`），异步执行 `context.compaction_requested` 摘要压缩与 `reminder.expiring_due` Webhook 投递 | 无状态中继与消费者，Webhook 凭据按需直查 PG 解密 |
+| `apps/cron` | 一次性初始化（`bootstrap`）与定时批处理 CLI：`reminders-sweep`、`cleanup-expired`、`cleanup-orphan-objects`（含超时 `receipt_jobs` 回收退费与 24h MinIO 孤儿宽限期清理） | Docker Compose `bootstrap` 服务 / `cron` profile（配合宿主机定时调度）+ Redis 分布式锁防重入 |
 | `apps/web` | React + Vite + Tailwind 响应式 SPA / PWA（支持浏览器端图片预压缩、MinIO 直传、SSE 进度条与断线续流） | 静态资源由独立 `web` 容器或前置 Nginx 托管，不直连任何后端存储 |
 
 ## 3. 模块结构与依赖边界
@@ -107,7 +107,7 @@ tests/
 | `POST /api/v1/intake-drafts/:id/confirm` | 确认草稿入库并核销采购清单 | PG 单事务写库存、核销 `shopping_list_items` 与记录纠错 Diff，幂等 |
 | `GET / POST / PATCH / DELETE /api/v1/inventory` | 食材库存列表、筛选、手动新增、编辑与核销 | PG `FORCE RLS` 租户隔离；支持位置、状态与临期过滤 |
 | `GET / POST / PATCH / DELETE /api/v1/shopping-list`、`POST /clear-purchased` | 采购待买清单管理与清理已购项 | 支持与小票确认单事务自动核销联动 |
-| `GET / PUT /api/v1/settings/reminders`、`POST /test` | 配置临期 Webhook 与触发测试发送 | `user_secrets` 密文保存并广播 Redis `secrets:webhook:invalidate`；强制 SSRF 校验与限流 |
+| `GET / PUT /api/v1/settings/reminders`、`POST /test` | 配置临期 Webhook 与触发测试发送 | `user_secrets` 密文保存，按需直查 PG 解密；强制 SSRF 校验与限流 |
 | `GET / PUT /api/v1/profile`、`GET / POST / DELETE /api/v1/meal-logs` | 用户画像（含过敏原与新手引导状态）与餐史管理 | 过敏原变更写审计事件；支持 `completeOnboarding` |
 | `GET / POST /api/v1/conversations`、`GET / PATCH / DELETE /api/v1/conversations/:id` | 会话列表（含 Redis `activeConversationIds`）、详情（含 `activeRun`）、重命名、归档与删除 | 活跃运行中的会话禁止删除（`409 CONVERSATION_BUSY`） |
 | `POST /api/v1/conversations/:id/messages`、`GET .../stream?afterSeq=N`、`POST .../cancel` | 发起后台对话、跨副本断线续流与显式取消 | `conv:active` 锁防并发（`409`）；单用户并发上限 3（`429`）；先 `SUBSCRIBE` 再 `LRANGE` 零丢帧续流 |
@@ -115,13 +115,13 @@ tests/
 | `GET /api/v1/credits` | 查询当前账号 Token 余额、冻结中额度与近期流水 | 数据源自 `credit_accounts` & `credit_ledger` |
 | `GET /api/v1/privacy/receipts`、`POST /api/v1/privacy/receipts/purge` | 原图占用统计与手动清理已确认/失败原图 | 物理删除 MinIO 对象并保留元数据，保护 `pending_review` 草稿 |
 | `GET /api/v1/auth/status`、`POST /api/v1/auth/{register,login,logout}` | 认证与注册开关查询、用户名密码自助注册、账密登录与退出 | 滑窗限流（`429`）；受 `AUTH_REGISTRATION_ENABLED` 控制（关闭返回 `403`）；签发 `HttpOnly` Cookie；注册自动发放可配置初始额度 |
-| `GET /api/v1/admin/overview`、`GET / PATCH /api/v1/admin/users`、`POST /api/v1/admin/users/:id/credits` | 管理员概览（探测 `llm-gateway/readyz`）、用户启停、用户额度增减 | 强校验 `role === "admin"`；管理员由环境变量/K8s Secret 声明式初始化；禁用用户即时吊销会话、清缓存并取消活跃 Run |
+| `GET /api/v1/admin/overview`、`GET / PATCH /api/v1/admin/users`、`POST /api/v1/admin/users/:id/credits` | 管理员概览（探测 `llm-gateway/readyz`）、用户启停、用户额度增减 | 强校验 `role === "admin"`；管理员由环境变量声明式初始化；禁用用户即时吊销会话、清除会话缓存并取消活跃 Run |
 | `GET /healthz`、`GET /readyz` | 进程存活与依赖就绪探针 | `/readyz` 检查 PG/Redis/Kafka/MinIO/Gateway，优雅停机期间返回 `503` |
 
 ## 5. 分布式基础设施与性能约束
 
 - **PostgreSQL 16 + `pgvector`：** 双角色连接池分离（`agentmeal_system` 持 `BYPASSRLS` 负责迁移、控制面、额度账本与 Outbox 中继；`agentmeal_tenant` 持 `NOBYPASSRLS` 在每次查询/事务内强制 `SET LOCAL app.current_user_id` 触发 `FORCE RLS`），详见 [08-database-schema.md](08-database-schema.md)。
-- **MinIO 对象存储：** 对象键规范为 `receipts/<userId>/<yyyy-mm>/<id>.<ext>`；所有上传经同域 Nginx/Ingress `/s3/` 代理直传，支持单用户未清理体积上限（默认 `200MB`）及 `cron cleanup-orphan-objects` 24 小时宽限期清理。
-- **Kafka KRaft + Redis：** Kafka 承载 `conversation.commands`、`conversation.events`、`receipt.jobs`（`.dlq`）与 `outbox.events`（`.dlq`），手动提交位点且禁用自动建 Topic；Redis 承载分布式锁（Lua 校验 ownerToken 续约/释放）、滑窗限流、请求幂等、有序事件流缓冲与失效 Pub/Sub。
-- **可观测性与结构化日志：** 所有服务统一通过 `TraceContext`（`AsyncLocalStorage` 传递 `traceId`、`requestId`、`userId`、`service`）与 `StdoutJsonLogSink` 输出经 `redact()` 脱敏的单行 JSON 至标准输出（`stdout`），对接容器日志采集系统（见 [ADR 0040](../adr/0040-adopt-kustomize-hpa-and-stdout-json-logging.md)）。
+- **MinIO 对象存储：** 对象键规范为 `receipts/<userId>/<yyyy-mm>/<id>.<ext>`；所有上传经同域 Nginx `/s3/` 代理直传，支持单用户未清理体积上限（默认 `200MB`）及 `cron cleanup-orphan-objects` 24 小时宽限期清理。
+- **Kafka KRaft + Redis：** Kafka 承载 `conversation.commands`、`conversation.events`、`receipt.jobs`（`.dlq`）与 `outbox.events`（`.dlq`），手动提交位点且禁用自动建 Topic；Redis 承载分布式锁（Lua 校验 ownerToken 续约/释放）、滑窗限流、请求幂等、活跃会话读缓存、有序事件流缓冲与实时 Pub/Sub。
+- **可观测性与结构化日志：** 所有服务统一通过 `TraceContext`（`AsyncLocalStorage` 传递 `traceId`、`requestId`、`userId`、`service`）与 `StdoutJsonLogSink` 输出经 `redact()` 脱敏的单行 JSON 至标准输出（`stdout`），对接容器日志采集系统（见 [ADR 0049](../adr/0049-standardize-docker-compose-delivery-and-drop-kubernetes.md)）。
 - **离线容错与推理上限：** 单次对话回合最多执行 **6 轮 Tool Calling**；外部模型不可用时，库存浏览、手动增删改、画像与餐史管理仍可独立正常使用。

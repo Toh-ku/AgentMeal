@@ -5,14 +5,14 @@
 **拍小票管库存，聊两句定三餐——懂你冰箱和口味的饮食决策 Agent。**
 
 [![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-339933)](package.json) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)](package.json) [![PostgreSQL 16 + RLS](https://img.shields.io/badge/storage-PostgreSQL%2016%20%2B%20RLS-336791)](docs/spec/08-database-schema.md) [![MinIO + Kafka + Redis](https://img.shields.io/badge/infra-MinIO%20%7C%20Kafka%20%7C%20Redis-222)](docs/spec/02-architecture.md) [![PWA](https://img.shields.io/badge/client-Web%20%2F%20PWA-111)](docs/spec/02-architecture.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
-[![Version: v1.0.0](https://img.shields.io/badge/version-v1.0.0-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Deploy: Docker & Kustomize](https://img.shields.io/badge/deploy-Docker%20%26%20K8s%20Kustomize-326ce5)](docs/spec/02-architecture.md)
+[![Version: v1.0.8](https://img.shields.io/badge/version-v1.0.8-0969da)](docs/spec/00-baseline.md) [![Runtime: Pi SDK](https://img.shields.io/badge/agent-Pi%20SDK-444)](https://github.com/earendil-works/pi) [![Deploy: Docker Compose](https://img.shields.io/badge/deploy-Docker%20Compose-326ce5)](docs/spec/02-architecture.md)
 <img src="assets/agentmeal-promo-loop.gif" alt="AgentMeal 30s Demo" width="100%">
 
 [一个例子](#一个例子) · [能做什么](#能做什么) · [云原生架构](#云原生架构) · [快速启动](#快速启动) · [文档](#文档)
 
 </div>
 
-> **状态：** `v1.0.0`（已完成 M12 云原生无状态分布式架构迁移，支持 Docker Compose 多副本与 Kubernetes Kustomize + HPA 部署）
+> **状态：** `v1.0.8`（云原生无状态分布式架构，统一采用 Docker Compose 多服务多副本交付）
 
 AgentMeal 是一个云原生分布式食材管理与饮食决策 Agent 应用。用户打开手机或电脑浏览器，凭用户名与密码自助注册登录即可使用，无需在本地安装任何环境。
 
@@ -53,13 +53,13 @@ AgentMeal 是一个云原生分布式食材管理与饮食决策 Agent 应用。
 
 | 服务 / 组件 | 职责 | 交付形态 |
 | --- | --- | --- |
-| `apps/server` | 无状态 Core API（鉴权、Redis 限流/幂等、MinIO 预签名、Credit 预冻结、SSE 订阅） | 多副本 `Deployment` + `HPA` |
-| `apps/llm-gateway` | 无状态 LLM 网关（多厂商池、滑动窗口熔断降级、Token 限流、`llm_usage_ledger`） | 多副本 `Deployment` + `HPA` |
-| `apps/worker-agent` | 消费 Kafka `conversation.commands`，执行 Pi SDK Agent Loop 与实时发布有序流帧 | 消费者组 `Deployment` + `HPA` |
-| `apps/worker-receipt` | 消费 Kafka `receipt.jobs`，零信任魔数校验、运行 `ReceiptPipeline` 与结算视觉额度 | 消费者组 `Deployment` + `HPA` |
-| `apps/worker-async` | Relay PG `outbox_events` 至 Kafka `outbox.events`，异步上下文压缩与 Webhook 投递 | 无状态中继 `Deployment` |
-| `apps/cron` | 定时 CLI：`reminders-sweep`、`cleanup-expired`、`cleanup-orphan-objects` | K8s `CronJob`（Redis 锁防重入） |
-| `apps/web` + Nginx/Ingress | 响应式 SPA/PWA、负载均衡、SSE 禁用缓冲（`proxy_buffering off`）与 `/s3/` 同域反代 | 静态镜像 + Ingress |
+| `apps/server` | 无状态 Core API（鉴权、Redis 限流/幂等/会话缓存、MinIO 预签名、Credit 预冻结、SSE 订阅） | 多副本无状态容器（`api-1`、`api-2`） |
+| `apps/llm-gateway` | 无状态 LLM 网关（多厂商池、滑动窗口熔断降级、Token 限流、`llm_usage_ledger`） | 无状态容器（`llm-gateway`） |
+| `apps/worker-agent` | 消费 Kafka `conversation.commands`，执行 Pi SDK Agent Loop 与实时发布有序流帧 | Kafka 消费者组容器（`worker-agent`） |
+| `apps/worker-receipt` | 消费 Kafka `receipt.jobs`，零信任魔数校验、运行 `ReceiptPipeline` 与结算视觉额度 | Kafka 消费者组容器（`worker-receipt`） |
+| `apps/worker-async` | Relay PG `outbox_events` 至 Kafka `outbox.events`，异步上下文压缩与 Webhook 投递 | 无状态中继容器（`worker-async`） |
+| `apps/cron` | 一次性初始化（`bootstrap`）与定时 CLI：`reminders-sweep`、`cleanup-expired`、`cleanup-orphan-objects` | 一次性 `bootstrap` 服务 / `cron` profile（Redis 锁防重入） |
+| `apps/web` + Nginx | 响应式 SPA/PWA、负载均衡、SSE 禁用缓冲（`proxy_buffering off`）与 `/s3/` 同域反代 | 静态 Nginx 容器（`nginx`） |
 
 底层基础设施：**PostgreSQL 16（`pgvector` + `FORCE RLS`）** · **Redis 7（锁/限流/幂等/PubSub/Run缓冲）** · **Kafka 3.9（KRaft 无 Zookeeper）** · **MinIO（S3 兼容对象存储）**。
 
@@ -100,16 +100,11 @@ pnpm test:e2e:web
 # AGENTMEAL_E2E_BASE_URL=http://127.0.0.1:8080 pnpm test:e2e:web
 ```
 
-### 方式三：Kubernetes Kustomize + HPA 部署
+### 定时巡检与清理任务（Cron Profile）
 
 ```bash
-# 校验本地与生产 Kustomize 清单渲染
-kubectl kustomize k8s/overlays/local
-kubectl kustomize k8s/overlays/prod
-
-# 部署至本地 kind / k3d / Docker Desktop Kubernetes 集群
-kubectl apply -k k8s/overlays/local
-kubectl get pods,svc,ingress,cronjob,hpa
+# 手动触发或由宿主机 cron / systemd timer 定时执行全量巡检（临期提醒、过期清理、孤儿对象回收）
+docker compose --profile cron run --rm cron
 ```
 
 <details>
@@ -146,7 +141,7 @@ kubectl get pods,svc,ingress,cronjob,hpa
 
 ## 文档
 
-[基线 (1.0.0)](docs/spec/00-baseline.md) · [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [安全](docs/spec/03-security.md) · [交付与验收](docs/spec/04-delivery.md) · [Agent 与上下文](docs/spec/05-agent-context.md) · [Webhook 推送](docs/spec/06-webhook-reminders.md) · [VLM 小票识别](docs/spec/07-vlm-receipt-intake.md) · [数据库结构](docs/spec/08-database-schema.md) · [术语表](docs/spec/glossary.md) · [ADR](docs/adr/README.md) · [实施计划](docs/plans/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
+[基线 (1.0.8)](docs/spec/00-baseline.md) · [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [安全](docs/spec/03-security.md) · [交付与验收](docs/spec/04-delivery.md) · [Agent 与上下文](docs/spec/05-agent-context.md) · [Webhook 推送](docs/spec/06-webhook-reminders.md) · [VLM 小票识别](docs/spec/07-vlm-receipt-intake.md) · [数据库结构](docs/spec/08-database-schema.md) · [术语表](docs/spec/glossary.md) · [ADR](docs/adr/README.md) · [实施计划](docs/plans/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
 
 ## 许可证
 

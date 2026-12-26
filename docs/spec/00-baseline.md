@@ -1,8 +1,8 @@
 # 00. 基线（Baseline）
 
-- 基线版本：1.0.7
-- 状态：已冻结（Frozen）。已于 2026-12-25 经维护者演进至 1.0.7（在 1.0.6 基础上接受 ADR 0048，引入 Redis 活跃会话读缓存与即时失效机制，并将历史 ADR 0013 标记为 `Superseded by 0034`）；任何对已冻结决策或默认铁律的修改，必须先新增 ADR 并递增基线版本号。
-- 日期：2026-12-25
+- 基线版本：1.0.8
+- 状态：已冻结（Frozen）。已于 2026-12-26 经维护者演进至 1.0.8（在 1.0.7 基础上接受 ADR 0049，统一采用 Docker Compose 多服务交付并移除 Kubernetes / Kustomize / HPA 清单，ADR 0040 改为 `Superseded by 0049`）；任何对已冻结决策或默认铁律的修改，必须先新增 ADR 并递增基线版本号。
+- 日期：2026-12-26
 
 ## 什么是基线
 
@@ -29,9 +29,9 @@
 
 在没有新 ADR 推翻之前，以下默认约束始终成立：
 
-1. **运行形态与分布式基础设施边界：** 全面采用 **云原生无状态多副本分布式架构**，拆解为无状态 `apps/server`（Core API）、独立异步 Worker 群组（`apps/worker-agent`、`apps/worker-receipt`、`apps/worker-async`）、独立无状态 `apps/llm-gateway` 与 K8s `CronJob`，经 Nginx/Ingress 对外提供 HTTPS 与 SSE 服务；主库采用 PostgreSQL（`FORCE RLS` + 双角色隔离 + 复合外键 + 预装 `pgvector`/FTS），凭证原图采用 MinIO 对象存储与同域反代预签名直传，异步事件总线与任务队列采用 Kafka（KRaft），分布式锁/限流/幂等与实时通知采用 Redis（见 [ADR 0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)–[0040](../adr/0040-adopt-kustomize-hpa-and-stdout-json-logging.md) 与 [03-security.md](03-security.md)）。
+1. **运行形态与分布式基础设施边界：** 全面采用 **云原生无状态多副本分布式架构**，拆解为无状态 `apps/server`（Core API）、独立异步 Worker 群组（`apps/worker-agent`、`apps/worker-receipt`、`apps/worker-async`）、独立无状态 `apps/llm-gateway` 与独立 `apps/cron` 定时/初始化 CLI，经 Nginx 反向代理对外提供 HTTPS 与 SSE 服务；主库采用 PostgreSQL（`FORCE RLS` + 双角色隔离 + 复合外键 + 预装 `pgvector`/FTS），凭证原图采用 MinIO 对象存储与同域反代预签名直传，异步事件总线与任务队列采用 Kafka（KRaft），分布式锁/限流/幂等/会话缓存与实时通知采用 Redis（见 [ADR 0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)–[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[ADR 0049](../adr/0049-standardize-docker-compose-delivery-and-drop-kubernetes.md) 与 [03-security.md](03-security.md)）。
 2. **安全失败与人工确认门禁：** 外部 VLM / LLM 输出一律视为不可信数据，必须经过严格 Schema 校验；小票/截图识别结果先落为「入库草稿（`IntakeDraft`）」，Agent 发起的库存增补/盘点/扣减、餐食记录、单事务采纳（`meal_adopt`）、采购清单加购（`shopping_list_add`）与画像修改先落为「待确认动作（`PendingAction`）」，未经用户显式确认绝不静默写入正式状态（见 [ADR 0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[ADR 0004](../adr/0004-four-layer-context-and-tool-gate.md)、[ADR 0015](../adr/0015-gate-conversational-inventory-mutations-via-pending-actions.md)、[ADR 0016](../adr/0016-adopt-atomic-meal-adopt-composite-action.md) 与 [ADR 0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)）。
-3. **技术栈、交付与测试策略：** 采用 TypeScript 全栈 Monorepo（Node.js >= 22 LTS、pnpm workspace、严格类型模式 `strict: true`），前后端共享 `packages/protocol` 契约与 Zod Schema；以多服务 Docker 与 Kubernetes Kustomize（+ CPU/Memory HPA）作为标准交付形态；移除 `packages/fakes`，采用零依赖纯函数单测加 Docker 真实基础设施集成/多副本 E2E 测试体系（见 [ADR 0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[ADR 0040](../adr/0040-adopt-kustomize-hpa-and-stdout-json-logging.md) 与 [ADR 0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)）。
+3. **技术栈、交付与测试策略：** 采用 TypeScript 全栈 Monorepo（Node.js >= 22 LTS、pnpm workspace、严格类型模式 `strict: true`），前后端共享 `packages/protocol` 契约与 Zod Schema；以多目标 Docker 镜像与 `docker-compose.yml` 多服务编排作为标准交付形态；移除 `packages/fakes`，采用零依赖纯函数单测加 Docker 真实基础设施集成/多副本 E2E 测试体系（见 [ADR 0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[ADR 0041](../adr/0041-remove-fakes-and-test-against-real-containers.md) 与 [ADR 0049](../adr/0049-standardize-docker-compose-delivery-and-drop-kubernetes.md)）。
 4. **核心架构边界：** `packages/core` 核心领域层与上下文管理引擎全面采用异步端口（`Promise<T>`），不依赖任何 Web UI、HTTP 框架、数据库/队列/对象存储驱动（`pg`、`ioredis`、Kafka/S3 SDK）或特定厂商模型 SDK；Agent Loop 运行在 `apps/worker-agent`（基于 Pi SDK），所有上游模型调用统一收口至独立 `apps/llm-gateway` 并以账号额度（Token 积分）账本治理（见 [ADR 0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[ADR 0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[ADR 0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md) 与 [ADR 0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)）。
 5. **上下文驱动而非纯问答：** Agent 必须通过四层上下文管理（静态红线、持久化记忆摘要、当餐工作记忆、滑动窗口 + 滚动压缩 + 按需 Tool 取数）运作，严禁将全量数据库内容硬塞入 Prompt（见 [05-agent-context.md](05-agent-context.md)）。
 6. **文档与协作约定：** 遵循 [ADR 0001](../adr/0001-record-architecture-decisions.md) 与 [AGENTS.md](../../AGENTS.md)，核心契约、规范、测试与代码在同一次提交中同步演进。
@@ -67,3 +67,4 @@
 | 1.0.5 | 2026-12-25 | 按领域拆分 `apps/server` 单体路由并移除 Webhook 进程内缓存与 Pub/Sub 失效链路 | 接受 0046 |
 | 1.0.6 | 2026-12-25 | 容器服务默认监听 `0.0.0.0` 并移除 `docker-compose.yml` 的 `cloudflared` 侧车 | 接受 0047 |
 | 1.0.7 | 2026-12-25 | 引入 Redis 活跃会话读缓存（即时失效）并理顺历史 ADR 0013 状态 | 接受 0048；0013 改为 `Superseded by 0034` |
+| 1.0.8 | 2026-12-26 | 统一采用 Docker Compose 多服务交付并移除 Kubernetes / Kustomize / HPA 清单 | 接受 0049；0040 改为 `Superseded by 0049` |
