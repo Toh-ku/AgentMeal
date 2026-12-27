@@ -15,6 +15,84 @@ export const LOCATION_LABELS: Record<StorageLocation, string> = {
   pantry: "常温/干货",
 };
 
+const CATEGORY_LABELS: Record<string, string> = {
+  vegetable: "蔬菜",
+  vegetables: "蔬菜",
+  fruit: "水果",
+  fruits: "水果",
+  produce: "蔬果",
+  meat: "肉禽",
+  poultry: "禽肉",
+  seafood: "水产",
+  egg: "蛋类",
+  eggs: "蛋类",
+  dairy: "乳制品",
+  protein: "肉蛋",
+  tofu: "豆制品",
+  soy: "豆制品",
+  grain: "主食",
+  grains: "主食",
+  staple: "主食",
+  bakery: "烘焙",
+  condiment: "调味",
+  seasoning: "调味",
+  sauce: "酱料",
+  oil: "粮油",
+  drink: "饮品",
+  beverage: "饮品",
+  snack: "零食",
+  frozen: "速冻",
+  mushroom: "菌菇",
+  nut: "坚果",
+  other: "其他",
+};
+
+export function getCategoryLabel(category: string | null | undefined): string {
+  if (!category) return "其他";
+  const trimmed = category.trim();
+  if (!trimmed) return "其他";
+  return CATEGORY_LABELS[trimmed.toLowerCase()] ?? trimmed;
+}
+
+/**
+ * 按单位返回符合日常直觉的快速扣减步长（例如 500g 减 50g、950ml 减 100ml、10个 减 1）。
+ */
+export function getSmartDecrementStep(
+  unit: string,
+  currentQty: number,
+): { step: number; label: string } {
+  const normalized = unit.trim().toLowerCase();
+  let step = 1;
+  let showUnit = false;
+
+  if (normalized === "ml" || normalized === "毫升") {
+    step = currentQty >= 200 ? 100 : 50;
+    showUnit = true;
+  } else if (normalized === "g" || normalized === "克") {
+    step = currentQty >= 400 ? 100 : 50;
+    showUnit = true;
+  } else if (
+    normalized === "kg" ||
+    normalized === "千克" ||
+    normalized === "公斤" ||
+    normalized === "l" ||
+    normalized === "升"
+  ) {
+    step = 0.5;
+    showUnit = true;
+  } else if (normalized === "斤") {
+    step = 0.5;
+    showUnit = true;
+  }
+
+  const clamped = Math.min(step, currentQty);
+  const formattedStep = Number(clamped.toFixed(2));
+  const label = showUnit
+    ? `-${formattedStep} ${unit.trim()}`
+    : `-${formattedStep}`;
+  return { step: formattedStep, label };
+}
+
 export const STATUS_LABELS: Record<InventoryStatus, string> = {
   active: "充足",
   low: "偏少",
