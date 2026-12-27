@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, X } from "lucide-react";
 import type {
   CreateInventoryItemInput,
@@ -33,6 +33,8 @@ const CATEGORIES = [
   { value: "other", label: "其他" },
 ];
 
+const QUICK_UNITS = ["个", "g", "盒", "袋", "瓶", "把", "份"] as const;
+
 export function ManualInventoryModal({
   initialItem,
   onClose,
@@ -59,6 +61,16 @@ export function ManualInventoryModal({
   const [notes, setNotes] = useState(initialItem?.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !saving) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, saving]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -112,112 +124,191 @@ export function ManualInventoryModal({
   }
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal-panel md:max-w-md">
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manual-inventory-title"
+        className="modal-panel md:max-w-lg"
+      >
         <div className="modal-handle" />
         <div className="modal-header">
-          <h3 className="text-[15px] font-semibold text-ink">
-            {isEdit ? "编辑食材" : "手动新增食材"}
-          </h3>
+          <div>
+            <h3
+              id="manual-inventory-title"
+              className="text-[15px] font-semibold text-ink"
+            >
+              {isEdit ? "编辑食材" : "手动新增食材"}
+            </h3>
+            <p className="mt-0.5 text-xs text-ink-3">
+              填写名称、数量与存储位置，保质期用于自动临期提醒。
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭弹窗"
-            className="btn btn-ghost btn-icon -mt-1 -mr-1.5"
+            className="icon-btn -mt-1 -mr-1.5"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
-          <div className="modal-body space-y-4">
-            <div>
-              <label className="label">食材名称 *</label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="例如：西红柿、鸡胸肉、鲜牛奶"
-                className="input"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="modal-body space-y-5">
+            {/* Group 1: Basic Info */}
+            <fieldset className="space-y-3.5">
+              <legend className="text-[11px] font-semibold tracking-wider text-ink-3 uppercase">
+                基本信息
+              </legend>
               <div>
-                <label className="label">数量 *</label>
+                <label htmlFor="manual-item-name" className="label">
+                  食材名称 *
+                </label>
                 <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  required
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  className="input tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="label">单位 *</label>
-                <input
+                  id="manual-item-name"
                   type="text"
                   required
-                  value={unit}
-                  onChange={(e) => setUnit(e.target.value)}
-                  placeholder="个 / g / 盒 / 把"
+                  autoFocus={!isEdit}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="例如：西红柿、鸡胸肉、鲜牛奶"
                   className="input"
                 />
               </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="manual-item-qty" className="label">
+                    数量 *
+                  </label>
+                  <input
+                    id="manual-item-qty"
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
+                    className="input tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="manual-item-unit" className="label">
+                    单位 *
+                  </label>
+                  <input
+                    id="manual-item-unit"
+                    type="text"
+                    required
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value)}
+                    placeholder="个 / g / 盒 / 把"
+                    className="input"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-0.5 text-[11px] text-ink-3">常用单位</span>
+                {QUICK_UNITS.map((u) => {
+                  const active = unit.trim() === u;
+                  return (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => setUnit(u)}
+                      className={`h-7 cursor-pointer rounded-full px-2.5 text-xs transition-colors ${
+                        active
+                          ? "bg-ink font-medium text-on-ink"
+                          : "bg-muted text-ink-2 hover:bg-hover hover:text-ink"
+                      }`}
+                    >
+                      {u}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <div className="divider" />
+
+            {/* Group 2: Storage & Shelf life */}
+            <fieldset className="space-y-3.5">
+              <legend className="text-[11px] font-semibold tracking-wider text-ink-3 uppercase">
+                存储与保质期
+              </legend>
+
               <div>
-                <label className="label">存储位置</label>
-                <select
-                  value={location}
-                  onChange={(e) =>
-                    setLocation(e.target.value as StorageLocation)
-                  }
-                  className="input"
+                <span className="label">存储位置</span>
+                <div
+                  role="group"
+                  aria-label="存储位置"
+                  className="segmented grid w-full grid-cols-3"
                 >
                   {(Object.keys(LOCATION_LABELS) as StorageLocation[]).map(
                     (loc) => (
-                      <option key={loc} value={loc}>
+                      <button
+                        key={loc}
+                        type="button"
+                        aria-pressed={location === loc}
+                        onClick={() => setLocation(loc)}
+                        className="segmented-item w-full"
+                      >
                         {LOCATION_LABELS[loc]}
-                      </option>
+                      </button>
                     ),
                   )}
-                </select>
+                </div>
               </div>
-              <div>
-                <label className="label">分类</label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="input"
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="label">保质期至（可选）</label>
-                <input
-                  type="date"
-                  value={expiresDate}
-                  onChange={(e) => setExpiresDate(e.target.value)}
-                  className="input"
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="manual-item-category" className="label">
+                    分类
+                  </label>
+                  <select
+                    id="manual-item-category"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="input"
+                  >
+                    {CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="manual-item-expires" className="label">
+                    保质期至（可选）
+                  </label>
+                  <input
+                    id="manual-item-expires"
+                    type="date"
+                    value={expiresDate}
+                    onChange={(e) => setExpiresDate(e.target.value)}
+                    className="input"
+                  />
+                </div>
               </div>
+
               {isEdit ? (
                 <div>
-                  <label className="label">状态</label>
+                  <label htmlFor="manual-item-status" className="label">
+                    库存状态
+                  </label>
                   <select
+                    id="manual-item-status"
                     value={status}
                     onChange={(e) =>
                       setStatus(e.target.value as InventoryStatus)
@@ -233,18 +324,22 @@ export function ManualInventoryModal({
                     )}
                   </select>
                 </div>
-              ) : (
-                <div />
-              )}
-            </div>
+              ) : null}
+            </fieldset>
 
+            <div className="divider" />
+
+            {/* Group 3: Notes */}
             <div>
-              <label className="label">备注（可选）</label>
+              <label htmlFor="manual-item-notes" className="label">
+                备注（可选）
+              </label>
               <input
+                id="manual-item-notes"
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="例如：已开封、优先吃"
+                placeholder="例如：已开封、优先吃、冷冻分装"
                 className="input"
               />
             </div>
@@ -261,15 +356,12 @@ export function ManualInventoryModal({
             <button
               type="button"
               onClick={onClose}
+              disabled={saving}
               className="btn btn-secondary"
             >
               取消
             </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="btn btn-primary"
-            >
+            <button type="submit" disabled={saving} className="btn btn-primary">
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               {isEdit ? "保存修改" : "确认添加"}
             </button>

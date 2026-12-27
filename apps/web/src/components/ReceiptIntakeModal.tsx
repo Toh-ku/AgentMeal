@@ -4,7 +4,9 @@ import {
   ArrowDown,
   ArrowUp,
   Camera,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   FileImage,
   Images,
@@ -87,6 +89,12 @@ interface CompressionSummary {
   anyCompressed: boolean;
 }
 
+const MODAL_STEPS = [
+  { id: 1, label: "上传图片" },
+  { id: 2, label: "识别进度" },
+  { id: 3, label: "核对入库" },
+] as const;
+
 let localImageSeq = 0;
 
 function resolveUploadContentType(
@@ -157,6 +165,7 @@ export function ReceiptIntakeModal({
   const [draft, setDraft] = useState<IntakeDraft | null>(null);
   const [purchasedDate, setPurchasedDate] = useState("");
   const [rows, setRows] = useState<EditableDraftRow[]>([]);
+  const [showNonFood, setShowNonFood] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const queuedRef = useRef<QueuedReceiptImage[]>([]);
@@ -182,6 +191,7 @@ export function ReceiptIntakeModal({
   function hydrateDraft(nextDraft: IntakeDraft) {
     setDraft(nextDraft);
     setPurchasedDate(toDateInputValue(nextDraft.purchasedAt));
+    setShowNonFood(false);
     setRows(
       nextDraft.items.map((item) => ({
         id: item.id,
@@ -289,8 +299,10 @@ export function ReceiptIntakeModal({
 
       // Step 4: Subscribe SSE progress stream
       let completedDraftId: string | null = jobRes.job.draftId ?? null;
-      let failedEvent: Extract<ReceiptJobProgressEvent, { type: "job_failed" }> | null =
-        null;
+      let failedEvent: Extract<
+        ReceiptJobProgressEvent,
+        { type: "job_failed" }
+      > | null = null;
 
       if (jobRes.status !== "succeeded" && jobRes.status !== "failed") {
         await api.streamReceiptJobProgress(
@@ -552,8 +564,13 @@ export function ReceiptIntakeModal({
     }
   }
 
+  const foodRows = rows.filter((r) => r.isFood);
+  const nonFoodRows = rows.filter((r) => !r.isFood);
   const selectedCount = rows.filter((r) => r.selected).length;
+  const selectedNonFoodCount = nonFoodRows.filter((r) => r.selected).length;
   const busy = preparing || uploading;
+  const currentStep = draft ? 3 : busy ? 2 : 1;
+
   const queueTotalOriginal = queuedImages.reduce(
     (sum, q) => sum + q.prepared.originalBytes,
     0,
@@ -565,74 +582,224 @@ export function ReceiptIntakeModal({
   const draftImageCount = draft?.receiptImageIds?.length ?? 1;
   const pipelineOverview = draft ? deriveReceiptPipelineOverview(draft) : null;
 
+  function renderDraftRow(row: EditableDraftRow) {
+    const hasAllergenWarning = Boolean(
+      row.allergenWarnings && row.allergenWarnings.length > 0,
+    );
+    const isRepairedItem = Boolean(
+      row.operatorNotes?.includes(REPAIRED_MALFORMED_ITEM_NOTE),
+    );
+    return (
+      <div
+        key={row.id}
+        className={`rounded-xl border p-3 transition-colors ${
+          row.selected
+            ? hasAllergenWarning
+              ? "border-danger-strong/40 bg-danger-soft/30"
+              : "border-line-strong bg-canvas"
+            : "border-line bg-subtle/80 opacity-75"
+        }`}
+      >
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <label className="flex min-w-0 cursor-pointer items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={row.selected}
+              onChange={(e) =>
+                updateRow(row.id, { selected: e.target.checked })
+              }
+              className="checkbox"
+            />
+            <span className="truncate text-ink-3">原文：{row.rawText}</span>
+          </label>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+            {!row.isFood ? <span className="badge">非食品</span> : null}
+            {isRepairedItem ? (
+              <span className="badge badge-warn">已局部修复</span>
+            ) : null}
+            {row.confidence < 0.7 ? (
+              <span className="badge badge-warn">需核对</span>
+            ) : null}
+          </div>
+        </div>
+
+        {hasAllergenWarning ? (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            <span
+              data-testid="draft-item-allergen-warning"
+              className="badge badge-danger h-auto py-0.5 whitespace-normal"
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+              过敏原预警：{row.allergenWarnings!.join("、")}
+            </span>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-12 gap-2">
+          <input
+            type="text"
+            value={row.name}
+            onChange={(e) => updateRow(row.id, { name: e.target.value })}
+            placeholder="食材名"
+            aria-label="食材名"
+            className="input col-span-12 h-10 px-3 text-base sm:col-span-4 md:h-8 md:px-2.5 md:text-xs"
+          />
+          <input
+            type="number"
+            step="any"
+            min="0.01"
+            value={row.quantity}
+            onChange={(e) => updateRow(row.id, { quantity: e.target.value })}
+            aria-label="数量"
+            className="input col-span-5 h-10 px-2.5 text-base tabular-nums sm:col-span-2 md:h-8 md:px-2 md:text-xs"
+          />
+          <input
+            type="text"
+            value={row.unit}
+            onChange={(e) => updateRow(row.id, { unit: e.target.value })}
+            placeholder="单位"
+            aria-label="单位"
+            className="input col-span-7 h-10 px-2.5 text-base sm:col-span-2 md:h-8 md:px-2 md:text-xs"
+          />
+          <select
+            value={row.location}
+            onChange={(e) =>
+              updateRow(row.id, {
+                location: e.target.value as StorageLocation,
+              })
+            }
+            aria-label="存储位置"
+            className="input col-span-6 h-10 px-2.5 text-base sm:col-span-2 md:h-8 md:px-2 md:text-xs"
+          >
+            {(Object.keys(LOCATION_LABELS) as StorageLocation[]).map((loc) => (
+              <option key={loc} value={loc}>
+                {LOCATION_LABELS[loc]}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={row.expiresDate}
+            onChange={(e) =>
+              updateRow(row.id, { expiresDate: e.target.value })
+            }
+            title="保质期"
+            aria-label="保质期"
+            className="input col-span-6 h-10 px-2.5 text-base sm:col-span-2 md:h-8 md:px-2 md:text-xs"
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="modal-backdrop">
-      <div className="modal-panel">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="receipt-modal-title"
+        className="modal-panel"
+      >
         <div className="modal-handle" />
+
         {/* Header */}
         <div className="modal-header">
           <div>
-            <h3 className="text-[15px] font-semibold text-ink">
+            <h3
+              id="receipt-modal-title"
+              className="text-[15px] font-semibold text-ink"
+            >
               小票 / 订单截图识别入库
             </h3>
             <p className="mt-0.5 text-xs text-ink-3">
-              识别结果仅作为待核对草稿，经你勾选微调并确认后才会写入库存。
+              先生成待核对草稿，确认后再写入库存。
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭弹窗"
-            className="btn btn-ghost btn-icon -mt-1 -mr-1.5"
+            className="icon-btn -mt-1 -mr-1.5"
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* 3-Step Indicator */}
+        <div className="border-b border-line bg-subtle/60 px-5 py-2.5">
+          <ol className="flex items-center gap-2 text-xs">
+            {MODAL_STEPS.map((step, idx) => {
+              const completed = currentStep > step.id;
+              const active = currentStep === step.id;
+              return (
+                <li
+                  key={step.id}
+                  className="flex min-w-0 items-center gap-1.5"
+                >
+                  <span
+                    className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums transition-colors ${
+                      completed
+                        ? "bg-ok-soft text-ok"
+                        : active
+                          ? "bg-ink text-on-ink"
+                          : "bg-muted text-ink-3"
+                    }`}
+                  >
+                    {completed ? <Check className="h-3 w-3" /> : step.id}
+                  </span>
+                  <span
+                    className={`truncate ${
+                      active
+                        ? "font-semibold text-ink"
+                        : completed
+                          ? "text-ink-2"
+                          : "text-ink-3"
+                    }`}
+                  >
+                    {step.label}
+                  </span>
+                  {idx < MODAL_STEPS.length - 1 ? (
+                    <ChevronRight className="mx-0.5 h-3.5 w-3.5 shrink-0 text-ink-3/60" />
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
         </div>
 
         {/* Body */}
         <div className="modal-body">
           {!draft ? (
             <div className="space-y-4">
-              {/* Source type toggle */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setSourceType("receipt_photo")}
-                  className={`flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors active:scale-[0.99] disabled:opacity-45 md:h-10 ${
-                    sourceType === "receipt_photo"
-                      ? "border-ink bg-subtle text-ink"
-                      : "border-line bg-canvas text-ink-2 hover:border-line-strong hover:text-ink"
-                  }`}
+              {/* Source type + mode bar */}
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div
+                  role="group"
+                  aria-label="图片来源"
+                  className="segmented grid w-full grid-cols-2 sm:inline-flex sm:w-auto"
                 >
-                  <Camera className="h-4 w-4" strokeWidth={1.75} />
-                  超市/菜场小票
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setSourceType("app_order_screenshot")}
-                  className={`flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors active:scale-[0.99] disabled:opacity-45 md:h-10 ${
-                    sourceType === "app_order_screenshot"
-                      ? "border-ink bg-subtle text-ink"
-                      : "border-line bg-canvas text-ink-2 hover:border-line-strong hover:text-ink"
-                  }`}
-                >
-                  <FileImage className="h-4 w-4" strokeWidth={1.75} />
-                  买菜 App 订单截图
-                </button>
-              </div>
-
-              {/* Single vs Multi-image mode switch */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-subtle/60 px-3.5 py-2 text-xs">
-                <div className="flex items-center gap-2 text-ink-2">
-                  <Images className="h-3.5 w-3.5 shrink-0 text-accent" />
-                  <span>
-                    {multiMode
-                      ? `多图合并模式：可连续拍或选最多 ${MAX_RECEIPT_IMAGES_PER_DRAFT} 张，自动合并去重`
-                      : "大图自动本地压缩提速；超长小票支持一次多选或切到多图合并"}
-                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={sourceType === "receipt_photo"}
+                    onClick={() => setSourceType("receipt_photo")}
+                    className="segmented-item"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    超市/菜场小票
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={sourceType === "app_order_screenshot"}
+                    onClick={() => setSourceType("app_order_screenshot")}
+                    className="segmented-item"
+                  >
+                    <FileImage className="h-3.5 w-3.5" />
+                    买菜 App 订单截图
+                  </button>
                 </div>
+
                 <button
                   type="button"
                   disabled={busy}
@@ -645,8 +812,9 @@ export function ReceiptIntakeModal({
                     }
                     setErrorMsg(null);
                   }}
-                  className="cursor-pointer font-medium whitespace-nowrap text-ink underline-offset-2 hover:underline disabled:opacity-45"
+                  className="inline-flex cursor-pointer items-center gap-1.5 self-start text-xs font-medium text-ink-2 transition-colors hover:text-ink disabled:opacity-45 sm:self-auto"
                 >
+                  <Images className="h-3.5 w-3.5 text-accent" />
                   {multiMode ? "切回单图直传" : "超长小票多图合并"}
                 </button>
               </div>
@@ -662,69 +830,67 @@ export function ReceiptIntakeModal({
               />
 
               {preparing ? (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-12 text-center">
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-subtle px-6 py-12 text-center">
                   <Loader2 className="h-6 w-6 animate-spin text-accent" />
                   <p className="mt-3 text-sm font-medium text-ink">
-                    正在本地优化图片清晰度与体积...
+                    正在本地压缩优化图片...
                   </p>
                   <p className="mt-1 text-xs text-ink-3">
-                    自动等比缩放超大原图，保留热敏小字清晰度
+                    自动等比缩放并保留热敏小字清晰度
                   </p>
                 </div>
               ) : uploading ? (
                 <div
                   data-testid="receipt-job-progress"
-                  className="space-y-4 rounded-xl border border-dashed border-line-strong bg-subtle px-5 py-6"
+                  className="space-y-4 rounded-2xl border border-line bg-subtle/70 p-5"
                 >
-                  <div className="flex flex-col items-center text-center">
-                    <Loader2 className="h-6 w-6 animate-spin text-accent" />
-                    <p className="mt-3 text-sm font-medium text-ink">
-                      {jobProgress?.phase === "presigning"
-                        ? "正在申请安全直传凭证..."
-                        : jobProgress?.phase === "uploading"
-                          ? `正在直传 ${lastUploadedFiles.length} 张小票图片...`
-                          : jobProgress?.phase === "submitting"
-                            ? "正在提交异步识别任务..."
-                            : jobProgress?.currentStage
-                              ? `正在执行${PIPELINE_STAGE_LABELS[jobProgress.currentStage]}阶段${jobProgress.currentOperator ? `（${jobProgress.currentOperator}）` : ""}...`
-                              : lastUploadedFiles.length > 1
-                                ? `正在联合识别并合并 ${lastUploadedFiles.length} 张图片...`
-                                : "正在排队并调用视觉模型解析小票..."}
-                    </p>
-                    <p className="mt-1 text-xs text-ink-3">
-                      {compressionSummary?.anyCompressed
-                        ? `已本地压缩：${formatBytesShort(compressionSummary.originalBytes)} → ${formatBytesShort(compressionSummary.finalBytes)} · `
-                        : ""}
-                      {lastUploadedFiles.length === 1
-                        ? `${lastUploadedFiles[0]?.name ?? ""} · `
-                        : ""}
-                      实时同步处理进度，完成后将自动打开待核对草稿
-                    </p>
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-ink">
+                        {jobProgress?.phase === "presigning"
+                          ? "正在准备上传凭证..."
+                          : jobProgress?.phase === "uploading"
+                            ? `正在上传 ${lastUploadedFiles.length} 张图片...`
+                            : jobProgress?.phase === "submitting"
+                              ? "正在提交识别任务..."
+                              : jobProgress?.currentStage
+                                ? `正在执行${PIPELINE_STAGE_LABELS[jobProgress.currentStage]}阶段${jobProgress.currentOperator ? `（${jobProgress.currentOperator}）` : ""}...`
+                                : lastUploadedFiles.length > 1
+                                  ? `正在联合识别 ${lastUploadedFiles.length} 张分段图片...`
+                                  : "正在调用视觉模型解析小票..."}
+                      </p>
+                      <p className="mt-0.5 text-xs text-ink-3">
+                        {compressionSummary?.anyCompressed
+                          ? `已压缩 ${formatBytesShort(compressionSummary.originalBytes)} → ${formatBytesShort(compressionSummary.finalBytes)} · `
+                          : ""}
+                        {lastUploadedFiles.length === 1 &&
+                        lastUploadedFiles[0]?.name
+                          ? `${lastUploadedFiles[0].name} · `
+                          : ""}
+                        完成后自动进入草稿核对
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-xs font-semibold text-ink tabular-nums">
+                      {jobProgress?.progressPercent ?? 10}%
+                    </span>
                   </div>
 
                   {/* Live pipeline progress bar */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-ink-2 tabular-nums">
-                      <span>
-                        {jobProgress?.currentStage
-                          ? `阶段：${PIPELINE_STAGE_LABELS[jobProgress.currentStage]}`
-                          : "准备处理"}
-                      </span>
-                      <span>{jobProgress?.progressPercent ?? 10}%</span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-accent transition-all duration-300"
-                        style={{
-                          width: `${jobProgress?.progressPercent ?? 10}%`,
-                        }}
-                      />
-                    </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-accent transition-all duration-300"
+                      style={{
+                        width: `${jobProgress?.progressPercent ?? 10}%`,
+                      }}
+                    />
                   </div>
 
                   {/* Live operator steps */}
                   {jobProgress && jobProgress.steps.length > 0 ? (
-                    <ul className="divide-y divide-line/80 rounded-lg border border-line bg-canvas">
+                    <ul className="divide-y divide-line rounded-xl border border-line bg-canvas">
                       {jobProgress.steps.map((step, idx) => (
                         <li
                           key={`${step.stage}-${step.operator}-${idx}`}
@@ -763,28 +929,28 @@ export function ReceiptIntakeModal({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-10 text-center transition-colors hover:border-ink-3 hover:bg-muted/60"
+                      className="flex w-full cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-subtle/60 px-6 py-10 text-center transition-colors hover:border-ink/40 hover:bg-muted/60"
                     >
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-canvas text-ink">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-canvas text-ink">
                         <Images className="h-5 w-5" strokeWidth={1.75} />
                       </div>
                       <p className="mt-3 text-sm font-medium text-ink">
-                        添加第 1 张分段小票或截图
+                        添加分段小票或长订单截图
                       </p>
                       <p className="mt-1 text-xs text-ink-3">
-                        支持一次多选或手机逐张续拍（最多 {MAX_RECEIPT_IMAGES_PER_DRAFT} 张，按实际视觉识别用量结算）
+                        最多 {MAX_RECEIPT_IMAGES_PER_DRAFT} 张 · 自动合并去重
                       </p>
                     </button>
                   ) : (
                     <>
-                      <div className="space-y-2">
+                      <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-canvas">
                         {queuedImages.map((item, idx) => (
                           <div
                             key={item.localId}
                             data-testid={`queued-receipt-image-${idx}`}
-                            className="flex items-center gap-3 rounded-xl border border-line bg-canvas p-2.5"
+                            className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-subtle/60"
                           >
-                            <div className="relative h-14 w-12 shrink-0 overflow-hidden rounded-lg border border-line bg-subtle">
+                            <div className="relative h-12 w-10 shrink-0 overflow-hidden rounded-lg border border-line bg-subtle">
                               {item.previewUrl ? (
                                 <img
                                   src={item.previewUrl}
@@ -796,7 +962,7 @@ export function ReceiptIntakeModal({
                                   <FileImage className="h-4 w-4" />
                                 </div>
                               )}
-                              <span className="absolute top-0.5 left-0.5 rounded bg-ink/80 px-1 text-[10px] font-semibold text-white tabular-nums">
+                              <span className="absolute top-0.5 left-0.5 rounded bg-ink/85 px-1 text-[10px] font-semibold text-on-ink tabular-nums">
                                 {idx + 1}
                               </span>
                             </div>
@@ -828,13 +994,13 @@ export function ReceiptIntakeModal({
                               </div>
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-1">
+                            <div className="flex shrink-0 items-center gap-0.5">
                               <button
                                 type="button"
                                 disabled={idx === 0}
                                 aria-label={`上移第 ${idx + 1} 张`}
                                 onClick={() => moveQueuedImage(idx, -1)}
-                                className="btn btn-ghost btn-icon h-8 w-8 disabled:opacity-30"
+                                className="icon-btn icon-btn-sm"
                               >
                                 <ArrowUp className="h-3.5 w-3.5" />
                               </button>
@@ -843,7 +1009,7 @@ export function ReceiptIntakeModal({
                                 disabled={idx === queuedImages.length - 1}
                                 aria-label={`下移第 ${idx + 1} 张`}
                                 onClick={() => moveQueuedImage(idx, 1)}
-                                className="btn btn-ghost btn-icon h-8 w-8 disabled:opacity-30"
+                                className="icon-btn icon-btn-sm"
                               >
                                 <ArrowDown className="h-3.5 w-3.5" />
                               </button>
@@ -851,7 +1017,7 @@ export function ReceiptIntakeModal({
                                 type="button"
                                 aria-label={`移除第 ${idx + 1} 张`}
                                 onClick={() => removeQueuedImage(item.localId)}
-                                className="btn btn-ghost btn-icon h-8 w-8 text-ink-3 hover:text-danger-strong"
+                                className="icon-btn icon-btn-sm text-ink-3 hover:bg-danger-soft hover:text-danger-strong"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -860,11 +1026,12 @@ export function ReceiptIntakeModal({
                         ))}
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-subtle px-3.5 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-subtle px-3.5 py-2.5 text-xs">
                         <span className="text-ink-2 tabular-nums">
                           已选{" "}
                           <strong className="text-ink">
-                            {queuedImages.length} / {MAX_RECEIPT_IMAGES_PER_DRAFT}
+                            {queuedImages.length} /{" "}
+                            {MAX_RECEIPT_IMAGES_PER_DRAFT}
                           </strong>{" "}
                           张 · 预计上传{" "}
                           <strong className="text-ink">
@@ -876,7 +1043,8 @@ export function ReceiptIntakeModal({
                         </span>
 
                         <div className="flex items-center gap-2">
-                          {queuedImages.length < MAX_RECEIPT_IMAGES_PER_DRAFT ? (
+                          {queuedImages.length <
+                          MAX_RECEIPT_IMAGES_PER_DRAFT ? (
                             <button
                               type="button"
                               onClick={() => fileInputRef.current?.click()}
@@ -903,16 +1071,17 @@ export function ReceiptIntakeModal({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-12 text-center transition-colors hover:border-ink-3 hover:bg-muted/60"
+                  className="flex w-full cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-subtle/60 px-6 py-12 text-center transition-colors hover:border-ink/40 hover:bg-muted/60"
                 >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-canvas text-ink">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-canvas text-ink">
                     <Upload className="h-5 w-5" strokeWidth={1.75} />
                   </div>
                   <p className="mt-3 text-sm font-medium text-ink">
-                    点击拍照或选择图片上传
+                    点击拍照或选择小票图片
                   </p>
                   <p className="mt-1 text-xs text-ink-3">
-                    支持 JPG / PNG / WebP（单张或一次多选最多 {MAX_RECEIPT_IMAGES_PER_DRAFT} 张合并，自动预压缩）
+                    JPG / PNG / WebP · 支持多选最多{" "}
+                    {MAX_RECEIPT_IMAGES_PER_DRAFT} 张，上传前自动优化体积
                   </p>
                 </button>
               )}
@@ -955,14 +1124,15 @@ export function ReceiptIntakeModal({
                 <div className="notice notice-warn text-xs">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
-                    检测到图片与历史草稿（{draft.duplicateOfDraftId}）内容一致，请核对是否已录入过，避免重复入库。
+                    检测到图片与历史草稿（{draft.duplicateOfDraftId}
+                    ）内容一致，请核对是否已录入过，避免重复入库。
                   </span>
                 </div>
               ) : null}
 
-              {/* Multi-image & compression summary */}
+              {/* Multi-image & compression summary badges */}
               {draftImageCount > 1 || compressionSummary?.anyCompressed ? (
-                <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   {draftImageCount > 1 ? (
                     <span className="badge badge-info">
                       <Images className="h-3 w-3" />
@@ -979,11 +1149,35 @@ export function ReceiptIntakeModal({
                 </div>
               ) : null}
 
-              {/* Pipeline summary bar */}
+              {/* Purchase date + summary bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-subtle px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs">
+                  <label
+                    htmlFor="draft-purchased-date"
+                    className="font-medium text-ink-2"
+                  >
+                    购买日期
+                  </label>
+                  <input
+                    id="draft-purchased-date"
+                    type="date"
+                    value={purchasedDate}
+                    onChange={(e) => setPurchasedDate(e.target.value)}
+                    className="input h-8 w-auto px-2.5 text-xs"
+                  />
+                </div>
+                <span className="text-xs text-ink-2 tabular-nums">
+                  共识别 <strong className="text-ink">{rows.length}</strong>{" "}
+                  条 · 已选{" "}
+                  <strong className="text-accent">{selectedCount}</strong> 项
+                </span>
+              </div>
+
+              {/* Pipeline summary bar (compact & collapsible) */}
               {pipelineOverview ? (
                 <div
                   data-testid="receipt-pipeline-summary"
-                  className="rounded-lg border border-line bg-subtle/70 px-3.5 py-2.5 text-xs"
+                  className="rounded-xl bg-subtle/70 px-3.5 py-2.5 text-xs"
                 >
                   {pipelineOverview.hasAnyBadge ? (
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1000,7 +1194,8 @@ export function ReceiptIntakeModal({
                           data-testid="pipeline-badge-non-food-filtered"
                           className="badge"
                         >
-                          自动过滤 {pipelineOverview.nonFoodFilteredCount} 条非食品
+                          自动过滤 {pipelineOverview.nonFoodFilteredCount}{" "}
+                          条非食品
                         </span>
                       ) : null}
                       {pipelineOverview.mergedOverlapCount > 0 ? (
@@ -1008,7 +1203,8 @@ export function ReceiptIntakeModal({
                           data-testid="pipeline-badge-merged"
                           className="badge badge-info"
                         >
-                          自动合并 {pipelineOverview.mergedOverlapCount} 条重叠项
+                          自动合并 {pipelineOverview.mergedOverlapCount}{" "}
+                          条重叠项
                         </span>
                       ) : null}
                       {pipelineOverview.repairedItemCount > 0 ? (
@@ -1050,7 +1246,9 @@ export function ReceiptIntakeModal({
 
                       <div className="mt-2 space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-3 tabular-nums">
-                          <span>版本 {draft.pipelineSummary.pipelineVersion}</span>
+                          <span>
+                            版本 {draft.pipelineSummary.pipelineVersion}
+                          </span>
                           <span>
                             图片 {draft.pipelineSummary.inputImageCount} →{" "}
                             {draft.pipelineSummary.dedupedImageCount}
@@ -1061,7 +1259,7 @@ export function ReceiptIntakeModal({
                         </div>
 
                         {pipelineOverview.operators.length > 0 ? (
-                          <ul className="divide-y divide-line/80 rounded-lg border border-line bg-canvas">
+                          <ul className="divide-y divide-line rounded-lg border border-line bg-canvas">
                             {pipelineOverview.operators.map((op, idx) => (
                               <li
                                 key={`${op.stage}-${op.name}-${idx}`}
@@ -1099,152 +1297,59 @@ export function ReceiptIntakeModal({
                 </div>
               ) : null}
 
-              {/* Purchase date + summary */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-subtle px-3.5 py-2.5">
-                <div className="flex items-center gap-2 text-xs">
-                  <label className="font-medium text-ink-2">购买日期：</label>
-                  <input
-                    type="date"
-                    value={purchasedDate}
-                    onChange={(e) => setPurchasedDate(e.target.value)}
-                    className="input h-7 w-auto px-2 text-xs"
-                  />
-                </div>
-                <span className="text-xs text-ink-2 tabular-nums">
-                  共识别 <strong className="text-ink">{rows.length}</strong>{" "}
-                  条，已勾选{" "}
-                  <strong className="text-accent">{selectedCount}</strong> 条
-                </span>
-              </div>
-
               {/* Editable rows */}
               {rows.length === 0 ? (
                 <div className="empty py-8 text-xs">
                   未在图片中识别出可用条目，请换一张更清晰的图片或转为手动录入。
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  {rows.map((row) => {
-                    const hasAllergenWarning = Boolean(
-                      row.allergenWarnings && row.allergenWarnings.length > 0,
-                    );
-                    const isRepairedItem = Boolean(
-                      row.operatorNotes?.includes(REPAIRED_MALFORMED_ITEM_NOTE),
-                    );
-                    return (
-                      <div
-                        key={row.id}
-                        className={`rounded-xl border p-3 transition-colors ${
-                          row.selected
-                            ? hasAllergenWarning
-                              ? "border-danger-strong/40 bg-danger-soft/20"
-                              : "border-line-strong bg-canvas"
-                            : "border-line bg-subtle opacity-70"
-                        }`}
+                <div className="space-y-3">
+                  {/* Food rows */}
+                  {foodRows.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {foodRows.map((row) => renderDraftRow(row))}
+                    </div>
+                  ) : null}
+
+                  {/* Collapsible Non-Food section */}
+                  {nonFoodRows.length > 0 ? (
+                    <div className="rounded-2xl bg-subtle/80 p-2.5">
+                      <button
+                        type="button"
+                        aria-expanded={showNonFood}
+                        onClick={() => setShowNonFood((prev) => !prev)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/70"
                       >
-                        <div className="mb-2.5 flex items-center justify-between gap-2">
-                          <label className="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-ink-2">
-                            <input
-                              type="checkbox"
-                              checked={row.selected}
-                              onChange={(e) =>
-                                updateRow(row.id, {
-                                  selected: e.target.checked,
-                                })
-                              }
-                              className="checkbox"
-                            />
-                            <span className="truncate text-ink-3">
-                              原文：{row.rawText}
+                        <div className="flex min-w-0 items-center gap-2">
+                          {showNonFood ? (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+                          )}
+                          <span className="font-medium text-ink-2">
+                            非食品（默认不入库）
+                          </span>
+                          <span className="badge tabular-nums">
+                            {nonFoodRows.length} 项
+                          </span>
+                          {selectedNonFoodCount > 0 ? (
+                            <span className="badge badge-accent tabular-nums">
+                              已选 {selectedNonFoodCount} 项
                             </span>
-                          </label>
-                          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                            {!row.isFood ? (
-                              <span className="badge">
-                                非食品（默认不入库）
-                              </span>
-                            ) : null}
-                            {isRepairedItem ? (
-                              <span className="badge badge-warn">已局部修复</span>
-                            ) : null}
-                            {row.confidence < 0.7 ? (
-                              <span className="badge badge-warn">需核对</span>
-                            ) : null}
-                          </div>
+                          ) : null}
                         </div>
+                        <span className="shrink-0 text-[11px] text-ink-3">
+                          {showNonFood ? "收起" : "展开查看"}
+                        </span>
+                      </button>
 
-                        {hasAllergenWarning ? (
-                          <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                            <span
-                              data-testid="draft-item-allergen-warning"
-                              className="badge badge-danger h-auto py-0.5 whitespace-normal"
-                            >
-                              <AlertTriangle className="h-3 w-3 shrink-0" />
-                              过敏原预警：{row.allergenWarnings!.join("、")}
-                            </span>
-                          </div>
-                        ) : null}
-
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                          <input
-                            type="text"
-                            value={row.name}
-                            onChange={(e) =>
-                              updateRow(row.id, { name: e.target.value })
-                            }
-                            placeholder="食材名"
-                            className="input col-span-2 h-10 px-3 text-base sm:col-span-2 md:h-8 md:px-2.5 md:text-xs"
-                          />
-                          <div className="col-span-2 flex gap-2 sm:col-span-1 sm:gap-1.5">
-                            <input
-                              type="number"
-                              step="any"
-                              min="0.01"
-                              value={row.quantity}
-                              onChange={(e) =>
-                                updateRow(row.id, { quantity: e.target.value })
-                              }
-                              className="input h-10 flex-1 px-2.5 text-base tabular-nums sm:w-16 sm:flex-none md:h-8 md:px-2 md:text-xs"
-                            />
-                            <input
-                              type="text"
-                              value={row.unit}
-                              onChange={(e) =>
-                                updateRow(row.id, { unit: e.target.value })
-                              }
-                              className="input h-10 w-24 px-2.5 text-base sm:w-14 md:h-8 md:px-2 md:text-xs"
-                            />
-                          </div>
-                          <select
-                            value={row.location}
-                            onChange={(e) =>
-                              updateRow(row.id, {
-                                location: e.target.value as StorageLocation,
-                              })
-                            }
-                            className="input h-10 px-2.5 text-base md:h-8 md:px-2 md:text-xs"
-                          >
-                            {(
-                              Object.keys(LOCATION_LABELS) as StorageLocation[]
-                            ).map((loc) => (
-                              <option key={loc} value={loc}>
-                                {LOCATION_LABELS[loc]}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="date"
-                            value={row.expiresDate}
-                            onChange={(e) =>
-                              updateRow(row.id, { expiresDate: e.target.value })
-                            }
-                            title="保质期"
-                            className="input h-10 px-2.5 text-base md:h-8 md:px-2 md:text-xs"
-                          />
+                      {showNonFood ? (
+                        <div className="mt-2.5 space-y-2">
+                          {nonFoodRows.map((row) => renderDraftRow(row))}
                         </div>
-                      </div>
-                    );
-                  })}
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               )}
 
@@ -1268,6 +1373,7 @@ export function ReceiptIntakeModal({
                 jobAbortRef.current?.abort();
                 setDraft(null);
                 setRows([]);
+                setShowNonFood(false);
                 setErrorMsg(null);
                 setInsufficientCredits(false);
                 setJobProgress(null);
