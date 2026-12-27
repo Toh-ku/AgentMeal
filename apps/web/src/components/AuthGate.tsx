@@ -1,12 +1,31 @@
 import { useState } from "react";
-import { AlertTriangle, ChefHat, Loader2, LogIn, UserPlus } from "lucide-react";
+import {
+  AlertTriangle,
+  ChefHat,
+  Eye,
+  EyeOff,
+  Loader2,
+  Monitor,
+  Moon,
+  Sun,
+} from "lucide-react";
 import type { AuthStatusView } from "@agent-meal/protocol";
 import { api } from "../lib/api";
+import { type ThemePreference, useThemePreference } from "../lib/theme";
 
 interface AuthGateProps {
   registrationEnabled: boolean;
   onAuthenticated: (status: AuthStatusView) => void;
 }
+
+const THEME_CYCLE: ReadonlyArray<{
+  value: ThemePreference;
+  label: string;
+}> = [
+  { value: "system", label: "跟随系统" },
+  { value: "light", label: "浅色模式" },
+  { value: "dark", label: "深色模式" },
+];
 
 export function AuthGate({
   registrationEnabled,
@@ -16,8 +35,19 @@ export function AuthGate({
   const effectiveMode = registrationEnabled ? mode : "login";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [themePref, setThemePref] = useThemePreference();
+
+  const currentThemeIndex = THEME_CYCLE.findIndex((t) => t.value === themePref);
+  const currentThemeMeta =
+    THEME_CYCLE[currentThemeIndex >= 0 ? currentThemeIndex : 0]!;
+
+  function handleCycleTheme() {
+    const next = THEME_CYCLE[(currentThemeIndex + 1) % THEME_CYCLE.length]!;
+    setThemePref(next.value);
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -46,21 +76,48 @@ export function AuthGate({
   }
 
   return (
-    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-canvas px-5 py-10">
-      <div className="w-full max-w-[360px]">
+    <div className="relative flex min-h-[100dvh] flex-col items-center justify-center bg-canvas px-5 py-12">
+      {/* Subtle top-right theme toggle */}
+      <div className="absolute top-4 right-4">
+        <button
+          type="button"
+          onClick={handleCycleTheme}
+          title={`切换主题（当前：${currentThemeMeta.label}）`}
+          aria-label={`切换主题（当前：${currentThemeMeta.label}）`}
+          className="icon-btn rounded-full bg-surface/80"
+        >
+          {themePref === "light" ? (
+            <Sun className="h-4 w-4" aria-hidden="true" />
+          ) : themePref === "dark" ? (
+            <Moon className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Monitor className="h-4 w-4" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+
+      <div className="w-full max-w-[360px] animate-fade-in">
+        {/* Brand header */}
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-5 flex h-11 w-11 items-center justify-center rounded-full bg-ink text-white">
-            <ChefHat className="h-5 w-5" strokeWidth={1.9} />
+          <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-on-ink">
+            <ChefHat
+              className="h-6 w-6"
+              strokeWidth={1.85}
+              aria-hidden="true"
+            />
           </div>
           <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-ink">
-            {effectiveMode === "register" ? "注册 AgentMeal 账号" : "登录 AgentMeal"}
+            {effectiveMode === "register"
+              ? "注册 AgentMeal 账号"
+              : "登录 AgentMeal"}
           </h1>
           <p className="mt-1.5 text-sm text-ink-2">
             拍小票管库存，聊两句定三餐
           </p>
         </div>
 
-        <div className="space-y-4">
+        {/* Clean borderless elevated surface */}
+        <div className="rounded-3xl bg-subtle p-6">
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div>
               <label htmlFor="auth-username" className="label">
@@ -74,8 +131,12 @@ export function AuthGate({
                 value={username}
                 disabled={submitting}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="3–32 位字母、数字或下划线"
-                className="input"
+                placeholder={
+                  effectiveMode === "register"
+                    ? "3–32 位字母、数字或下划线"
+                    : "输入用户名"
+                }
+                className="input input-on-subtle"
               />
             </div>
 
@@ -83,25 +144,44 @@ export function AuthGate({
               <label htmlFor="auth-password" className="label">
                 密码
               </label>
-              <input
-                id="auth-password"
-                type="password"
-                autoComplete={
-                  effectiveMode === "register"
-                    ? "new-password"
-                    : "current-password"
-                }
-                value={password}
-                disabled={submitting}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="至少 8 位字符"
-                className="input"
-              />
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={
+                    effectiveMode === "register"
+                      ? "new-password"
+                      : "current-password"
+                  }
+                  value={password}
+                  disabled={submitting}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    effectiveMode === "register" ? "至少 8 位字符" : "输入密码"
+                  }
+                  className="input input-on-subtle pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                  className="icon-btn icon-btn-sm absolute top-1/2 right-1.5 -translate-y-1/2 text-ink-3 hover:text-ink"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
 
             {errorMsg ? (
-              <div className="notice notice-danger">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div role="alert" className="notice notice-danger text-xs">
+                <AlertTriangle
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                  aria-hidden="true"
+                />
                 <span>{errorMsg}</span>
               </div>
             ) : null}
@@ -109,57 +189,49 @@ export function AuthGate({
             <button
               type="submit"
               disabled={submitting || !username.trim() || !password}
-              className="btn btn-primary btn-lg w-full"
+              className="btn btn-primary btn-lg mt-1 w-full"
             >
               {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : effectiveMode === "register" ? (
-                <UserPlus className="h-4 w-4" />
-              ) : (
-                <LogIn className="h-4 w-4" />
-              )}
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
               {effectiveMode === "register" ? "注册并进入" : "登录"}
             </button>
           </form>
 
           {registrationEnabled ? (
-            <div className="mt-5 flex items-center justify-center gap-1 border-t border-line pt-4">
-              <button
-                type="button"
-                aria-pressed={effectiveMode === "login"}
-                onClick={() => {
-                  setMode("login");
-                  setErrorMsg(null);
-                }}
-                className={`btn btn-ghost btn-sm ${
-                  effectiveMode === "login" ? "bg-muted text-ink" : ""
-                }`}
-              >
-                已有账号登录
-              </button>
-              <span className="text-ink-3" aria-hidden="true">
-                ·
-              </span>
-              <button
-                type="button"
-                aria-pressed={effectiveMode === "register"}
-                onClick={() => {
-                  setMode("register");
-                  setErrorMsg(null);
-                }}
-                className={`btn btn-ghost btn-sm ${
-                  effectiveMode === "register" ? "bg-muted text-ink" : ""
-                }`}
-              >
-                注册新账号
-              </button>
+            <div className="mt-5 flex items-center justify-center gap-1 pt-1 text-xs text-ink-2">
+              {effectiveMode === "login" ? (
+                <>
+                  <span>还没有账号？</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("register");
+                      setErrorMsg(null);
+                    }}
+                    className="cursor-pointer rounded-lg px-2 py-1 font-medium text-ink transition-colors hover:bg-hover"
+                  >
+                    注册新账号
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span>已有账号？</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("login");
+                      setErrorMsg(null);
+                    }}
+                    className="cursor-pointer rounded-lg px-2 py-1 font-medium text-ink transition-colors hover:bg-hover"
+                  >
+                    已有账号登录
+                  </button>
+                </>
+              )}
             </div>
           ) : null}
         </div>
-
-        <p className="mt-6 text-center text-xs text-ink-3">
-          AgentMeal · 智能食材管理与家庭饮食助手
-        </p>
       </div>
     </div>
   );

@@ -29,7 +29,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await page.getByLabel("密码").fill(E2E_ADMIN_PASSWORD);
       await page.getByRole("button", { name: "登录", exact: true }).click();
 
-      await expect(page.getByText("本地服务已连接")).toBeVisible();
+      await expect(page.getByTestId("app-shell")).toBeVisible();
       await expect(
         page.getByRole("button", { name: "管理后台", exact: true }),
       ).toBeVisible();
@@ -55,7 +55,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await page.getByLabel("密码").fill("AlicePass123!");
       await page.getByRole("button", { name: "注册并进入" }).click();
 
-      await expect(page.getByText("本地服务已连接")).toBeVisible();
+      await expect(page.getByTestId("app-shell")).toBeVisible();
       await expect(
         page.getByRole("button", { name: "管理后台", exact: true }),
       ).toBeHidden();
@@ -115,6 +115,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await expect(aliceRow).toContainText("可用额度：");
       await expect(aliceRow).not.toContainText("原图占用：0 B");
 
+      await aliceRow.getByRole("button", { name: "调额" }).click();
       await aliceRow.getByLabel("alice_e2e 调整额度").fill("500");
       await aliceRow.getByLabel("alice_e2e 调额原因").fill("E2E测试奖励");
       await aliceRow.getByRole("button", { name: "调整额度" }).click();
