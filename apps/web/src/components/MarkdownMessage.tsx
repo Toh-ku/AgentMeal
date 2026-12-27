@@ -33,23 +33,23 @@ const MARKDOWN_COMPONENTS: NonNullable<StreamdownProps["components"]> = {
     </h6>
   ),
   p: ({ children }) => (
-    <p className="my-2 text-[15.5px] leading-[1.7] text-ink first:mt-0 last:mb-0">
+    <p className="my-2.5 text-[15.5px] leading-[1.72] text-ink first:mt-0 last:mb-0">
       {children}
     </p>
   ),
   ul: ({ children }) => (
-    <ul className="my-2 list-disc space-y-1.5 pl-5 text-[15.5px] leading-[1.7] text-ink marker:text-ink-3 [&_ol]:my-1 [&_ul]:my-1">
+    <ul className="my-2.5 list-disc space-y-1.5 pl-5 text-[15.5px] leading-[1.72] text-ink marker:text-ink-3 [&_ol]:my-1 [&_ul]:my-1">
       {children}
     </ul>
   ),
   ol: ({ children }) => (
-    <ol className="my-2 list-decimal space-y-1.5 pl-5 text-[15.5px] leading-[1.7] text-ink marker:font-medium marker:text-ink-2 [&_ol]:my-1 [&_ul]:my-1">
+    <ol className="my-2.5 list-decimal space-y-1.5 pl-5 text-[15.5px] leading-[1.72] text-ink marker:font-medium marker:text-ink-2 [&_ol]:my-1 [&_ul]:my-1">
       {children}
     </ol>
   ),
   li: ({ children }) => <li className="pl-0.5">{children}</li>,
   blockquote: ({ children }) => (
-    <blockquote className="my-3 rounded-r-lg border-l-[3px] border-accent/45 bg-subtle/80 px-3.5 py-2 text-[14.5px] leading-[1.65] text-ink-2 [&>p]:my-1">
+    <blockquote className="my-3 rounded-r-xl border-l-[3px] border-accent/50 bg-subtle px-3.5 py-2.5 text-[14.5px] leading-[1.65] text-ink-2 [&>p]:my-1">
       {children}
     </blockquote>
   ),

@@ -12,7 +12,7 @@ test.describe("Web UI Browser E2E", () => {
     const server = await startWebE2eServer();
     try {
       await loginAsE2eAdmin(page, server.baseUrl);
-      await expect(page.getByText("本地服务已连接")).toBeVisible();
+      await expect(page.getByTestId("app-shell")).toBeVisible();
 
       // 1. Go to Inventory and upload a receipt image
       await page.getByRole("button", { name: "食材库存" }).click();
@@ -73,7 +73,7 @@ test.describe("Web UI Browser E2E", () => {
         .fill("就做番茄滑蛋吧，帮我扣减2个鸡蛋并记录晚餐");
       await page.getByRole("button", { name: "发送" }).click();
 
-      await expect(page.getByText("待确认写操作")).toBeVisible();
+      await expect(page.getByText("请确认以下更新")).toBeVisible();
       const approveButtons = page.getByRole("button", { name: "确认生效" });
       await expect(approveButtons.first()).toBeVisible();
 

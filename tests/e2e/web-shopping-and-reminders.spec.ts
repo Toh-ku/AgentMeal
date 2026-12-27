@@ -12,7 +12,7 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
     const server = await startWebE2eServer();
     try {
       await loginAsE2eAdmin(page, server.baseUrl);
-      await expect(page.getByText("本地服务已连接")).toBeVisible();
+      await expect(page.getByTestId("app-shell")).toBeVisible();
 
       // Wait deterministically for initial profile + conversations hydration & skip onboarding
       if (!process.env.AGENTMEAL_E2E_BASE_URL) {
@@ -38,7 +38,7 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
         timeout: 15_000,
       });
       await page.getByRole("button", { name: "确认生效" }).click();
-      await expect(page.getByText("已确认并同步至本地数据")).toBeVisible();
+      await expect(page.getByText("已更新")).toBeVisible();
 
       // 2. Navigate to Inventory -> switch to 待买清单 tab -> verify 2 pending items
       await page.getByRole("button", { name: "食材库存" }).first().click();

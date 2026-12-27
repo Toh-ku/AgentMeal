@@ -11,7 +11,7 @@ test.describe("Web UI Chat Persistence & Non-Blocking Navigation E2E (ADR 0031)"
     const server = await startWebE2eServer();
     try {
       await loginAsE2eAdmin(page, server.baseUrl);
-      await expect(page.getByText("本地服务已连接")).toBeVisible();
+      await expect(page.getByTestId("app-shell")).toBeVisible();
 
       await page.getByRole("button", { name: "跳过引导" }).click();
       await expect(page.getByText("今天想吃点什么？")).toBeVisible();

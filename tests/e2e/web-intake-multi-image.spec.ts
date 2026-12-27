@@ -8,7 +8,7 @@ test.describe("Web UI Client Pre-Compression & Multi-Image Receipt Merge E2E (AD
     const server = await startWebE2eServer();
     try {
       await loginAsE2eAdmin(page, server.baseUrl);
-      await expect(page.getByText("本地服务已连接")).toBeVisible();
+      await expect(page.getByTestId("app-shell")).toBeVisible();
 
       // Generate two real oversized PNG buffers inside the browser so createImageBitmap/canvas truly runs
       const [part1Base64, part2Base64] = await page.evaluate(async () => {

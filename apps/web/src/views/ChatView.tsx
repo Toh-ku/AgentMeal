@@ -1,32 +1,42 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  ArrowDown,
   ArrowUp,
   ArrowUpRight,
   Bot,
   Camera,
   Check,
+  CheckCircle2,
   ChefHat,
   ChevronDown,
   Clock,
+  Copy,
+  Flame,
   Loader2,
+  MoreHorizontal,
+  PanelLeft,
+  PanelLeftOpen,
   Pencil,
-  Plus,
+  Sparkles,
   Square,
   SquarePen,
   Trash2,
+  UtensilsCrossed,
+  WifiOff,
   X,
 } from "lucide-react";
 import type {
   Conversation,
+  InventoryItem,
   PatchWorkingContextInput,
   UpdateUserProfileInput,
   UserProfile,
 } from "@agent-meal/protocol";
 import { useChatRunStore } from "../lib/chat-run-store";
-import { formatTimeShort } from "../lib/format";
+import { formatTimeShort, partitionExpiringItems } from "../lib/format";
 import { MarkdownMessage } from "../components/MarkdownMessage";
 import { ToolActivityBar } from "../components/ToolActivityBar";
 import {
@@ -35,13 +45,19 @@ import {
 } from "../components/OnboardingGuide";
 import { WorkingContextBar } from "../components/WorkingContextBar";
 import { PendingActionCard } from "../components/PendingActionCard";
+import { ReceiptIntakeModal } from "../components/ReceiptIntakeModal";
 
 interface ChatViewProps {
   apiKeyConfigured: boolean;
   userProfile?: UserProfile | null;
+  inventoryItems?: InventoryItem[];
   username?: string;
   isAdmin?: boolean;
+  serverOnline?: boolean | null;
   forceShowOnboarding?: boolean;
+  sidebarCollapsed?: boolean;
+  onExpandSidebar?: () => void;
+  onOpenMobileDrawer?: () => void;
   onCompleteOnboarding?: (
     patch: UpdateUserProfileInput,
     action: OnboardingFinishAction,
@@ -49,26 +65,35 @@ interface ChatViewProps {
   onSkipOnboarding?: () => Promise<void>;
   onGoToSettings: () => void;
   onGoToInventory?: () => void;
+  onDataMutated?: () => void;
 }
 
-const STARTER_PROMPTS = [
-  "今晚 2 人吃什么？20 分钟内搞定，优先消耗临期食材。",
-  "帮我看看冰箱里有哪些食材快过期了，推荐两道清淡快手菜。",
-  "刚才做了番茄炒蛋，用了 2 个番茄和 3 个鸡蛋，帮我记录并扣减库存。",
-];
+interface StarterCard {
+  id: string;
+  tag: string;
+  icon: typeof Clock;
+  text: string;
+  action: "send" | "receipt";
+}
 
 const NEW_DRAFT_KEY = "__new__";
 
 export function ChatView({
   apiKeyConfigured,
   userProfile,
+  inventoryItems = [],
   username,
   isAdmin = false,
+  serverOnline = true,
   forceShowOnboarding = false,
+  sidebarCollapsed = false,
+  onExpandSidebar,
+  onOpenMobileDrawer,
   onCompleteOnboarding,
   onSkipOnboarding,
   onGoToSettings,
   onGoToInventory,
+  onDataMutated,
 }: ChatViewProps) {
   const {
     conversations,
@@ -103,12 +128,20 @@ export function ChatView({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [rowActionsId, setRowActionsId] = useState<string | null>(null);
   const [mutatingConvId, setMutatingConvId] = useState<string | null>(null);
   const [approvingAll, setApprovingAll] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [showJumpBottom, setShowJumpBottom] = useState(false);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [receiptToast, setReceiptToast] = useState<string | null>(null);
 
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const isStickyBottomRef = useRef(true);
   const sessionMenuRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     void initIfNeeded();
@@ -131,18 +164,169 @@ export function ChatView({
   const errorBanner =
     localError ?? (activeId ? errorById[activeId] : null) ?? globalError;
 
+  // 根据真实冰箱库存动态生成欢迎页建议
+  const { activeFridgeItems, expiringSpotlight, starterCards } = useMemo(() => {
+    const active = inventoryItems.filter(
+      (i) => i.status !== "consumed" && i.status !== "discarded",
+    );
+    const { expired, expiringSoon } = partitionExpiringItems(active);
+    const urgent = [...expired, ...expiringSoon];
+    const servings = userProfile?.defaultServings ?? 2;
+    const prep = userProfile?.defaultMaxPrepMinutes ?? 20;
+
+    if (urgent.length > 0) {
+      const topNames = urgent
+        .slice(0, 3)
+        .map((i) => i.name)
+        .join("、");
+      const suffix = urgent.length > 3 ? ` 等 ${urgent.length} 样` : "";
+      const cards: StarterCard[] = [
+        {
+          id: "expiring",
+          tag: "优先清临期",
+          icon: Flame,
+          text: `冰箱里的 ${topNames}${suffix} 快到期了，帮我安排一顿 ${prep} 分钟快手菜。`,
+          action: "send",
+        },
+        {
+          id: "quick-meal",
+          tag: `${prep} 分钟快手`,
+          icon: Clock,
+          text: `结合现有食材，今晚 ${servings} 人份 ${prep} 分钟内推荐吃什么？`,
+          action: "send",
+        },
+        {
+          id: "log-meal",
+          tag: "餐后记一笔",
+          icon: UtensilsCrossed,
+          text: `刚做好饭了，帮我记录这顿餐食并顺手扣减冰箱库存。`,
+          action: "send",
+        },
+      ];
+      return {
+        activeFridgeItems: active,
+        expiringSpotlight: {
+          count: urgent.length,
+          names: topNames,
+          hasExpired: expired.length > 0,
+        },
+        starterCards: cards,
+      };
+    }
+
+    if (active.length > 0) {
+      const sample = active
+        .slice(0, 2)
+        .map((i) => i.name)
+        .join("、");
+      const cards: StarterCard[] = [
+        {
+          id: "quick-meal",
+          tag: `${prep} 分钟快手`,
+          icon: Clock,
+          text: `冰箱里有 ${sample} 等食材，今晚 ${servings} 人 ${prep} 分钟内推荐吃什么？`,
+          action: "send",
+        },
+        {
+          id: "light-dinner",
+          tag: "换换口味",
+          icon: Sparkles,
+          text: "结合最近吃过的菜，推荐两道清淡不重样的家常菜。",
+          action: "send",
+        },
+        {
+          id: "log-meal",
+          tag: "餐后记一笔",
+          icon: UtensilsCrossed,
+          text: "刚才做了顿晚饭，帮我记录餐史并核对一下冰箱库存。",
+          action: "send",
+        },
+      ];
+      return {
+        activeFridgeItems: active,
+        expiringSpotlight: null,
+        starterCards: cards,
+      };
+    }
+
+    const cards: StarterCard[] = [
+      {
+        id: "receipt-first",
+        tag: "先录冰箱",
+        icon: Camera,
+        text: "拍张买菜小票或订单截图，30 秒把冰箱库存建起来。",
+        action: "receipt",
+      },
+      {
+        id: "quick-meal",
+        tag: "灵感推荐",
+        icon: Sparkles,
+        text: `今晚 ${servings} 人 ${prep} 分钟快手晚餐有什么好主意？顺便列个待买清单。`,
+        action: "send",
+      },
+      {
+        id: "prep-plan",
+        tag: "采购规划",
+        icon: Clock,
+        text: "帮我规划未来 3 天的简单三餐，列出需要采购的食材。",
+        action: "send",
+      },
+    ];
+    return {
+      activeFridgeItems: active,
+      expiringSpotlight: null,
+      starterCards: cards,
+    };
+  }, [inventoryItems, userProfile]);
+
   useEffect(() => {
     setLocalError(null);
+    isStickyBottomRef.current = true;
+    setShowJumpBottom(false);
   }, [activeId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, streamingText, toolTraces.length, pendingActions.length]);
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 176)}px`;
+  }, [input]);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    bottomRef.current?.scrollIntoView({ behavior });
+    isStickyBottomRef.current = true;
+    setShowJumpBottom(false);
+  }, []);
+
+  useEffect(() => {
+    if (isStickyBottomRef.current) {
+      bottomRef.current?.scrollIntoView({
+        behavior: streaming ? "auto" : "smooth",
+      });
+    }
+  }, [
+    messages.length,
+    streamingText,
+    toolTraces.length,
+    pendingActions.length,
+    streaming,
+  ]);
+
+  function handleScrollArea() {
+    const el = scrollAreaRef.current;
+    if (!el) return;
+    const distanceFromBottom =
+      el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 120;
+    isStickyBottomRef.current = nearBottom;
+    setShowJumpBottom(!nearBottom && el.scrollHeight > el.clientHeight + 200);
+  }
 
   useEffect(() => {
     if (!sessionMenuOpen) {
       setRenamingId(null);
       setConfirmDeleteId(null);
+      setRowActionsId(null);
       return;
     }
     function handlePointerDown(e: MouseEvent) {
@@ -289,12 +473,25 @@ export function ChatView({
     const text = (textOverride ?? input).trim();
     if (!text || streaming) return;
     setLocalError(null);
+    isStickyBottomRef.current = true;
     await sendMessage(activeId, text);
   }
 
   function handleStop() {
     if (!activeId || stopping) return;
     void stopRun(activeId);
+  }
+
+  async function handleCopyMessage(id: string, content: string) {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMsgId(id);
+      window.setTimeout(() => {
+        setCopiedMsgId((curr) => (curr === id ? null : curr));
+      }, 1800);
+    } catch {
+      // 剪贴板不可用时静默忽略
+    }
   }
 
   const activeConversation = conversations.find((c) => c.id === activeId);
@@ -320,296 +517,375 @@ export function ChatView({
         lastBaseMsg.content === optimistic.content
       ),
   );
-  const visibleMessages = shouldAppendOptimistic && optimistic
-    ? [...baseVisibleMessages, optimistic]
-    : baseVisibleMessages;
+  const visibleMessages =
+    shouldAppendOptimistic && optimistic
+      ? [...baseVisibleMessages, optimistic]
+      : baseVisibleMessages;
 
   const otherBackgroundRunningCount = activeStreamingIds.filter(
     (id) => id !== activeId,
   ).length;
 
+  const pendingCount = pendingActions.filter(
+    (p) => p.status === "pending",
+  ).length;
+
   return (
-    <div className="flex h-full flex-col bg-canvas">
-      {/* Top bar (ChatGPT-style custom popover trigger — no native select) */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 bg-canvas px-3.5 md:h-14 md:px-5">
-        <div ref={sessionMenuRef} className="relative min-w-0">
-          <button
-            type="button"
-            disabled={loadingList}
-            aria-label="选择对话会话"
-            aria-expanded={sessionMenuOpen}
-            aria-haspopup="listbox"
-            onClick={() => setSessionMenuOpen((open) => !open)}
-            className="inline-flex h-9 max-w-[220px] cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[15px] font-semibold tracking-[-0.015em] text-ink transition-colors hover:bg-muted disabled:opacity-50 md:max-w-[300px]"
-          >
-            <span className="truncate">
-              {activeConversation?.title ?? "今天吃什么"}
-            </span>
-            {otherBackgroundRunningCount > 0 ? (
-              <span
-                title={`另有 ${otherBackgroundRunningCount} 个对话正在后台生成`}
-                className="inline-flex h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse"
-              />
-            ) : null}
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${
-                sessionMenuOpen ? "rotate-180" : ""
-              }`}
-              strokeWidth={2}
-            />
-          </button>
-
-          {sessionMenuOpen ? (
-            <div
-              role="dialog"
-              aria-label="管理历史对话"
-              className="absolute top-full left-0 z-40 mt-1.5 w-72 overflow-hidden rounded-2xl border border-line bg-canvas p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.09)] sm:w-80"
+    <div className="relative flex h-full flex-col bg-canvas">
+      {/* Unified single header: 48px on mobile (replaces double header!), ultra-minimal on desktop */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 bg-canvas/90 px-3 backdrop-blur-md md:h-13 md:px-5">
+        <div className="flex min-w-0 items-center gap-1">
+          {/* Mobile drawer trigger */}
+          {onOpenMobileDrawer ? (
+            <button
+              type="button"
+              aria-label="打开历史对话"
+              onClick={onOpenMobileDrawer}
+              className="icon-btn h-9 w-9 md:hidden"
             >
-              {/* Active / Archived filter tabs */}
-              <div className="mb-1.5 grid grid-cols-2 gap-1 rounded-xl bg-subtle p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSessionFilter("active");
-                    setRenamingId(null);
-                    setConfirmDeleteId(null);
-                  }}
-                  className={`cursor-pointer rounded-lg px-2 py-1 text-[12px] font-medium transition-colors ${
-                    sessionFilter === "active"
-                      ? "bg-canvas text-ink shadow-xs"
-                      : "text-ink-3 hover:text-ink"
-                  }`}
-                >
-                  全部对话 ({activeConversations.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSessionFilter("archived");
-                    setRenamingId(null);
-                    setConfirmDeleteId(null);
-                  }}
-                  className={`cursor-pointer rounded-lg px-2 py-1 text-[12px] font-medium transition-colors ${
-                    sessionFilter === "archived"
-                      ? "bg-canvas text-ink shadow-xs"
-                      : "text-ink-3 hover:text-ink"
-                  }`}
-                >
-                  已归档 ({archivedConversations.length})
-                </button>
-              </div>
+              <PanelLeft className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            </button>
+          ) : null}
 
+          {/* Desktop expand sidebar button (only when collapsed) */}
+          {sidebarCollapsed && onExpandSidebar ? (
+            <button
+              type="button"
+              aria-label="展开侧栏"
+              title="展开侧栏"
+              onClick={onExpandSidebar}
+              className="icon-btn hidden md:inline-flex"
+            >
+              <PanelLeftOpen className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            </button>
+          ) : null}
+
+          {/* Minimal conversation title switcher */}
+          <div ref={sessionMenuRef} className="relative min-w-0">
+            <button
+              type="button"
+              disabled={loadingList}
+              aria-label="选择对话会话"
+              aria-expanded={sessionMenuOpen}
+              aria-haspopup="listbox"
+              onClick={() => setSessionMenuOpen((open) => !open)}
+              className="group inline-flex h-9 max-w-[220px] cursor-pointer items-center gap-1 rounded-xl px-2.5 text-[15px] font-medium tracking-[-0.015em] text-ink transition-colors hover:bg-surface disabled:opacity-50 md:max-w-[340px]"
+            >
+              <span className="truncate">
+                {activeConversation?.title ?? "今天吃什么"}
+              </span>
+              {otherBackgroundRunningCount > 0 ? (
+                <span
+                  title={`另有 ${otherBackgroundRunningCount} 个对话正在后台生成`}
+                  className="inline-flex h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse"
+                />
+              ) : null}
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-ink-3 opacity-60 transition-all group-hover:opacity-100 ${
+                  sessionMenuOpen ? "rotate-180 opacity-100" : ""
+                }`}
+                strokeWidth={2}
+              />
+            </button>
+
+            {sessionMenuOpen ? (
               <div
-                role="listbox"
-                aria-label="历史对话列表"
-                className="max-h-72 space-y-0.5 overflow-y-auto"
+                role="dialog"
+                aria-label="管理历史对话"
+                className="popover absolute top-full left-0 mt-1.5 w-[312px] p-2 sm:w-[344px]"
               >
-                {displayedConversations.length === 0 ? (
-                  <div className="px-3 py-6 text-center text-[12.5px] text-ink-3">
+                {/* Clean lightweight header (no bulky segmented tab box) */}
+                <div className="mb-1 flex items-center justify-between px-2 py-1">
+                  <span className="text-[11.5px] font-medium text-ink-3">
                     {sessionFilter === "archived"
-                      ? "暂无已归档对话"
-                      : "暂无对话记录"}
-                  </div>
-                ) : (
-                  displayedConversations.map((conv) => {
-                    const selected = conv.id === activeId;
-                    const isRenaming = renamingId === conv.id;
-                    const isConfirmingDelete = confirmDeleteId === conv.id;
-                    const isBusy = mutatingConvId === conv.id;
-                    const isConvStreaming = activeStreamingIds.includes(conv.id);
+                      ? `已归档对话 (${archivedConversations.length})`
+                      : `近期对话 (${activeConversations.length})`}
+                  </span>
+                  {archivedConversations.length > 0 ||
+                  sessionFilter === "archived" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSessionFilter((prev) =>
+                          prev === "active" ? "archived" : "active",
+                        );
+                        setRenamingId(null);
+                        setConfirmDeleteId(null);
+                        setRowActionsId(null);
+                      }}
+                      className="cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+                    >
+                      {sessionFilter === "archived"
+                        ? "返回全部"
+                        : `已归档 (${archivedConversations.length})`}
+                    </button>
+                  ) : null}
+                </div>
 
-                    if (isRenaming) {
-                      return (
-                        <form
-                          key={conv.id}
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void handleCommitRename(conv.id);
-                          }}
-                          className="flex items-center gap-1 rounded-xl bg-muted px-2 py-1.5"
-                        >
-                          <input
-                            type="text"
-                            autoFocus
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            maxLength={160}
-                            aria-label="输入新对话标题"
-                            className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2 py-1 text-[13px] text-ink outline-none focus:border-ink"
-                          />
-                          <button
-                            type="submit"
-                            disabled={isBusy}
-                            aria-label="保存标题"
-                            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink hover:bg-canvas disabled:opacity-40"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            aria-label="取消重命名"
-                            onClick={() => setRenamingId(null)}
-                            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 hover:bg-canvas hover:text-ink"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </form>
+                <div
+                  role="listbox"
+                  aria-label="历史对话列表"
+                  className="max-h-72 space-y-0.5 overflow-y-auto"
+                >
+                  {displayedConversations.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-xs text-ink-3">
+                      {sessionFilter === "archived"
+                        ? "暂无已归档对话"
+                        : "暂无对话记录"}
+                    </div>
+                  ) : (
+                    displayedConversations.map((conv) => {
+                      const selected = conv.id === activeId;
+                      const isRenaming = renamingId === conv.id;
+                      const isConfirmingDelete = confirmDeleteId === conv.id;
+                      const isActionsOpen = rowActionsId === conv.id;
+                      const isBusy = mutatingConvId === conv.id;
+                      const isConvStreaming = activeStreamingIds.includes(
+                        conv.id,
                       );
-                    }
 
-                    if (isConfirmingDelete) {
-                      return (
-                        <div
-                          key={conv.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-danger/25 bg-danger/5 px-2.5 py-1.5 text-[12.5px]"
-                        >
-                          <span className="truncate font-medium text-danger">
-                            确认删除？
-                          </span>
-                          <div className="flex shrink-0 items-center gap-1">
+                      if (isRenaming) {
+                        return (
+                          <form
+                            key={conv.id}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleCommitRename(conv.id);
+                            }}
+                            className="flex items-center gap-1 rounded-xl bg-surface px-2 py-1.5"
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              maxLength={160}
+                              aria-label="输入新对话标题"
+                              className="min-w-0 flex-1 rounded-lg bg-canvas px-2.5 py-1 text-base text-ink outline-none focus:ring-1 focus:ring-line-strong md:text-[13px]"
+                            />
                             <button
-                              type="button"
-                              disabled={isBusy || isConvStreaming}
-                              onClick={() =>
-                                void handleDeleteConversation(conv.id)
-                              }
-                              className="cursor-pointer rounded-lg bg-danger px-2 py-1 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-40"
+                              type="submit"
+                              disabled={isBusy}
+                              aria-label="保存标题"
+                              className="icon-btn icon-btn-sm text-ink"
                             >
-                              删除
+                              <Check className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="cursor-pointer rounded-lg px-2 py-1 text-[12px] text-ink-2 hover:bg-canvas"
+                              aria-label="取消重命名"
+                              onClick={() => setRenamingId(null)}
+                              className="icon-btn icon-btn-sm"
                             >
-                              取消
+                              <X className="h-3.5 w-3.5" />
                             </button>
+                          </form>
+                        );
+                      }
+
+                      if (isConfirmingDelete) {
+                        return (
+                          <div
+                            key={conv.id}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-danger-soft px-3 py-2 text-xs"
+                          >
+                            <span className="truncate font-medium text-danger-strong">
+                              确认删除这条对话？
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isBusy || isConvStreaming}
+                                onClick={() =>
+                                  void handleDeleteConversation(conv.id)
+                                }
+                                className="cursor-pointer rounded-lg bg-danger-strong px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40"
+                              >
+                                删除
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="cursor-pointer rounded-lg px-2 py-1 text-xs text-ink-2 hover:bg-canvas"
+                              >
+                                取消
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    }
+                        );
+                      }
 
-                    return (
-                      <div
-                        key={conv.id}
-                        role="option"
-                        aria-selected={selected}
-                        className={`group flex w-full items-center justify-between gap-1 rounded-xl px-2 py-1.5 text-[13.5px] transition-colors ${
-                          selected
-                            ? "bg-muted font-medium text-ink"
-                            : "text-ink-2 hover:bg-subtle hover:text-ink"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void handleSelectConversation(conv.id)}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-1 py-0.5 text-left"
-                        >
-                          {isConvStreaming ? (
-                            <Loader2
-                              aria-label="生成中"
-                              className="h-3.5 w-3.5 shrink-0 animate-spin text-accent"
-                            />
-                          ) : null}
-                          <span className="truncate">{conv.title}</span>
-                          {selected ? (
-                            <Check className="h-3.5 w-3.5 shrink-0 text-ink" />
-                          ) : null}
-                        </button>
-
+                      return (
                         <div
-                          className={`flex shrink-0 items-center gap-0.5 transition-opacity ${
+                          key={conv.id}
+                          role="option"
+                          aria-selected={selected}
+                          className={`group rounded-xl transition-colors ${
                             selected
-                              ? "opacity-100"
-                              : "opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                              ? "bg-surface text-ink"
+                              : "text-ink-2 hover:bg-subtle hover:text-ink"
                           }`}
                         >
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            aria-label="重命名对话"
-                            title="重命名"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              startRenaming(conv);
-                            }}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-40"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy || isConvStreaming}
-                            aria-label={
-                              conv.archivedAt ? "取消归档" : "归档对话"
-                            }
-                            title={
-                              isConvStreaming
-                                ? "生成中暂不可归档"
-                                : conv.archivedAt
-                                  ? "取消归档"
-                                  : "归档"
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleToggleArchive(conv);
-                            }}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-40"
-                          >
-                            {conv.archivedAt ? (
-                              <ArchiveRestore className="h-3.5 w-3.5" />
-                            ) : (
-                              <Archive className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy || isConvStreaming}
-                            aria-label="删除对话"
-                            title={isConvStreaming ? "生成中暂不可删除" : "删除"}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRenamingId(null);
-                              setConfirmDeleteId(conv.id);
-                            }}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-40"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                          <div className="flex w-full items-center gap-1 px-2 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleSelectConversation(conv.id)
+                              }
+                              className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-0.5 text-left text-[13.5px] ${
+                                selected ? "font-medium text-ink" : ""
+                              }`}
+                            >
+                              <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                                {isConvStreaming ? (
+                                  <Loader2
+                                    aria-label="生成中"
+                                    className="h-3.5 w-3.5 animate-spin text-accent"
+                                  />
+                                ) : selected ? (
+                                  <Check
+                                    className="h-3.5 w-3.5 text-accent"
+                                    strokeWidth={2.25}
+                                  />
+                                ) : null}
+                              </span>
+                              <span className="truncate">{conv.title}</span>
+                            </button>
 
-              <div className="mt-1 border-t border-line pt-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              aria-label={`管理对话 ${conv.title}`}
+                              aria-expanded={isActionsOpen}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRowActionsId((prev) =>
+                                  prev === conv.id ? null : conv.id,
+                                );
+                              }}
+                              className={`icon-btn icon-btn-sm shrink-0 transition-opacity ${
+                                isActionsOpen
+                                  ? "bg-hover text-ink opacity-100"
+                                  : "opacity-70 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                              }`}
+                            >
+                              <MoreHorizontal className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Expandable sleek row actions — zero clutter by default */}
+                          {isActionsOpen ? (
+                            <div className="flex items-center justify-end gap-1 border-t border-line/60 px-2 py-1.5 animate-fade-in">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-label="重命名对话"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRowActionsId(null);
+                                  startRenaming(conv);
+                                }}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-40"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                重命名
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy || isConvStreaming}
+                                aria-label={
+                                  conv.archivedAt ? "取消归档" : "归档对话"
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRowActionsId(null);
+                                  void handleToggleArchive(conv);
+                                }}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-40"
+                              >
+                                {conv.archivedAt ? (
+                                  <ArchiveRestore className="h-3 w-3" />
+                                ) : (
+                                  <Archive className="h-3 w-3" />
+                                )}
+                                {conv.archivedAt ? "恢复" : "归档"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy || isConvStreaming}
+                                aria-label="删除对话"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRowActionsId(null);
+                                  setRenamingId(null);
+                                  setConfirmDeleteId(conv.id);
+                                }}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs text-danger-strong transition-colors hover:bg-danger-soft disabled:opacity-40"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                删除
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="menu-sep" />
                 <button
                   type="button"
                   onClick={() => void handleNewConversation()}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-ink transition-colors hover:bg-muted"
+                  className="menu-item justify-between font-medium"
                 >
-                  <Plus className="h-4 w-4 text-ink-2" />
-                  新建对话
+                  <span className="flex items-center gap-2.5">
+                    <SquarePen className="h-4 w-4 text-ink-2" />
+                    <span>新建对话</span>
+                  </span>
+                  <span className="kbd hidden sm:inline-flex">⇧⌘O</span>
                 </button>
               </div>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleNewConversation()}
-          className="btn btn-ghost h-9 px-3 text-[13.5px]"
-        >
-          <SquarePen className="h-4 w-4" strokeWidth={1.75} />
-          新对话
-        </button>
-      </div>
+        <div className="flex items-center gap-1.5">
+          {serverOnline === false ? (
+            <span className="badge badge-danger">
+              <WifiOff className="h-3 w-3" />
+              未连接
+            </span>
+          ) : null}
 
-      {/* WorkingContext chip bar (renders only when active constraints exist) */}
+          {otherBackgroundRunningCount > 0 ? (
+            <span className="badge badge-accent hidden sm:inline-flex">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              {otherBackgroundRunningCount} 个后台生成中
+            </span>
+          ) : null}
+
+          {/* 仅在移动端或桌面侧栏折叠时展示，确保全局可见「新对话」按钮唯一 */}
+          <button
+            type="button"
+            aria-label="新对话"
+            title="新对话"
+            onClick={() => void handleNewConversation()}
+            className={`icon-btn h-9 w-9 md:w-auto md:px-3 md:gap-1.5 ${
+              sidebarCollapsed ? "" : "md:hidden"
+            }`}
+          >
+            <SquarePen className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            <span className="hidden text-[13.5px] font-medium md:inline">
+              新对话
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* Single-row WorkingContext chips */}
       <WorkingContextBar
         workingContext={workingContext}
         busy={patchingContext || streaming}
@@ -618,13 +894,13 @@ export function ChatView({
 
       {/* Archived conversation banner */}
       {activeConversation?.archivedAt ? (
-        <div className="border-b border-line bg-subtle px-4 py-2 text-[12.5px] text-ink-2 md:px-6">
-          <div className="mx-auto flex max-w-[48rem] flex-wrap items-center justify-between gap-2">
+        <div className="px-4 py-1.5 text-[12.5px] text-ink-2 md:px-6">
+          <div className="mx-auto flex max-w-[48rem] flex-wrap items-center justify-between gap-2 rounded-xl bg-subtle px-3.5 py-2">
             <span className="inline-flex items-center gap-1.5">
               <Archive className="h-3.5 w-3.5 text-ink-3" />
               该对话已归档（继续发送消息会自动恢复）
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 disabled={streaming || mutatingConvId === activeConversation.id}
@@ -639,7 +915,7 @@ export function ChatView({
                 onClick={() =>
                   void handleDeleteConversation(activeConversation.id)
                 }
-                className="cursor-pointer font-medium text-danger underline-offset-2 hover:underline disabled:opacity-40"
+                className="cursor-pointer font-medium text-danger-strong underline-offset-2 hover:underline disabled:opacity-40"
               >
                 删除
               </button>
@@ -648,18 +924,39 @@ export function ChatView({
         </div>
       ) : null}
 
-      {/* Message stream (ChatGPT 48rem centered editorial flow) */}
-      <div className="flex-1 overflow-y-auto px-4 py-3 md:px-6 md:py-5">
+      {/* Message stream */}
+      <div
+        ref={scrollAreaRef}
+        onScroll={handleScrollArea}
+        className="flex-1 overflow-y-auto px-4 py-3 md:px-6 md:py-5"
+      >
         <div className="mx-auto flex min-h-full max-w-[48rem] flex-col">
-          {/* Inline subtle model key notice (aligned with content column, no full-width harsh banner) */}
+          {/* In-place receipt confirmation toast */}
+          {receiptToast ? (
+            <div className="notice notice-ok mb-4 items-center justify-between py-2.5 text-xs font-medium animate-fade-in">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                {receiptToast}
+              </span>
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => setReceiptToast(null)}
+                className="icon-btn icon-btn-sm text-ok hover:bg-ok/10"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : null}
+
           {!apiKeyConfigured ? (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-subtle px-4 py-2.5 text-[13px] text-ink-2">
+            <div className="notice mb-5 flex-wrap items-center justify-between gap-3 py-2.5 text-[13px]">
               <div className="flex items-center gap-2.5">
                 <span className="h-2 w-2 shrink-0 rounded-full bg-warn" />
                 <span>
                   {isAdmin
-                    ? "LLM 网关服务尚未就绪，请检查网关部署状态或前往「管理后台」确认连接。"
-                    : "AI 网关服务暂未就绪，请联系管理员排查；本地库存与画像功能可正常使用。"}
+                    ? "AI 模型服务暂未就绪，请前往「管理后台」检查状态。"
+                    : "AI 服务暂不可用，请联系管理员；本地库存与画像仍可正常使用。"}
                 </span>
               </div>
               {isAdmin ? (
@@ -668,16 +965,16 @@ export function ChatView({
                   onClick={onGoToSettings}
                   className="btn btn-secondary btn-sm"
                 >
-                  去管理后台
+                  去检查
                 </button>
               ) : null}
             </div>
           ) : null}
 
           {loadingList || (loadingDetail && !activeDetail) ? (
-            <div className="flex flex-1 items-center justify-center py-16 text-sm text-ink-3">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              正在加载会话...
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-sm text-ink-3">
+              <Loader2 className="h-5 w-5 animate-spin text-ink-3" />
+              <span>正在加载对话…</span>
             </div>
           ) : userProfile &&
             userProfile.onboardingCompletedAt === null &&
@@ -694,40 +991,85 @@ export function ChatView({
               onSkip={onSkipOnboarding}
             />
           ) : visibleMessages.length === 0 && !streaming ? (
-            <div className="my-auto py-6 md:py-12">
+            <div className="my-auto py-8 md:py-16">
               <div className="mb-4 flex justify-center">
-                <div className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-canvas text-ink">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface text-ink">
                   <ChefHat className="h-5 w-5" strokeWidth={1.75} />
                 </div>
               </div>
-              <h2 className="text-center text-2xl font-semibold tracking-[-0.025em] text-ink md:text-[28px]">
+              <h2 className="text-center text-2xl font-semibold tracking-[-0.025em] text-ink md:text-[30px]">
                 今天想吃点什么？
               </h2>
-              <p className="mx-auto mt-2 max-w-md text-center text-sm leading-relaxed text-ink-2">
-                结合你的现有库存、临期食材、近 5 天餐史与过敏原红线，给出具体可做的方案。
-              </p>
-              <div className="mt-7 grid gap-2.5 sm:grid-cols-3">
-                {STARTER_PROMPTS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => void handleSend(prompt)}
-                    className="group flex cursor-pointer flex-col justify-between gap-3 rounded-2xl border border-line bg-canvas p-4 text-left text-[13.5px] leading-snug text-ink-2 transition-colors active:bg-muted hover:border-line-strong hover:bg-subtle hover:text-ink"
+
+              {/* Dynamic real-fridge status pill */}
+              <div className="mt-3 flex justify-center">
+                {expiringSpotlight ? (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
+                      expiringSpotlight.hasExpired
+                        ? "bg-danger-soft text-danger-strong"
+                        : "bg-warn-soft text-warn"
+                    }`}
                   >
-                    <span>{prompt}</span>
-                    <ArrowUpRight className="h-4 w-4 self-end text-ink-3 transition-colors group-hover:text-ink" />
-                  </button>
-                ))}
+                    <Flame className="h-3.5 w-3.5 shrink-0" />
+                    冰箱有 {expiringSpotlight.count} 样需尽快消耗：
+                    {expiringSpotlight.names}
+                  </span>
+                ) : activeFridgeItems.length > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs text-ink-2">
+                    当前冰箱在库 {activeFridgeItems.length} 样食材，直接告诉我你的口味或时间
+                  </span>
+                ) : (
+                  <p className="max-w-md text-center text-sm text-ink-2">
+                    结合你的冰箱库存、近 5 天餐史与过敏原红线，给出具体可做的方案。
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-8 grid gap-2.5 sm:grid-cols-3">
+                {starterCards.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (item.action === "receipt") {
+                          setReceiptModalOpen(true);
+                        } else {
+                          void handleSend(item.text);
+                        }
+                      }}
+                      className="group flex cursor-pointer flex-col justify-between gap-3 rounded-2xl bg-subtle p-4 text-left transition-colors hover:bg-surface active:scale-[0.99]"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-ink-2">
+                            <Icon
+                              className="h-3.5 w-3.5 text-accent"
+                              strokeWidth={1.85}
+                            />
+                            {item.tag}
+                          </span>
+                          <ArrowUpRight className="h-3.5 w-3.5 text-ink-3 opacity-50 transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink group-hover:opacity-100" />
+                        </div>
+                        <p className="text-[13.5px] leading-snug text-ink-2 group-hover:text-ink">
+                          {item.text}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : null}
 
-          <div className="space-y-6">
+          <div className="space-y-6 pb-4">
             {visibleMessages.map((msg) => {
               if (msg.role === "user") {
                 return (
                   <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[82%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-[1.6] text-ink md:max-w-[68%]">
+                    <div className="max-w-[85%] rounded-3xl bg-surface px-4 py-2.5 text-[15px] leading-[1.6] text-ink md:max-w-[70%]">
                       <p className="whitespace-pre-wrap">{msg.content}</p>
                     </div>
                   </div>
@@ -742,10 +1084,15 @@ export function ChatView({
                 );
               }
 
+              const isCopied = copiedMsgId === msg.id;
+
               return (
-                <div key={msg.id} className="md:flex md:items-start md:gap-4">
+                <div
+                  key={msg.id}
+                  className="group md:flex md:items-start md:gap-4"
+                >
                   <div className="mb-1.5 flex items-center gap-2 md:hidden">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full border border-line bg-canvas text-ink">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface text-ink">
                       <Bot className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </span>
                     <span className="text-xs font-medium text-ink">
@@ -755,7 +1102,7 @@ export function ChatView({
                       {formatTimeShort(msg.createdAt)}
                     </span>
                   </div>
-                  <div className="mt-1 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-ink md:flex">
+                  <div className="mt-0.5 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface text-ink md:flex">
                     <Bot className="h-4 w-4" strokeWidth={1.75} />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -763,9 +1110,31 @@ export function ChatView({
                       <ToolActivityBar traces={tracesByMessageId[msg.id]!} />
                     ) : null}
                     <MarkdownMessage content={msg.content} />
-                    <p className="mt-2 hidden text-[11px] text-ink-3 tabular-nums md:block">
-                      {formatTimeShort(msg.createdAt)}
-                    </p>
+                    <div className="mt-2 flex items-center gap-2 text-[11.5px] text-ink-3 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyMessage(msg.id, msg.content)
+                        }
+                        aria-label="复制回复内容"
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-ink-3 transition-colors hover:bg-surface hover:text-ink"
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-accent" />
+                            <span className="text-accent">已复制</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>复制</span>
+                          </>
+                        )}
+                      </button>
+                      <span className="hidden tabular-nums md:inline">
+                        {formatTimeShort(msg.createdAt)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               );
@@ -775,14 +1144,14 @@ export function ChatView({
             {streaming ? (
               <div className="md:flex md:items-start md:gap-4">
                 <div className="mb-1.5 flex items-center gap-2 md:hidden">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full border border-line bg-canvas text-ink">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface text-ink">
                     <Bot className="h-3.5 w-3.5" strokeWidth={1.75} />
                   </span>
                   <span className="text-xs font-medium text-ink">
                     AgentMeal
                   </span>
                 </div>
-                <div className="mt-1 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-ink md:flex">
+                <div className="mt-0.5 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface text-ink md:flex">
                   <Bot className="h-4 w-4" strokeWidth={1.75} />
                 </div>
                 <div className="min-w-0 flex-1 space-y-2">
@@ -802,15 +1171,14 @@ export function ChatView({
               </div>
             ) : null}
 
-            {/* PendingAction cards */}
+            {/* PendingAction confirmation cards */}
             {pendingActions.length > 0 ? (
-              <div className="space-y-2.5 pt-2">
+              <div className="space-y-2.5 pt-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-medium text-ink-3">
-                    待确认写操作（需你确认后才会修改本地数据）
+                    请确认以下更新
                   </p>
-                  {pendingActions.filter((p) => p.status === "pending").length >=
-                  2 ? (
+                  {pendingCount >= 2 ? (
                     <button
                       type="button"
                       disabled={approvingAll || streaming}
@@ -822,9 +1190,7 @@ export function ChatView({
                       ) : (
                         <Check className="h-3 w-3 text-accent" />
                       )}
-                      全部确认（
-                      {pendingActions.filter((p) => p.status === "pending").length}
-                      ）
+                      全部确认（{pendingCount}）
                     </button>
                   ) : null}
                 </div>
@@ -850,54 +1216,72 @@ export function ChatView({
         </div>
       </div>
 
-      {/* Composer (ChatGPT two-row floating workbench) */}
-      <div className="shrink-0 bg-canvas px-3 pt-1.5 pb-3 md:px-6 md:pb-4">
+      {/* Floating jump-to-bottom button */}
+      {showJumpBottom ? (
+        <div className="pointer-events-none absolute right-0 bottom-[132px] left-0 z-20 flex justify-center md:bottom-[142px]">
+          <button
+            type="button"
+            aria-label="滚动到底部"
+            onClick={() => scrollToBottom("smooth")}
+            className="pointer-events-auto flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-elevated text-ink shadow-pop transition-transform hover:bg-hover active:scale-95 animate-pop-in"
+          >
+            <ArrowDown className="h-4 w-4" strokeWidth={2} />
+          </button>
+        </div>
+      ) : null}
+
+      {/* Borderless soft-surface ChatGPT Composer */}
+      <div className="shrink-0 bg-canvas px-3 pt-1 pb-2.5 md:px-6 md:pb-4">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void handleSend();
           }}
-          className="mx-auto max-w-[48rem] rounded-[26px] border border-black/10 bg-canvas px-4 pt-3 pb-2.5 shadow-[0_2px_16px_rgba(0,0,0,0.06)] transition-shadow focus-within:border-black/18 focus-within:shadow-[0_4px_24px_rgba(0,0,0,0.09)]"
+          className="composer-shell mx-auto max-w-[48rem]"
         >
           <textarea
+            ref={textareaRef}
             rows={1}
             value={input}
             disabled={streaming}
             onChange={(e) => setDraft(draftKey, e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
                 e.preventDefault();
                 void handleSend();
               }
             }}
             placeholder="今晚吃什么？说说人数、耗时或口味"
-            className="max-h-36 min-h-[28px] w-full resize-none overflow-y-auto bg-transparent text-base leading-6 text-ink outline-none placeholder:truncate placeholder:text-ink-3 disabled:opacity-50 md:text-[15px]"
+            className="max-h-44 min-h-[28px] w-full resize-none overflow-y-auto bg-transparent text-base leading-6 text-ink outline-none placeholder:truncate placeholder:text-ink-3 disabled:opacity-50 md:text-[15px]"
           />
 
           <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              {onGoToInventory ? (
-                <button
-                  type="button"
-                  onClick={onGoToInventory}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-canvas px-3 text-xs font-medium text-ink-2 transition-colors hover:bg-muted hover:text-ink"
-                >
-                  <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>录小票</span>
-                </button>
-              ) : null}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setReceiptModalOpen(true)}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-canvas/80 px-3 text-xs font-medium text-ink-2 transition-colors hover:bg-canvas hover:text-ink dark:bg-hover/70 dark:hover:bg-hover"
+              >
+                <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>录小票</span>
+              </button>
               <button
                 type="button"
                 disabled={patchingContext || streaming || !activeId}
+                aria-pressed={quickPrepActive}
                 onClick={() =>
                   void handlePatchWorkingContext({
                     maxPrepMinutes: quickPrepActive ? null : 20,
                   })
                 }
-                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors disabled:opacity-40 ${
+                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors disabled:opacity-40 ${
                   quickPrepActive
-                    ? "border-accent/30 bg-accent-soft text-accent"
-                    : "border-line bg-canvas text-ink-2 hover:bg-muted hover:text-ink"
+                    ? "bg-accent-soft text-accent"
+                    : "bg-canvas/80 text-ink-2 hover:bg-canvas hover:text-ink dark:bg-hover/70 dark:hover:bg-hover"
                 }`}
               >
                 <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -912,7 +1296,7 @@ export function ChatView({
                 onClick={handleStop}
                 aria-label="停止"
                 title="停止"
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-white transition-transform active:scale-95 hover:bg-ink/85 disabled:opacity-50"
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-on-ink transition-transform hover:bg-ink/85 active:scale-95 disabled:opacity-50"
               >
                 {stopping ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -925,8 +1309,8 @@ export function ChatView({
                 type="submit"
                 disabled={input.trim().length === 0}
                 aria-label="发送"
-                title="发送"
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-white transition-all active:scale-95 hover:bg-ink/85 disabled:cursor-not-allowed disabled:bg-line-strong disabled:text-white"
+                title="发送 (Enter)"
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-on-ink transition-all hover:bg-ink/85 active:scale-95 disabled:cursor-not-allowed disabled:bg-hover disabled:text-ink-3"
               >
                 <ArrowUp className="h-[17px] w-[17px]" strokeWidth={2.25} />
               </button>
@@ -934,9 +1318,32 @@ export function ChatView({
           </div>
         </form>
         <p className="mt-2 hidden text-center text-[11.5px] text-ink-3 md:block">
-          AgentMeal 结合本地库存与过敏原红线生成建议，写操作需经你确认。
+          结合你的冰箱库存与过敏原红线生成，关键变动会先经你确认。
         </p>
       </div>
+
+      {/* In-place Receipt Intake Modal — stay in conversation! */}
+      {receiptModalOpen ? (
+        <ReceiptIntakeModal
+          onClose={() => setReceiptModalOpen(false)}
+          onSwitchToManual={() => {
+            setReceiptModalOpen(false);
+            onGoToInventory?.();
+          }}
+          onConfirmed={(createdCount, reconciledShoppingCount = 0) => {
+            setReceiptModalOpen(false);
+            onDataMutated?.();
+            const reconciledSuffix =
+              reconciledShoppingCount > 0
+                ? `，并划掉 ${reconciledShoppingCount} 项待买`
+                : "";
+            setReceiptToast(
+              `已入库 ${createdCount} 项食材${reconciledSuffix}，可以直接问今晚吃什么了`,
+            );
+            window.setTimeout(() => setReceiptToast(null), 5000);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
