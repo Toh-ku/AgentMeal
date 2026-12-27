@@ -56,10 +56,17 @@
 
 ### 提交规范
 
-- 采用 Conventional Commits：`type(scope): 简洁摘要`，`type` 仅限 `feat`、`fix`、`docs`、`refactor`、`test`、`chore`、`build`、`ci`、`perf`。
-- 除极小琐碎改动外，必须写正文说明**为什么**做这次改动。
-- 一次提交只包含一个逻辑变更；绝不在 `refactor` 提交中隐藏行为变化。
-- 仅在维护者要求或当前计划步骤明确指示时才创建提交。
+- **提交信息（Conventional Commits）**:
+  - 标题格式：<type>(<scope>): <简短英文摘要>
+  - type：feat、fix、docs、style、refactor、perf、test、build、ci、chore、revert
+  - scope：可选，表示影响范围
+  - 摘要：用英文祈使句，小写开头，不加句号，尽量不超过 72 字符
+  - 标题只概括“做了什么”；具体改动、原因和影响写在空行后的正文中
+  - 破坏性变更用 ! 或 BREAKING CHANGE: 标明
+
+- **原子提交**：每次提交只聚焦一个明确目标，避免将无关格式化、文档与大范围重构混在同一提交中。
+- **不提交构建与本地产物**：禁止提交 `target/`、`node_modules/`
+- **变更边界沟通**：当实现过程中发现必须修改既有公共契约、核心 Schema 或打破某条 ADR 时，先停下与维护者确认并同步更新文档。
 
 ### Issue 与 Pull Request
 
