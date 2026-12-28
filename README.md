@@ -78,6 +78,25 @@ docker compose up -d --build
 
 启动后访问 `http://127.0.0.1:8080`（Nginx 统一入口，前端 + 负载均衡 `api-1`/`api-2` + `/s3/` MinIO 同域直传反代）。普通用户可直接自助注册账号并获赠初始 Token 额度；如需管理员后台，在 `.env` 配置 `AGENTMEAL_ADMIN_USERNAME` 与 `AGENTMEAL_ADMIN_PASSWORD` 声明式初始化，登录后可在「管理后台」检查 `LLM Gateway` 就绪状态、启停账号与调整用户 Token 额度。
 
+### 通过 Cloudflare Tunnel 对外访问（可选）
+
+按 [ADR 0047](docs/adr/0047-simplify-container-bind-host-and-drop-cloudflared.md)，公网隧道归属宿主机外围运维，不编入 `docker-compose.yml`。在已安装并登录 `cloudflared` 的宿主机上：
+
+```bash
+# 将自定义域名路由到现有隧道，并把 ~/.cloudflared/config.yml 对应 service 指向 http://127.0.0.1:8080
+cloudflared tunnel route dns <TUNNEL> agentmeal.example.com
+cloudflared tunnel run <TUNNEL>
+```
+
+同时在 `.env` 把浏览器预签名直传地址改为公网 HTTPS 同域入口，并重建 API 副本使配置生效：
+
+```bash
+S3_PUBLIC_ENDPOINT=https://agentmeal.example.com/s3
+docker compose up -d --no-deps api-1 api-2
+```
+
+`AGENTMEAL_TRUST_PROXY=1` 配合 Nginx 透传的 `X-Forwarded-Proto` 会自动启用 `Secure` Cookie 并放行同源 HTTPS 写请求。
+
 ### 方式二：本地开发与测试仅启动四大基础设施容器
 
 ```bash
