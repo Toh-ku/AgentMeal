@@ -554,16 +554,26 @@ export class ConversationCoordinator {
       runId,
       ACTIVE_CONV_TTL_SECONDS,
     );
-    if (!acquired) {
+    // 若上一轮刚刚进入终态但 worker 正在将 activeKey 从 running 更新为 done/cancelled/error，
+    // CAS 可能因旧值变化失败一次；重读后若确认仍为终态则有限重试（最多 3 次），若遇到新 running 会话则立即 409。
+    for (let casAttempt = 0; !acquired && casAttempt < 3; casAttempt += 1) {
       const existingRaw = await this.store.getActiveConversation(
         params.userId,
         params.conversationId,
       );
-      const parsedExisting = existingRaw
-        ? parseActiveConvValue(existingRaw)
-        : null;
+      if (!existingRaw) {
+        acquired = await this.store.setActiveConversationNx(
+          params.userId,
+          params.conversationId,
+          runId,
+          ACTIVE_CONV_TTL_SECONDS,
+        );
+        continue;
+      }
+
+      const parsedExisting = parseActiveConvValue(existingRaw);
       let canReplace = false;
-      if (existingRaw && parsedExisting) {
+      if (parsedExisting) {
         if (parsedExisting.status && parsedExisting.status !== "running") {
           canReplace = true;
         } else {
@@ -586,27 +596,29 @@ export class ConversationCoordinator {
         }
       }
 
-      if (canReplace && existingRaw) {
-        if (this.store.replaceActiveConversationIfMatch) {
-          acquired = await this.store.replaceActiveConversationIfMatch(
-            params.userId,
-            params.conversationId,
-            existingRaw,
-            runId,
-            ACTIVE_CONV_TTL_SECONDS,
-          );
-        } else {
-          await this.store.deleteActiveConversation(
-            params.userId,
-            params.conversationId,
-          );
-          acquired = await this.store.setActiveConversationNx(
-            params.userId,
-            params.conversationId,
-            runId,
-            ACTIVE_CONV_TTL_SECONDS,
-          );
-        }
+      if (!canReplace) {
+        break;
+      }
+
+      if (this.store.replaceActiveConversationIfMatch) {
+        acquired = await this.store.replaceActiveConversationIfMatch(
+          params.userId,
+          params.conversationId,
+          existingRaw,
+          runId,
+          ACTIVE_CONV_TTL_SECONDS,
+        );
+      } else {
+        await this.store.deleteActiveConversation(
+          params.userId,
+          params.conversationId,
+        );
+        acquired = await this.store.setActiveConversationNx(
+          params.userId,
+          params.conversationId,
+          runId,
+          ACTIVE_CONV_TTL_SECONDS,
+        );
       }
     }
     if (!acquired) {

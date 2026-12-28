@@ -302,6 +302,12 @@ export function createWorkerAgent(
         let lastSeq = 0;
         let publishChain: Promise<void> = Promise.resolve();
         let terminalStatus: "done" | "error" | "cancelled" = "done";
+        let pendingTerminalEvent: AgentSseEvent | null = null;
+
+        const isTerminalAgentEvent = (event: AgentSseEvent): boolean =>
+          event.type === "done" ||
+          event.type === "cancelled" ||
+          event.type === "error";
 
         const writeActiveState = async (
           status: ActiveRunStateRecord["status"],
@@ -321,6 +327,13 @@ export function createWorkerAgent(
         };
 
         const enqueueSequencedEvent = (event: AgentSseEvent): void => {
+          // 终态事件（done / cancelled / error）延后至额度结算、activeKey 置为终态且释放锁之后再推送，
+          // 防止客户端收到 done 后立刻发起下一轮请求时与 worker 收尾写 Redis 撞锁导致 409 CONVERSATION_BUSY。
+          if (isTerminalAgentEvent(event)) {
+            pendingTerminalEvent = event;
+            return;
+          }
+
           const seq = ++lastSeq;
           const timestamp = clock.now().toISOString();
           const sequenced: SequencedConversationEvent = {
@@ -607,6 +620,57 @@ export function createWorkerAgent(
             await unsubscribeCancel().catch(() => {});
           }
           await publishChain.catch(() => {});
+
+          // 1. 先将终态事件写入回放缓冲与 Kafka，确保断线重连可完整回放
+          let terminalJson: string | null = null;
+          if (pendingTerminalEvent) {
+            const finalSeq = ++lastSeq;
+            const sequencedTerminal: SequencedConversationEvent = {
+              runId: cmd.runId,
+              traceId: cmd.traceId,
+              userId: cmd.userId,
+              conversationId: cmd.conversationId,
+              seq: finalSeq,
+              event: pendingTerminalEvent,
+              timestamp: clock.now().toISOString(),
+            };
+            terminalJson = JSON.stringify(sequencedTerminal);
+            await pubSub
+              .appendRunEvent(cmd.runId, terminalJson, RUN_EVENTS_TTL_SECONDS)
+              .catch((err) => {
+                void logSink.write({
+                  level: "error",
+                  code: "WORKER_AGENT_TERMINAL_APPEND_ERROR",
+                  runId: cmd.runId,
+                  conversationId: cmd.conversationId,
+                  seq: finalSeq,
+                  error: redact(err),
+                });
+              });
+            await kafkaBus
+              .publish(
+                KAFKA_TOPICS.CONVERSATION_EVENTS,
+                cmd.conversationId,
+                sequencedTerminal,
+                {
+                  "x-trace-id": cmd.traceId,
+                  "x-run-id": cmd.runId,
+                  "x-user-id": cmd.userId,
+                },
+              )
+              .catch((err) => {
+                void logSink.write({
+                  level: "error",
+                  code: "WORKER_AGENT_TERMINAL_KAFKA_ERROR",
+                  runId: cmd.runId,
+                  conversationId: cmd.conversationId,
+                  seq: finalSeq,
+                  error: redact(err),
+                });
+              });
+          }
+
+          // 2. 在向在线 SSE 推送终态事件前，先完成终态标记、清理活跃集合与释放分布式锁
           await writeActiveState(
             terminalStatus,
             lastSeq,
@@ -614,6 +678,20 @@ export function createWorkerAgent(
           ).catch(() => {});
           await redis.srem(userActiveRunsKey, cmd.runId).catch(() => {});
           await lock.release(lockHandle).catch(() => {});
+
+          // 3. 最后广播终态事件唤醒在线 SSE 订阅者：此时客户端立即发起下一轮请求绝不会撞 409
+          if (terminalJson) {
+            await pubSub.publish(eventsChannel, terminalJson).catch((err) => {
+              void logSink.write({
+                level: "error",
+                code: "WORKER_AGENT_TERMINAL_PUBLISH_ERROR",
+                runId: cmd.runId,
+                conversationId: cmd.conversationId,
+                seq: lastSeq,
+                error: redact(err),
+              });
+            });
+          }
         }
       },
     );
