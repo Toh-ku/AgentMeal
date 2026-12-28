@@ -2,6 +2,7 @@ import {
   Kafka,
   Partitioners,
   logLevel,
+  type Admin,
   type Consumer,
   type IHeaders,
   type Producer,
@@ -120,6 +121,79 @@ export class KafkaEventBus implements EventBus, JobQueue {
       clientId: this.clientId,
       brokers: this.brokers,
       logLevel: options.logLevel ?? logLevel.ERROR,
+      retry: {
+        initialRetryTime: 100,
+        retries: 8,
+      },
+    });
+  }
+
+  /**
+   * Kafka 3.x KRaft 在 createTopics 返回后，broker 本地分区副本管理器可能仍需数十至数百毫秒
+   * 完成 leader 托管与元数据传播；在此期间立即订阅/生产可能触发 UNKNOWN_TOPIC_OR_PARTITION
+   * ("This server does not host this topic-partition")。
+   * 通过轮询 metadata leader/ISR 并探测 fetchTopicOffsets 确保分区真正可读写后再返回。
+   */
+  private async waitForTopicsReady(
+    admin: Admin,
+    specs: readonly TopicSpec[],
+    timeoutMs: number = 15_000,
+  ): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    const topicNames = specs.map((s) => s.topic);
+    let lastErr: unknown = null;
+
+    while (Date.now() < deadline) {
+      try {
+        const meta = await admin.fetchTopicMetadata({ topics: topicNames });
+        const byName = new Map(meta.topics.map((t) => [t.name, t]));
+
+        let allReady = true;
+        for (const spec of specs) {
+          const expectedPartitions =
+            spec.numPartitions ?? this.defaultNumPartitions;
+          const t = byName.get(spec.topic);
+          if (
+            !t ||
+            t.partitions.length < expectedPartitions ||
+            t.partitions.some((p) => p.leader < 0 || p.isr.length === 0)
+          ) {
+            allReady = false;
+            break;
+          }
+        }
+
+        if (allReady) {
+          // 实际触发一次针对分区 leader 的 LIST_OFFSETS，确保 broker 已完成本地托管
+          for (const spec of specs) {
+            const offsets = await admin.fetchTopicOffsets(spec.topic);
+            const expectedPartitions =
+              spec.numPartitions ?? this.defaultNumPartitions;
+            if (offsets.length < expectedPartitions) {
+              allReady = false;
+              break;
+            }
+          }
+        }
+
+        if (allReady) {
+          return;
+        }
+      } catch (err) {
+        lastErr = err;
+      }
+
+      await sleep(100);
+    }
+
+    if (lastErr) {
+      throw lastErr;
+    }
+    throw new AppError({
+      code: "SERVICE_UNAVAILABLE",
+      message: `Kafka topic 未在 ${timeoutMs}ms 内就绪：${topicNames.join(", ")}`,
+      statusCode: 503,
+      retryable: true,
     });
   }
 
@@ -167,26 +241,28 @@ export class KafkaEventBus implements EventBus, JobQueue {
     try {
       const existing = new Set(await admin.listTopics());
       const missing = specs.filter((s) => !existing.has(s.topic));
-      if (missing.length === 0) return;
-
-      try {
-        await admin.createTopics({
-          waitForLeaders: true,
-          topics: missing.map((s) => ({
-            topic: s.topic,
-            numPartitions: s.numPartitions ?? this.defaultNumPartitions,
-            replicationFactor:
-              s.replicationFactor ?? this.defaultReplicationFactor,
-          })),
-        });
-      } catch (err) {
-        // Ignore TopicAlreadyExists race if another worker created topics concurrently
-        const after = new Set(await admin.listTopics());
-        const stillMissing = missing.filter((s) => !after.has(s.topic));
-        if (stillMissing.length > 0) {
-          throw err;
+      if (missing.length > 0) {
+        try {
+          await admin.createTopics({
+            waitForLeaders: true,
+            topics: missing.map((s) => ({
+              topic: s.topic,
+              numPartitions: s.numPartitions ?? this.defaultNumPartitions,
+              replicationFactor:
+                s.replicationFactor ?? this.defaultReplicationFactor,
+            })),
+          });
+        } catch (err) {
+          // Ignore TopicAlreadyExists race if another worker created topics concurrently
+          const after = new Set(await admin.listTopics());
+          const stillMissing = missing.filter((s) => !after.has(s.topic));
+          if (stillMissing.length > 0) {
+            throw err;
+          }
         }
       }
+
+      await this.waitForTopicsReady(admin, specs);
     } finally {
       await admin.disconnect().catch(() => {});
     }
@@ -292,6 +368,10 @@ export class KafkaEventBus implements EventBus, JobQueue {
         });
 
         const removeCrash = consumer.on(consumer.events.CRASH, (event) => {
+          // KafkaJS 遇到可重试的元数据/协调器瞬态错误（如 KRaft 分区刚创建）会触发 restart=true 的 CRASH 并自动重连，不应提前中止订阅
+          if (event.payload.restart) {
+            return;
+          }
           clearTimeout(timer);
           removeGroupJoin();
           removeCrash();
