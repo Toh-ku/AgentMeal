@@ -13,7 +13,7 @@ test.describe("Web UI First-Run Onboarding E2E (ADR 0017)", () => {
       await page.getByRole("button", { name: "注册新账号" }).click();
       await expect(page.getByText("注册 AgentMeal 账号")).toBeVisible();
       await page.getByLabel("用户名").fill("newbie_e2e");
-      await page.getByLabel("密码").fill("NewbiePass123!");
+      await page.getByLabel("密码", { exact: true }).fill("NewbiePass123!");
       await page.getByRole("button", { name: "注册并进入" }).click();
 
       const guide = page.getByTestId("onboarding-guide");

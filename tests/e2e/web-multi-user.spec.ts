@@ -26,7 +26,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await page.goto(server.baseUrl);
       await expect(page.getByText("登录 AgentMeal")).toBeVisible();
       await page.getByLabel("用户名").fill(E2E_ADMIN_USERNAME);
-      await page.getByLabel("密码").fill(E2E_ADMIN_PASSWORD);
+      await page.getByLabel("密码", { exact: true }).fill(E2E_ADMIN_PASSWORD);
       await page.getByRole("button", { name: "登录", exact: true }).click();
 
       await expect(page.getByTestId("app-shell")).toBeVisible();
@@ -52,7 +52,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await expect(page.locator("#auth-invite-code")).toHaveCount(0);
 
       await page.getByLabel("用户名").fill("alice_e2e");
-      await page.getByLabel("密码").fill("AlicePass123!");
+      await page.getByLabel("密码", { exact: true }).fill("AlicePass123!");
       await page.getByRole("button", { name: "注册并进入" }).click();
 
       await expect(page.getByTestId("app-shell")).toBeVisible();
@@ -106,7 +106,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
 
       // 6. Admin logs back in, checks alice_e2e credits & object storage, adjusts credits, then disables alice_e2e
       await page.getByLabel("用户名").fill(E2E_ADMIN_USERNAME);
-      await page.getByLabel("密码").fill(E2E_ADMIN_PASSWORD);
+      await page.getByLabel("密码", { exact: true }).fill(E2E_ADMIN_PASSWORD);
       await page.getByRole("button", { name: "登录", exact: true }).click();
       await page.getByRole("button", { name: "管理后台" }).click();
 
@@ -129,7 +129,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       // Confirm disabled alice_e2e cannot log back in
       await page.getByRole("button", { name: "退出" }).first().click();
       await page.getByLabel("用户名").fill("alice_e2e");
-      await page.getByLabel("密码").fill("AlicePass123!");
+      await page.getByLabel("密码", { exact: true }).fill("AlicePass123!");
       await page.getByRole("button", { name: "登录", exact: true }).click();
       await expect(page.getByText(/禁用/)).toBeVisible();
     } finally {

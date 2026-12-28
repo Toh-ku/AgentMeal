@@ -100,6 +100,6 @@ export async function loginAsE2eAdmin(
   await page.goto(baseUrl);
   await expect(page.getByText("登录 AgentMeal")).toBeVisible();
   await page.getByLabel("用户名").fill(E2E_ADMIN_USERNAME);
-  await page.getByLabel("密码").fill(E2E_ADMIN_PASSWORD);
+  await page.getByLabel("密码", { exact: true }).fill(E2E_ADMIN_PASSWORD);
   await page.getByRole("button", { name: "登录", exact: true }).click();
 }
