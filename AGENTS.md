@@ -1,103 +1,90 @@
 # AGENTS.md
 
-面向所有修改本仓库的 Coding Agent 与人类协作者的工作守则。
+面向本仓库所有人类开发者与 Coding Agent 的通用开发规范。
 
-## 1. 不可妥协红线
+## 1. 技术栈与目录结构
 
-以下规则保护用户的数据、系统安全与团队信任，任何情况下不得绕过。
+- **运行环境**：Node.js >= 22 LTS、pnpm workspace、TypeScript 5.x（`strict: true`）。
+- **主要目录**：
 
-1. **安全失败（Fail-safe）。** 遇到错误、超时、解析失败或不确定状态时，必须走安全降级或交由人工处理，绝不静默放行高风险操作。
-2. **严禁泄露密钥与敏感信息。** 日志、数据库、测试夹具（fixtures）、Prompt、截图及 Git 历史中绝不写入真实密钥、Token 或用户隐私（如小票中的手机号、地址、支付信息）；统一经过脱敏工具处理。
-3. **核心契约同步演进。** `packages/protocol` 属于系统契约，任何改动必须在同一次提交中同步更新规范、所有实现方、调用方与测试。
-4. **尊重开源许可证。** 借鉴外部项目设计时登记到 `docs/references.md`，绝不直接复制许可证不兼容的代码。
-5. **Git 安全纪律。** 默认按逻辑边界做小步原子提交（单人维护期经维护者明确指示可直接在 `main` 提交，多人协作或大型高风险改造优先使用特性分支 + PR）；任何情况下禁止使用 `git reset --hard`、`git push --force` 或 `--no-verify`。
-6. **饮食安全与写操作确认门禁。** 小票/截图识别结果必须先落为 `IntakeDraft` 经用户确认后再入库；Agent 发起的库存扣减、餐食记录与用户画像变更必须落为 `PendingAction` 经用户确认后执行；核心层对已知过敏原（`UserProfile.allergens`）执行确定性校验拦截，严禁静默放行。
-
-## 2. 默认约定
-
-除非维护者明确要求例外，否则必须遵守以下约定；若偏离了某条约定，汇报时必须说明偏离了哪一条以及原因。
-
-### 改动前必读
-
-1. `docs/spec/00-baseline.md`，以及本次改动涉及领域的规范页（含 `05-agent-context.md`）。
-2. 相关规范页顶部「适用 ADR」中列出的决策记录。
-3. 当前正在执行的计划文件（`docs/plans/`，如有）。
-4. `docs/spec/glossary.md`（命名任何新类型、数据表、接口、配置项或界面文案前先查术语表）。
-
-### 文档与代码同提交
-
-| 当你修改了 | 必须在同一次提交中同步更新 |
+| 路径 | 说明 |
 | --- | --- |
-| 系统行为或对外契约 | 对应的 `docs/spec/` 规范页与 `packages/protocol` |
-| 架构边界、依赖方向或难以逆转的技术选型 | 按最小原子原则新增 ADR（`docs/adr/NNNN-*.md`）并更新 `docs/adr/README.md` |
-| 用户可见或协议可见的行为 | `docs/spec/04-delivery.md` 中的 E2E 场景表及其对应测试 |
-| 某个未决问题背后的已验证事实 | `docs/spec/open-questions.md`（写明结论与验证证据） |
-| 实施计划的推进状态 | `docs/plans/README.md` 中对应行的状态 |
-| 对外使用方式、安装步骤或项目定位 | `README.md` |
+| `packages/protocol` | 共享 Zod Schema、API / Tool 契约与错误码 |
+| `packages/core` | 核心领域逻辑与业务编排（纯逻辑，不耦合具体框架或驱动） |
+| `packages/adapters` | 外部依赖适配器（PostgreSQL、Redis、Kafka、S3、Webhook、LLM 网关客户端等） |
+| `apps/server` | HTTP + SSE API 服务与依赖组装入口 |
+| `apps/web` | Web 前端应用（React + Vite + Tailwind CSS） |
+| `apps/llm-gateway` | 统一 LLM / VLM 调用网关 |
+| `apps/worker-*`、`apps/cron` | 异步消费 Worker 与定时任务服务 |
+| `tests/` | 端到端（Playwright / 分布式）测试与夹具 |
+| `docs/` | 规范文档（`spec/`）、架构决策（`adr/`）与计划（`plans/`） |
 
-### ADR 编写原则
+## 2. 左移原则（Shift-Left）
 
-- **最简最小原子决策：** 每篇 ADR 只聚焦**一个**独立、不可再分的关键决策，严禁将多个可独立采纳、拒绝或分阶段落地的主题打包进同一篇 ADR。
-- **边界正交、可独立评审：** 触及不同关注面或信任边界的改动必须拆分为多篇 ADR，并在元数据 `关联` 中声明依赖关系，确保单篇可独立 `Accepted`、`Rejected` 或 `Superseded`。
-- **直给结论、克制篇幅：** 遵循 `docs/adr/TEMPLATE.md` 固定四节，决策条款短句且可直接检验；具体分步改动写入 `docs/plans/`，不在 ADR 中堆砌实现细节。
+将缺陷发现、契约校验、测试验证与安全把关尽可能前置到研发流程的更早阶段，避免把问题留到联调、集成或上线后兜底：
 
-### 代码与验证
+- **设计左移**：编码前先明确需求边界、公共契约（`packages/protocol`）与关键假设，必要时先沉淀规范或 ADR，不带着模糊前提直接实现。
+- **静态检查左移**：充分利用 TypeScript 严格类型、判别联合类型、Zod 边界校验与 `pnpm check:deps` / `pnpm check:docs` 静态检查，尽可能让非法状态在编译期或提交前即被拦截。
+- **测试左移**：开发与修 Bug 同步补充单元测试与回归用例，优先在本地快速验证纯逻辑与边界条件，再进入集成测试和浏览器 E2E 联调。
+- **安全左移**：在数据结构、权限校验、租户隔离、脱敏工具与高风险操作确认门禁等底层机制中内建安全约束，不依赖事后人工审查。
 
-- **技术栈与静态检查：** TypeScript 5.x（`strict: true`、禁止无说明 `any` 与静默吞掉异常）、Node.js >= 22 LTS、pnpm workspace；外部模型与 HTTP 输入统一经 Zod Schema 校验。
-- **核心架构依赖禁令：** `packages/protocol` 不依赖仓库内任何其他业务模块；`packages/core` 不依赖 Web UI、HTTP 框架、具体 SQLite 驱动或特定厂商模型 SDK，仅通过契约与抽象接口通信；同级适配器互不依赖。
-- 优先使用端到端（E2E）测试验证核心业务闭环；对纯逻辑（四层上下文拼装与压缩、过敏原拦截、脱敏、单位标准化、临期计算、边界条件）补充单元测试。
-- 针对改动运行对应的检查与测试命令。**没有实际运行过的检查，绝不能宣称通过。**
+## 3. 代码规范
 
-### 语言与写作风格
+- **类型安全**：保持 TypeScript 严格模式；避免无说明的 `any`、非空断言（`!`）与类型强转；跨进程、HTTP、外部模型与环境变量输入统一使用 Zod Schema 校验。
+- **命名风格**：
+  - 类型、接口、类、React 组件：`PascalCase`
+  - 变量、函数、方法、属性：`camelCase`
+  - 常量：`UPPER_SNAKE_CASE`
+  - 数据库表与列名：`snake_case`
+  - 文件与目录名：`kebab-case`（React 组件文件可用 `PascalCase`）
+- **错误处理**：禁止静默吞掉异常；遇到错误、超时或解析失败时按安全失败（Fail-safe）原则返回明确错误码或走降级路径。
+- **清晰与克制**：保持函数与模块职责单一，避免过度抽象和无关改动；新增公共契约或修改既有行为时，同步更新所有调用方与相关文档。
+- **文档与注释**：代码注释写清「为什么」而非重复「做什么」；文档使用简洁的简体中文，每篇 Markdown 保持单个一级标题（H1），站内链接使用相对路径。
 
-- 规范、ADR、计划与 PR 说明使用简洁的简体中文：短句、常用词、事实优先用表格，每页仅一个一级标题（H1），站内跳转使用相对链接。
-- 代码标识符遵循 TypeScript 标准命名风格（类型/组件 `PascalCase`、变量/函数 `camelCase`、SQL 列 `snake_case`、文件 `kebab-case`）并与 `docs/spec/glossary.md` 术语表严格一致。
-- 回复维护者时使用维护者当前使用的语言。
 
-### 提交规范
+## 4. 模块依赖边界
 
-- **提交信息（Conventional Commits）**:
-  - 标题格式：<type>(<scope>): <简短英文摘要>
-  - type：feat、fix、docs、style、refactor、perf、test、build、ci、chore、revert
-  - scope：可选，表示影响范围
-  - 摘要：用英文祈使句，小写开头，不加句号，尽量不超过 72 字符
-  - 标题只概括“做了什么”；具体改动、原因和影响写在空行后的正文中
-  - 破坏性变更用 ! 或 BREAKING CHANGE: 标明
+由 `pnpm check:deps` 自动校验，开发时须遵守：
 
-- **原子提交**：每次提交只聚焦一个明确目标，避免将无关格式化、文档与大范围重构混在同一提交中。
-- **不提交构建与本地产物**：禁止提交 `target/`、`node_modules/`
-- **变更边界沟通**：当实现过程中发现必须修改既有公共契约、核心 Schema 或打破某条 ADR 时，先停下与维护者确认并同步更新文档。
+- `packages/protocol` 不依赖仓库内其他任何包。
+- `packages/core` 不依赖 Web UI、HTTP 框架（如 Hono）、具体数据库/中间件驱动（如 `pg`、`ioredis`、`kafkajs`）或特定厂商模型 SDK，仅依赖契约与抽象接口。
+- `packages/adapters` 下同级子适配器之间互不直接引用。
+- `apps/web` 仅通过 HTTP / SSE 与后端通信，不直接依赖后端服务或 `packages/core`、`packages/adapters`。
 
-### Issue 与 Pull Request
+## 5. 安全与隐私
 
-- **Issue** 必须使用 `.github/ISSUE_TEMPLATE/` 中的表单（`bug.yml` 或 `feature.yml`），不接受空白 Issue；安全漏洞通过私密渠道报告，严禁公开披露。
-- **Issue 标题：** `[Bug] <现象>` 或 `[Feature] <诉求>`；Bug 需注明版本/commit、环境、复现步骤、实际结果、预期结果，并诚实写明未验证部分。
-- **PR 标题：** `type(scope): 用户看到的变化`；`fix` 写现象与触发条件，不写内部实现细节。
-- **PR 正文：** 严格遵循 `.github/pull_request_template.md`，保留全部小节（不适用填「无」，不要删节）。
-- **验证表：** 仅列出实际执行过的命令、真实结果和运行环境；跳过、失败或未运行须如实填写。
-- **风险区：** 触及安全边界、核心契约、密钥/日志或不可逆操作时必须勾选，并用一句话说明为何仍然安全。
-- 一个 PR 只完成一个逻辑变更，并用 `Closes #N` 或 `Refs #N` 关联对应 Issue。
+- **严禁泄露敏感信息**：代码、日志、数据库、测试夹具、截图与 Git 历史中不得包含真实密钥、Token、密码或用户隐私数据；输出前做脱敏处理。
+- **最小权限与显式确认**：涉及用户数据变更或高风险操作（如库存扣减、记录写入、批量清理）须遵循既定鉴权、租户隔离与用户确认机制，不得绕过校验。
+- **开源合规**：引入第三方依赖或参考外部代码时遵守对应开源许可证。
 
-### 遇到不确定时
+## 6. 测试与验证
 
-- 无法现场核实的事实必须标为 `**(待验证)**` 并说明排查位置，同时按需登记到 `docs/spec/open-questions.md`。
-- 执行计划时一旦触发 **STOP 条件**，立即停止并向维护者汇报，不要擅自猜测或临场发挥。
+- **测试策略**：核心业务闭环用端到端测试覆盖，纯逻辑与边界条件用单元测试覆盖；修复 Bug 时尽量补充对应的回归测试。
+- **常用校验命令**：
 
-## 3. 仓库地图
-
-| 路径 | 内容 |
+| 命令 | 作用 |
 | --- | --- |
-| `docs/spec/` | 系统做什么及其契约（按编号组织的规范页 `00–08`、术语表与未决问题） |
-| `docs/adr/` | 为什么这样设计（架构决策记录与索引） |
-| `docs/plans/` | 面向 Agent 的分步可执行实施计划与总状态表 |
-| `.github/` | Issue 表单、PR 模板与自动化检查工作流 |
-| `packages/protocol` | 共享 Zod Schema、Tool 契约、API 契约与错误码（M1 创建） |
-| `packages/core` | 核心领域逻辑、小票入库流、四层上下文引擎与 Agent 编排（M1 创建） |
-| `packages/adapters` | SQLite、本地附件存储与基于 Pi SDK（`pi-agent-core` + `pi-ai`）的 Agent 运行时与模型适配器（M1 创建） |
-| `packages/fakes` | 确定性测试替身与脱敏夹具（M1 创建） |
-| `apps/server` | 本地 HTTP + SSE API 服务与依赖组装根（M1 创建） |
-| `apps/web` | 手机与桌面自适应 Web 前端（M2 创建） |
+| `pnpm check:docs` | 校验文档结构、索引与相对链接 |
+| `pnpm check:deps` | 校验模块依赖边界 |
+| `pnpm typecheck` | 全仓库 TypeScript 严格类型检查 |
+| `pnpm test` | 运行 Vitest 单元测试 |
+| `pnpm build` | 构建前端产物 |
+| `pnpm test:e2e:web` | 运行 Playwright 浏览器 E2E 测试 |
+| `pnpm check` | 一键运行文档、依赖、类型与单元测试 |
 
-## 4. 维护本文件
+- **如实汇报**：只宣称实际执行并通过的检查结果；未运行、跳过或失败的项必须明确说明。
 
-保持规则简短、明确且可检验；凡是能用脚本自动检查的规则，都应沉淀为 CI 检查。
+## 7. Git 与协作规范
+
+- **提交信息（Conventional Commits）**：
+  - 格式：`<type>(<scope>): <简短英文摘要>`（摘要使用小写祈使句、不加句号，尽量不超过 72 字符）
+  - 常用 `type`：`feat`、`fix`、`docs`、`refactor`、`perf`、`test`、`build`、`ci`、`chore`、`revert`
+  - 标题只概括“做了什么”；具体改动、原因和影响写在正文中
+  - 破坏性变更使用 `!` 或在正文添加 `BREAKING CHANGE:` 说明
+- **提交纪律**：
+  - 按逻辑边界做小步原子提交，避免将无关格式化或大范围重构混在同一提交中。
+  - 禁止提交 `node_modules/`、`dist/`、测试产物及本地 `.env` 等敏感/构建文件。
+  - 禁止使用 `git reset --hard`、`git push --force` 或 `--no-verify`。
+- **Pull Request**：
+  - PR 标题遵循 Conventional Commits 格式，正文按 `.github/pull_request_template.md` 保留全部小节（不适用项填「无」）。
+  - 修改核心契约（`packages/protocol`）、系统行为或架构决策时，在同一次提交/PR 中同步更新对应文档与测试。
