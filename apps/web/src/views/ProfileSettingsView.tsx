@@ -34,6 +34,7 @@ import {
   MobileSectionNav,
   type SectionNavItem,
 } from "../components/MobileSectionNav";
+import { InfoTip } from "../components/InfoTip";
 import { api } from "../lib/api";
 import {
   CREDIT_LEDGER_TYPE_LABELS,
@@ -476,12 +477,15 @@ export function ProfileSettingsView({
     <div ref={scrollRef} className="h-full overflow-y-auto bg-canvas">
       <div className="page-narrow">
         {/* Page header */}
-        <div className="page-header mb-4 md:mb-5">
-          <div>
-            <h2 className="page-title hidden md:block">饮食画像与偏好设置</h2>
-            <p className="page-desc">
-              长期偏好与过敏原红线会自动生效，无需手动点击保存。
-            </p>
+        <div className="mb-4 flex items-center justify-between gap-3 md:mb-5">
+          <div className="flex items-center gap-1.5">
+            <h2 className="page-title hidden md:block">饮食画像与设置</h2>
+            <span className="hidden md:inline-flex">
+              <InfoTip
+                align="left"
+                text="忌口、过敏原与厨房条件修改后会自动保存，并用于每轮菜谱推荐。"
+              />
+            </span>
           </div>
           {onReplayOnboarding ? (
             <button
@@ -553,11 +557,12 @@ export function ProfileSettingsView({
                 className="scroll-mt-16 space-y-3.5 md:scroll-mt-16"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h3 className="section-title">饮食画像与安全红线</h3>
-                    <p className="section-desc">
-                      修改后自动保存，立即作用于后续推荐与安全校验。
-                    </p>
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="section-title">饮食画像</h3>
+                    <InfoTip
+                      align="left"
+                      text="所有偏好修改后都会自动保存，无需手动点击保存按钮。"
+                    />
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {saveState === "saving" ? (
@@ -568,7 +573,7 @@ export function ProfileSettingsView({
                     ) : saveState === "saved" ? (
                       <span className="badge badge-ok">
                         <Check className="h-3 w-3" />
-                        已自动保存
+                        已保存
                       </span>
                     ) : saveState === "error" ? (
                       <button
@@ -583,21 +588,19 @@ export function ProfileSettingsView({
                   </div>
                 </div>
 
-                {/* Allergen redline callout (unmistakable safety focus) */}
+                {/* Allergen redline callout */}
                 <div className="rounded-2xl bg-danger-soft/80 p-4 md:p-5">
-                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-danger-strong">
-                      <ShieldAlert
-                        className="h-4 w-4 shrink-0"
-                        aria-hidden="true"
-                      />
-                      过敏原红线
-                    </div>
-                    <span className="badge badge-danger">强制拦截</span>
+                  <div className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-danger-strong">
+                    <ShieldAlert
+                      className="h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>过敏原</span>
+                    <InfoTip
+                      align="left"
+                      text="填写后推荐菜谱时会严格避开这些食材，绝不推荐。"
+                    />
                   </div>
-                  <p className="mb-3 text-xs text-ink-2">
-                    已知过敏原将被严格拦截，不会出现在任何推荐菜谱中。
-                  </p>
                   <TagEditor
                     values={profile.allergens}
                     placeholder="输入过敏原（如花生、虾、牛奶、麸质）后回车"
@@ -613,11 +616,12 @@ export function ProfileSettingsView({
                   {/* Dislikes & Tastes */}
                   <div className="grid divide-y divide-line/70 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                     <div className="space-y-2.5 px-4 py-4 md:px-5">
-                      <div>
+                      <div className="flex items-center gap-1.5">
                         <p className="text-sm font-medium text-ink">长期忌口</p>
-                        <p className="text-xs text-ink-3">
-                          推荐时尽量避开的食材
-                        </p>
+                        <InfoTip
+                          align="left"
+                          text="不爱吃、希望推荐时尽量避开的食材。"
+                        />
                       </div>
                       <TagEditor
                         values={profile.dislikes}
@@ -628,11 +632,12 @@ export function ProfileSettingsView({
                       />
                     </div>
                     <div className="space-y-2.5 px-4 py-4 md:px-5">
-                      <div>
+                      <div className="flex items-center gap-1.5">
                         <p className="text-sm font-medium text-ink">口味偏好</p>
-                        <p className="text-xs text-ink-3">
-                          偏好的调味方向或饮食风格
-                        </p>
+                        <InfoTip
+                          align="left"
+                          text="平时偏好的调味方向或饮食风格。"
+                        />
                       </div>
                       <TagEditor
                         values={profile.tastes}
@@ -647,16 +652,17 @@ export function ProfileSettingsView({
 
                   {/* Default servings */}
                   <div className="list-row flex-wrap">
-                    <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <label
                         htmlFor="profile-default-servings"
                         className="text-sm font-medium text-ink"
                       >
                         默认用餐人数
                       </label>
-                      <p className="text-xs text-ink-3">
-                        生成菜谱份量与食材估算的默认基准
-                      </p>
+                      <InfoTip
+                        align="left"
+                        text="生成菜谱份量与估算食材用量时的默认人数。"
+                      />
                     </div>
                     <div className="flex items-center gap-2">
                       <input
@@ -682,16 +688,17 @@ export function ProfileSettingsView({
 
                   {/* Max prep minutes */}
                   <div className="list-row flex-wrap">
-                    <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <label
                         htmlFor="profile-max-prep"
                         className="text-sm font-medium text-ink"
                       >
                         默认烹饪耗时上限
                       </label>
-                      <p className="text-xs text-ink-3">
-                        留空表示不限制烹饪时长
-                      </p>
+                      <InfoTip
+                        align="left"
+                        text="留空表示不限制做菜时间。"
+                      />
                     </div>
                     <div className="flex items-center gap-2">
                       <input
@@ -714,13 +721,14 @@ export function ProfileSettingsView({
                     </div>
                   </div>
 
-                  {/* Appliances — soft active chips, zero blinding white blocks */}
+                  {/* Appliances */}
                   <div className="space-y-3 px-4 py-4 md:px-5">
-                    <div>
+                    <div className="flex items-center gap-1.5">
                       <p className="text-sm font-medium text-ink">可用厨具</p>
-                      <p className="text-xs text-ink-3">
-                        点选厨房常备设备，推荐将匹配对应做法
-                      </p>
+                      <InfoTip
+                        align="left"
+                        text="点选家里有的设备，推荐菜谱会匹配对应做法。"
+                      />
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {Array.from(
@@ -757,13 +765,14 @@ export function ProfileSettingsView({
 
                   {/* Pantry staples */}
                   <div className="space-y-3 px-4 py-4 md:px-5">
-                    <div>
+                    <div className="flex items-center gap-1.5">
                       <p className="text-sm font-medium text-ink">
                         常备基础调料
                       </p>
-                      <p className="text-xs text-ink-3">
-                        点选标记家中常备调料，不占用冰箱库存清单
-                      </p>
+                      <InfoTip
+                        align="left"
+                        text="点选家中常备调料，不会占用冰箱库存列表。"
+                      />
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {Array.from(
@@ -829,20 +838,16 @@ export function ProfileSettingsView({
               id="section-appearance"
               className="scroll-mt-16 space-y-3 md:scroll-mt-8"
             >
-              <div>
+              <div className="flex items-center gap-1.5">
                 <h3 className="section-title">外观与主题</h3>
-                <p className="section-desc">
-                  仅保存于当前浏览器，随时切换浅色与深色阅读体验。
-                </p>
+                <InfoTip
+                  align="left"
+                  text="仅保存在当前浏览器，可随时切换浅色、深色或跟随系统。"
+                />
               </div>
               <div className="list-group">
                 <div className="list-row flex-wrap">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-ink">界面主题</p>
-                    <p className="text-xs text-ink-3">
-                      选择浅色、深色或自动跟随系统外观
-                    </p>
-                  </div>
+                  <p className="text-sm font-medium text-ink">界面主题</p>
                   <div
                     role="group"
                     aria-label="界面主题选择"
@@ -875,11 +880,12 @@ export function ProfileSettingsView({
               className="scroll-mt-16 space-y-3 md:scroll-mt-8"
             >
               <div className="flex items-center justify-between gap-2">
-                <div>
+                <div className="flex items-center gap-1.5">
                   <h3 className="section-title">近 14 天餐食记录</h3>
-                  <p className="section-desc">
-                    近 5 天记录会自动参与去重，减少连续重复推荐。
-                  </p>
+                  <InfoTip
+                    align="left"
+                    text="最近 5 天吃过的菜会自动参与去重，减少连续几天重样推荐。"
+                  />
                 </div>
                 <span className="badge tabular-nums">{mealLogs.length} 条</span>
               </div>
@@ -978,16 +984,16 @@ export function ProfileSettingsView({
               className="scroll-mt-16 space-y-3 md:scroll-mt-8"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="section-title">账号 Token 额度与消费流水</h3>
-                  <p className="section-desc">
-                    先预冻结少量额度，完成后按真实 Token 成本多退少补；失败或缓存命中全额退还。
-                  </p>
+                <div className="flex items-center gap-1.5">
+                  <h3 className="section-title">账号额度</h3>
+                  <InfoTip
+                    align="left"
+                    text="对话推荐与小票识别按实际用量扣减，失败或未完成不会扣费。"
+                  />
                 </div>
                 {creditView ? (
                   <span className="badge badge-accent tabular-nums">
-                    可用 {formatCredits(getAvailableCredits(creditView.account))}{" "}
-                    Credits
+                    可用 {formatCredits(getAvailableCredits(creditView.account))}
                   </span>
                 ) : null}
               </div>
@@ -1101,13 +1107,14 @@ export function ProfileSettingsView({
               id="section-reminders"
               className="scroll-mt-16 space-y-3 md:scroll-mt-8"
             >
-              <div>
+              <div className="flex items-center gap-1.5">
                 <h3 className="section-title">
                   临期食材提醒（Webhook 轻推送）
                 </h3>
-                <p className="section-desc">
-                  冰箱有临期食材时，按设定整点每日推送 1 次摘要（零后台模型消耗，仅支持公网 HTTPS）。
-                </p>
+                <InfoTip
+                  align="left"
+                  text="有食材快过期时每天按设定时间提醒 1 次，仅支持公网 HTTPS 地址。"
+                />
               </div>
 
               <form
@@ -1116,16 +1123,17 @@ export function ProfileSettingsView({
               >
                 {/* Toggle row */}
                 <div className="list-row">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <label
                       htmlFor="reminder-enabled"
                       className="cursor-pointer text-sm font-medium text-ink"
                     >
                       启用每日临期提醒
                     </label>
-                    <p className="text-xs text-ink-3">
-                      地址与密钥独立加密存于服务端，只写不回传
-                    </p>
+                    <InfoTip
+                      align="left"
+                      text="推送地址与密钥加密保存在服务端，保存后不再明文显示。"
+                    />
                   </div>
                   <input
                     id="reminder-enabled"
@@ -1229,9 +1237,18 @@ export function ProfileSettingsView({
                 <div className="space-y-3.5 px-4 py-4 md:px-5">
                   <div className="grid gap-3.5 sm:grid-cols-2">
                     <div>
-                      <label className="label" htmlFor="reminder-webhook-url">
-                        Webhook HTTPS 地址（只写不回传）
-                      </label>
+                      <div className="mb-1.5 flex items-center gap-1">
+                        <label
+                          className="label !mb-0"
+                          htmlFor="reminder-webhook-url"
+                        >
+                          Webhook HTTPS 地址
+                        </label>
+                        <InfoTip
+                          align="left"
+                          text="仅用于保存，不回显明文；留空提交则保持原有地址不变。"
+                        />
+                      </div>
                       <input
                         id="reminder-webhook-url"
                         type="password"
@@ -1272,12 +1289,18 @@ export function ProfileSettingsView({
                   {reminderChannel === "feishu" ? (
                     <div>
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label
-                          className="label !mb-0"
-                          htmlFor="reminder-signing-secret"
-                        >
-                          签名校验密钥（可选）
-                        </label>
+                        <div className="flex items-center gap-1">
+                          <label
+                            className="label !mb-0"
+                            htmlFor="reminder-signing-secret"
+                          >
+                            签名校验密钥（可选）
+                          </label>
+                          <InfoTip
+                            align="left"
+                            text="飞书机器人开启「签名校验」时填写，推送时会自动附带签名。"
+                          />
+                        </div>
                         {reminderView?.signingSecretConfigured ? (
                           <button
                             type="button"
@@ -1314,10 +1337,6 @@ export function ProfileSettingsView({
                         }
                         className="input h-10 font-mono text-base md:h-9 md:text-xs"
                       />
-                      <p className="hint">
-                        飞书机器人开启「签名校验」时填写，推送将自动附带{" "}
-                        <code>timestamp</code> 与 HmacSHA256 <code>sign</code>。
-                      </p>
                     </div>
                   ) : null}
                 </div>
@@ -1402,22 +1421,24 @@ export function ProfileSettingsView({
               id="section-privacy"
               className="scroll-mt-16 space-y-3 md:scroll-mt-8"
             >
-              <div>
+              <div className="flex items-center gap-1.5">
                 <h3 className="section-title">数据与隐私</h3>
-                <p className="section-desc">
-                  管理小票原图存储；清理仅移除已确认或失败草稿的图片文件，食材库存不受影响。
-                </p>
+                <InfoTip
+                  align="left"
+                  text="可随时清理已入库或失败的小票原图释放空间，不会影响已有食材与记录。"
+                />
               </div>
 
               <div className="list-group">
                 <div className="list-row flex-wrap">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <p className="text-sm font-medium text-ink">
                       清理已确认小票原图
                     </p>
-                    <p className="text-xs text-ink-3">
-                      待核对草稿受保护，已入库记录永久保留
-                    </p>
+                    <InfoTip
+                      align="left"
+                      text="待核对草稿受保护，已入库的食材记录不会受影响。"
+                    />
                   </div>
                   <button
                     type="button"
