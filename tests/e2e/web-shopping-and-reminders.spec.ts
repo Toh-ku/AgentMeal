@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  mainNav,
   loginAsE2eAdmin,
   SAMPLE_PNG_BUFFER,
   startWebE2eServer,
@@ -41,10 +42,10 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
       await expect(page.getByText("已更新")).toBeVisible();
 
       // 2. Navigate to Inventory -> switch to 待买清单 tab -> verify 2 pending items
-      await page.getByRole("button", { name: "食材库存" }).first().click();
+      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
       await page.getByRole("tab", { name: /待买清单/ }).click();
-      await expect(page.getByText("西红柿")).toBeVisible();
-      await expect(page.getByText("鲜牛奶")).toBeVisible();
+      await expect(page.getByText("西红柿", { exact: true })).toBeVisible();
+      await expect(page.getByText("鲜牛奶", { exact: true })).toBeVisible();
 
       // 3. Upload receipt containing 西红柿 & 鸡蛋 -> confirm -> verify auto-reconciliation toast + badge
       await page.getByRole("button", { name: "拍照/小票录入" }).first().click();
@@ -63,7 +64,7 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
       await expect(page.getByText("已由小票自动核销")).toBeVisible();
 
       // 4. Navigate to Profile & Settings -> configure Webhook reminder -> test send
-      await page.getByRole("button", { name: "画像与设置" }).first().click();
+      await mainNav(page).getByRole("button", { name: "画像与设置", exact: true }).click();
       await expect(
         page.getByText("临期食材提醒（Webhook 轻推送）"),
       ).toBeVisible();

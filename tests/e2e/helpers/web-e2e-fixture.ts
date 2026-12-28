@@ -11,6 +11,15 @@ export const E2E_ADMIN_PASSWORD = "E2eAdminPassword123!";
 export const SAMPLE_JPEG_BUFFER = Buffer.from(SAMPLE_JPEG_BYTES);
 export const SAMPLE_PNG_BUFFER = Buffer.from(SAMPLE_PNG_BYTES);
 
+/**
+ * Desktop primary navigation (sidebar). Scoping tab clicks here avoids
+ * collisions with conversation titles in the history sidebar, which can
+ * reuse labels such as "今天吃什么".
+ */
+export function mainNav(page: Page) {
+  return page.getByRole("navigation", { name: "主导航" });
+}
+
 export interface StartedFixtureServer {
   baseUrl: string;
   stop: () => Promise<void>;

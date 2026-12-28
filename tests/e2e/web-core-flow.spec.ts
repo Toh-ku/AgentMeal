@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  mainNav,
   loginAsE2eAdmin,
   SAMPLE_JPEG_BUFFER,
   startWebE2eServer,
@@ -15,7 +16,7 @@ test.describe("Web UI Browser E2E", () => {
       await expect(page.getByTestId("app-shell")).toBeVisible();
 
       // 1. Go to Inventory and upload a receipt image
-      await page.getByRole("button", { name: "食材库存" }).click();
+      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
       await page.getByRole("button", { name: "拍照/小票录入" }).click();
       await expect(page.getByText("小票 / 订单截图识别入库")).toBeVisible();
 
@@ -47,7 +48,7 @@ test.describe("Web UI Browser E2E", () => {
       await expect(page.getByText("500 g")).toBeVisible();
 
       // 2. Switch to Chat and request a recommendation
-      await page.getByRole("button", { name: "今天吃什么" }).click();
+      await mainNav(page).getByRole("button", { name: "今天吃什么", exact: true }).click();
       const textarea = page.locator("textarea");
       await textarea.fill("今晚2人20分钟内推荐吃什么，不要辣");
       await page.getByRole("button", { name: "发送" }).click();
@@ -78,18 +79,18 @@ test.describe("Web UI Browser E2E", () => {
       await expect(approveButtons.first()).toBeVisible();
 
       // Before approval, inventory MUST remain untouched (still 10 个)
-      await page.getByRole("button", { name: "食材库存" }).click();
+      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
       await expect(page.getByText("10 个")).toBeVisible();
 
       // Approve inventory_consume card and verify stock deducts to 8 个
-      await page.getByRole("button", { name: "今天吃什么" }).click();
+      await mainNav(page).getByRole("button", { name: "今天吃什么", exact: true }).click();
       const consumeCard = page.locator("div.rounded-xl", {
         hasText: "库存扣减建议",
       });
       await consumeCard.getByRole("button", { name: "确认生效" }).click();
       await expect(consumeCard.getByText("已生效")).toBeVisible();
 
-      await page.getByRole("button", { name: "食材库存" }).click();
+      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
       await expect(page.getByText("8 个")).toBeVisible();
     } finally {
       await server.stop();

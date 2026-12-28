@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  mainNav,
   loginAsE2eAdmin,
   startWebE2eServer,
 } from "./helpers/web-e2e-fixture.js";
@@ -24,11 +25,11 @@ test.describe("Web UI Chat Persistence & Non-Blocking Navigation E2E (ADR 0031)"
       await expect(page.getByText(/第一阶段：正在分析冰箱库存/).first()).toBeVisible();
 
       // Switch to Inventory tab while streaming
-      await page.getByRole("button", { name: "食材库存" }).click();
+      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
       await expect(page.getByRole("button", { name: "拍照/小票录入" })).toBeVisible();
 
       // Switch back to Chat tab and verify full response finishes cleanly
-      await page.getByRole("button", { name: "今天吃什么" }).click();
+      await mainNav(page).getByRole("button", { name: "今天吃什么", exact: true }).click();
       await expect(page.getByText(/附带15分钟快手步骤/).first()).toBeVisible({
         timeout: 10_000,
       });

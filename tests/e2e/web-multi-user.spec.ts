@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  mainNav,
   E2E_ADMIN_PASSWORD,
   E2E_ADMIN_USERNAME,
   SAMPLE_JPEG_BUFFER,
@@ -31,11 +32,11 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
 
       await expect(page.getByTestId("app-shell")).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "管理后台", exact: true }),
+        mainNav(page).getByRole("button", { name: "管理后台", exact: true }),
       ).toBeVisible();
 
       // 2. Admin checks LLM Gateway readiness & confirms legacy invite section is removed
-      await page.getByRole("button", { name: "管理后台", exact: true }).click();
+      await mainNav(page).getByRole("button", { name: "管理后台", exact: true }).click();
       await expect(page.getByText("管理员轻运维后台")).toBeVisible();
       await expect(page.getByTestId("admin-gateway-status")).toContainText(
         "LLM Gateway 已连接就绪",
@@ -57,11 +58,11 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
 
       await expect(page.getByTestId("app-shell")).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "管理后台", exact: true }),
+        mainNav(page).getByRole("button", { name: "管理后台", exact: true }),
       ).toBeHidden();
 
       // 4. Regular user checks initial Account Token Credits & confirms zero provider/key input
-      await page.getByRole("button", { name: "画像与设置" }).click();
+      await mainNav(page).getByRole("button", { name: "画像与设置", exact: true }).click();
       const creditsSection = page.getByTestId("profile-credits-section");
       await expect(creditsSection).toBeVisible();
       await expect(page.getByTestId("credits-available")).toHaveText("10,000");
@@ -71,7 +72,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await expect(page.locator("#section-provider")).toHaveCount(0);
 
       // 5. Regular user uploads receipt (presigned MinIO + worker-receipt) & chats (worker-agent)
-      await page.getByRole("button", { name: "食材库存" }).click();
+      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
       await page.getByRole("button", { name: "拍照/小票录入" }).click();
       await page.locator('input[type="file"]').setInputFiles({
         name: "receipt.jpg",
@@ -84,7 +85,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await page.getByRole("button", { name: /确认入库/ }).click();
       await expect(page.getByText("已确认入库 2 项食材")).toBeVisible();
 
-      await page.getByRole("button", { name: "今天吃什么" }).click();
+      await mainNav(page).getByRole("button", { name: "今天吃什么", exact: true }).click();
       await page.locator("textarea").fill("今晚推荐吃什么");
       await page.getByRole("button", { name: "发送" }).click();
       await expect(page.getByText(/番茄滑蛋/).first()).toBeVisible({
@@ -92,7 +93,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       });
 
       // Verify Token Credits were settled (consumed > 0, available < 10,000)
-      await page.getByRole("button", { name: "画像与设置" }).click();
+      await mainNav(page).getByRole("button", { name: "画像与设置", exact: true }).click();
       await expect(page.getByTestId("credits-consumed")).not.toHaveText("0");
       await expect(page.getByTestId("credits-available")).not.toHaveText(
         "10,000",
@@ -108,7 +109,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await page.getByLabel("用户名").fill(E2E_ADMIN_USERNAME);
       await page.getByLabel("密码", { exact: true }).fill(E2E_ADMIN_PASSWORD);
       await page.getByRole("button", { name: "登录", exact: true }).click();
-      await page.getByRole("button", { name: "管理后台" }).click();
+      await mainNav(page).getByRole("button", { name: "管理后台", exact: true }).click();
 
       const aliceRow = page.getByTestId("admin-user-row-alice_e2e");
       await expect(aliceRow).toBeVisible();

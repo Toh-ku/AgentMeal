@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { startWebE2eServer } from "./helpers/web-e2e-fixture.js";
+import { mainNav, startWebE2eServer } from "./helpers/web-e2e-fixture.js";
 
 test.describe("Web UI First-Run Onboarding E2E (ADR 0017)", () => {
   test("E2E-WEB-ONBOARDING: guides new user through 3-step setup, opens receipt modal, persists across reload, and supports replay + skip", async ({
@@ -47,7 +47,7 @@ test.describe("Web UI First-Run Onboarding E2E (ADR 0017)", () => {
       await expect(page.getByTestId("onboarding-guide")).toBeHidden();
 
       // 4. Profile & Settings reflects saved onboarding data and allows replaying the guide
-      await page.getByRole("button", { name: "画像与设置" }).click();
+      await mainNav(page).getByRole("button", { name: "画像与设置", exact: true }).click();
       await expect(page.getByRole("button", { name: "移除 花生" })).toBeVisible();
       await expect(page.getByRole("button", { name: "移除 香菜" })).toBeVisible();
       await expect(
