@@ -15,7 +15,6 @@ import {
   parseJsonColumn,
   toIsoString,
   toNullableInt,
-  toNullableIsoString,
 } from "./mappers.js";
 import { assertSafeUserId } from "./pools.js";
 import type { PgTransactionManager } from "./transaction-manager.js";
@@ -24,7 +23,6 @@ interface ConversationRow {
   id: string;
   user_id: string;
   title: string;
-  archived_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -72,7 +70,6 @@ function mapConversationRow(row: ConversationRow): Conversation {
   return {
     id: row.id,
     title: row.title,
-    archivedAt: toNullableIsoString(row.archived_at),
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
   };
@@ -144,15 +141,14 @@ export class PgConversationRepository implements ConversationRepository {
     return this.txManager.withTenantWrite(this.userId, async (client) => {
       const res = await client.query<ConversationRow>(
         `INSERT INTO conversations (
-           id, user_id, title, archived_at, created_at, updated_at
+           id, user_id, title, created_at, updated_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, user_id, title, archived_at, created_at, updated_at`,
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, user_id, title, created_at, updated_at`,
         [
           conversation.id,
           this.userId,
           conversation.title,
-          conversation.archivedAt,
           conversation.createdAt,
           conversation.updatedAt,
         ],
@@ -164,7 +160,7 @@ export class PgConversationRepository implements ConversationRepository {
   async findConversationById(id: string): Promise<Conversation | null> {
     return this.txManager.withTenantRead(this.userId, async (client) => {
       const res = await client.query<ConversationRow>(
-        `SELECT id, user_id, title, archived_at, created_at, updated_at
+        `SELECT id, user_id, title, created_at, updated_at
          FROM conversations
          WHERE user_id = $1 AND id = $2`,
         [this.userId, id],
@@ -177,15 +173,7 @@ export class PgConversationRepository implements ConversationRepository {
     options?: ListConversationsQuery,
   ): Promise<Conversation[]> {
     return this.txManager.withTenantRead(this.userId, async (client) => {
-      const clauses: string[] = ["user_id = $1"];
       const params: unknown[] = [this.userId];
-
-      if (options?.archivedOnly) {
-        clauses.push("archived_at IS NOT NULL");
-      } else if (!options?.includeArchived) {
-        clauses.push("archived_at IS NULL");
-      }
-
       let limitClause = "";
       if (options?.limit !== undefined) {
         params.push(Math.max(1, options.limit));
@@ -193,9 +181,9 @@ export class PgConversationRepository implements ConversationRepository {
       }
 
       const res = await client.query<ConversationRow>(
-        `SELECT id, user_id, title, archived_at, created_at, updated_at
+        `SELECT id, user_id, title, created_at, updated_at
          FROM conversations
-         WHERE ${clauses.join(" AND ")}
+         WHERE user_id = $1
          ORDER BY updated_at DESC, id DESC
          ${limitClause}`,
         params,
@@ -209,15 +197,13 @@ export class PgConversationRepository implements ConversationRepository {
       const res = await client.query<ConversationRow>(
         `UPDATE conversations
          SET title = $3,
-             archived_at = $4,
-             updated_at = $5
+             updated_at = $4
          WHERE user_id = $1 AND id = $2
-         RETURNING id, user_id, title, archived_at, created_at, updated_at`,
+         RETURNING id, user_id, title, created_at, updated_at`,
         [
           this.userId,
           conversation.id,
           conversation.title,
-          conversation.archivedAt,
           conversation.updatedAt,
         ],
       );

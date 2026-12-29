@@ -244,7 +244,6 @@ export type ContextSummary = z.infer<typeof ContextSummarySchema>;
 export const ConversationSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1).max(160),
-  archivedAt: IsoDateStringSchema.nullable().default(null),
   createdAt: IsoDateStringSchema,
   updatedAt: IsoDateStringSchema,
 });

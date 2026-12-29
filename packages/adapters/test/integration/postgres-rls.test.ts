@@ -49,11 +49,15 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
 
     await pools.ping();
     const first = await runPgMigrations(pools.systemPool);
-    expect(first.applied.length + first.skipped.length).toBeGreaterThanOrEqual(2);
+    expect(first.applied.length + first.skipped.length).toBeGreaterThanOrEqual(3);
 
     const second = await runPgMigrations(pools.systemPool);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toEqual(["0001_init", "0002_rls_policies"]);
+    expect(second.skipped).toEqual([
+      "0001_init",
+      "0002_rls_policies",
+      "0003_drop_conversation_archive",
+    ]);
   });
 
   afterAll(async () => {
@@ -383,7 +387,6 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
     const convA = await reposA.conversations.createConversation({
       id: uid("conv"),
       title: "租户A私有会话",
-      archivedAt: null,
       createdAt: now,
       updatedAt: now,
     });
@@ -525,7 +528,6 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
     const conv = await reposA.conversations.createConversation({
       id: uid("conv"),
       title: "压缩并发测试",
-      archivedAt: null,
       createdAt: now,
       updatedAt: now,
     });

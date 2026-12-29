@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatDateShort,
+  fromDateInputValue,
   getCategoryLabel,
+  getDaysRemaining,
   getSmartDecrementStep,
+  offsetLocalDateInputValue,
+  toDateInputValue,
 } from "../src/lib/format.js";
 
 describe("format UI helpers", () => {
@@ -41,5 +46,26 @@ describe("format UI helpers", () => {
       step: 30,
       label: "-30 g",
     });
+  });
+
+  it("round-trips local calendar expiry dates without positive-offset timezone drift", () => {
+    const fixedNow = new Date(2026, 11, 29, 10, 30, 0);
+    const todayStr = offsetLocalDateInputValue(0, fixedNow);
+    const inThreeDaysStr = offsetLocalDateInputValue(3, fixedNow);
+
+    expect(todayStr).toBe("2026-12-29");
+    expect(inThreeDaysStr).toBe("2027-01-01");
+
+    const todayIso = fromDateInputValue(todayStr);
+    const threeDaysIso = fromDateInputValue(inThreeDaysStr);
+    expect(todayIso).not.toBeNull();
+    expect(threeDaysIso).not.toBeNull();
+
+    // Even in UTC+8, selecting today must remain today (0 days remaining), never +1 day
+    expect(toDateInputValue(todayIso)).toBe("2026-12-29");
+    expect(formatDateShort(todayIso)).toBe("2026-12-29");
+    expect(getDaysRemaining(todayIso, fixedNow)).toBe(0);
+    expect(getDaysRemaining(threeDaysIso, fixedNow)).toBe(3);
+    expect(getDaysRemaining("2026-12-28", fixedNow)).toBe(-1);
   });
 });

@@ -11,13 +11,63 @@ export const E2E_ADMIN_PASSWORD = "E2eAdminPassword123!";
 export const SAMPLE_JPEG_BUFFER = Buffer.from(SAMPLE_JPEG_BYTES);
 export const SAMPLE_PNG_BUFFER = Buffer.from(SAMPLE_PNG_BYTES);
 
-/**
- * Desktop primary navigation (sidebar). Scoping tab clicks here avoids
- * collisions with conversation titles in the history sidebar, which can
- * reuse labels such as "今天吃什么".
- */
-export function mainNav(page: Page) {
-  return page.getByRole("navigation", { name: "主导航" });
+export async function openAccountMenu(page: Page): Promise<void> {
+  const trigger = page.getByTestId("account-menu-trigger");
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") {
+    await trigger.click();
+  }
+  await expect(
+    page.getByRole("menu", { name: "账号与功能菜单" }),
+  ).toBeVisible();
+}
+
+export async function openInventoryModal(page: Page): Promise<void> {
+  await openAccountMenu(page);
+  await page.getByRole("menuitem", { name: /^食材库存/ }).click();
+  await expect(page.getByRole("dialog", { name: "食材库存" })).toBeVisible();
+}
+
+export async function closeInventoryModal(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "关闭库存" }).click();
+  await expect(page.getByRole("dialog", { name: "食材库存" })).toBeHidden();
+}
+
+export async function openSettingsModal(
+  page: Page,
+  tabName?: "饮食画像" | "餐食记录" | "账号与通用" | "提醒与隐私",
+): Promise<void> {
+  await openAccountMenu(page);
+  await page.getByRole("menuitem", { name: "系统设置", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "系统设置" });
+  await expect(dialog).toBeVisible();
+  if (tabName) {
+    await dialog.getByRole("tab", { name: tabName, exact: true }).click();
+  }
+}
+
+export async function closeSettingsModal(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "关闭设置" }).click();
+  await expect(page.getByRole("dialog", { name: "系统设置" })).toBeHidden();
+}
+
+export async function openAdminModal(page: Page): Promise<void> {
+  await openAccountMenu(page);
+  await page.getByRole("menuitem", { name: "管理后台", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "管理员轻运维后台" }),
+  ).toBeVisible();
+}
+
+export async function closeAdminModal(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "关闭管理后台" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "管理员轻运维后台" }),
+  ).toBeHidden();
+}
+
+export async function logoutViaAccountMenu(page: Page): Promise<void> {
+  await openAccountMenu(page);
+  await page.getByRole("menuitem", { name: "退出登录", exact: true }).click();
 }
 
 export interface StartedFixtureServer {

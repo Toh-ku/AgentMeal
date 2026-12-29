@@ -488,8 +488,6 @@ export const api = {
     query: ListConversationsQuery = {},
   ): Promise<ConversationListResult> {
     const params = new URLSearchParams();
-    if (query.includeArchived) params.set("includeArchived", "true");
-    if (query.archivedOnly) params.set("archivedOnly", "true");
     if (query.limit !== undefined) params.set("limit", String(query.limit));
     const qs = params.toString();
     const res = await requestJson<{
