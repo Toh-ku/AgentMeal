@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import {
-  mainNav,
+  closeInventoryModal,
   loginAsE2eAdmin,
+  openInventoryModal,
+  openSettingsModal,
   SAMPLE_PNG_BUFFER,
   startWebE2eServer,
 } from "./helpers/web-e2e-fixture.js";
@@ -41,8 +43,8 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
       await page.getByRole("button", { name: "确认生效" }).click();
       await expect(page.getByText("已更新")).toBeVisible();
 
-      // 2. Navigate to Inventory -> switch to 待买清单 tab -> verify 2 pending items
-      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
+      // 2. Open Inventory modal -> switch to 待买清单 tab -> verify 2 pending items
+      await openInventoryModal(page);
       await page.getByRole("tab", { name: /待买清单/ }).click();
       await expect(page.getByText("西红柿", { exact: true })).toBeVisible();
       await expect(page.getByText("鲜牛奶", { exact: true })).toBeVisible();
@@ -63,8 +65,9 @@ test.describe("Web UI Shopping List Reconciliation & Expiring Webhook E2E (M10)"
       ).toBeVisible({ timeout: 10_000 });
       await expect(page.getByText("已由小票自动核销")).toBeVisible();
 
-      // 4. Navigate to Profile & Settings -> configure Webhook reminder -> test send
-      await mainNav(page).getByRole("button", { name: "画像与设置", exact: true }).click();
+      // 4. Close Inventory -> open Settings modal ("提醒与隐私" tab) -> configure Webhook reminder -> test send
+      await closeInventoryModal(page);
+      await openSettingsModal(page, "提醒与隐私");
       await expect(
         page.getByText("临期食材提醒（Webhook 轻推送）"),
       ).toBeVisible();

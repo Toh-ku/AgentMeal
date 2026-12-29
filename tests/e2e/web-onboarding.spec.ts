@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { mainNav, startWebE2eServer } from "./helpers/web-e2e-fixture.js";
+import {
+  openSettingsModal,
+  startWebE2eServer,
+} from "./helpers/web-e2e-fixture.js";
 
 test.describe("Web UI First-Run Onboarding E2E (ADR 0017)", () => {
   test("E2E-WEB-ONBOARDING: guides new user through 3-step setup, opens receipt modal, persists across reload, and supports replay + skip", async ({
@@ -37,7 +40,7 @@ test.describe("Web UI First-Run Onboarding E2E (ADR 0017)", () => {
       await expect(guide.getByText(/3 人份/)).toBeVisible();
       await guide.getByRole("button", { name: "保存并去拍小票" }).click();
 
-      // Should land on Inventory view with ReceiptIntakeModal automatically opened
+      // Should open Inventory modal with ReceiptIntakeModal automatically opened
       await expect(page.getByText("小票 / 订单截图识别入库")).toBeVisible();
       await page.getByRole("button", { name: "关闭弹窗" }).click();
 
@@ -46,14 +49,18 @@ test.describe("Web UI First-Run Onboarding E2E (ADR 0017)", () => {
       await expect(page.getByText("今天想吃点什么？")).toBeVisible();
       await expect(page.getByTestId("onboarding-guide")).toBeHidden();
 
-      // 4. Profile & Settings reflects saved onboarding data and allows replaying the guide
-      await mainNav(page).getByRole("button", { name: "画像与设置", exact: true }).click();
+      // 4. Settings modal reflects saved onboarding data and allows replaying the guide
+      await openSettingsModal(page, "饮食画像");
       await expect(page.getByRole("button", { name: "移除 花生" })).toBeVisible();
       await expect(page.getByRole("button", { name: "移除 香菜" })).toBeVisible();
       await expect(
         page.getByRole("button", { name: "空气炸锅", exact: true }),
       ).toHaveAttribute("aria-pressed", "true");
 
+      await page
+        .getByRole("dialog", { name: "系统设置" })
+        .getByRole("tab", { name: "账号与通用", exact: true })
+        .click();
       await page.getByRole("button", { name: "重新查看新手引导" }).click();
       await expect(page.getByTestId("onboarding-guide")).toBeVisible();
 

@@ -251,7 +251,6 @@ export class AgentService {
           await this.conversationsRepo.updateConversation({
             ...conversation,
             title: nextTitle,
-            archivedAt: null,
             updatedAt: assistantNowIso,
           });
 
@@ -390,7 +389,6 @@ export class AgentService {
         await this.conversationsRepo.updateConversation({
           ...conversation,
           title: nextTitle,
-          archivedAt: null,
           updatedAt: assistantNowIso,
         });
 

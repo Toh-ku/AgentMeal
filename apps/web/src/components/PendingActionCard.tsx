@@ -37,6 +37,10 @@ interface PendingActionCardProps {
     decision: "approve" | "reject",
     overridePayload?: Record<string, unknown>,
   ) => Promise<void>;
+  onOverrideChange?: (
+    actionId: string,
+    overridePayload: Record<string, unknown> | undefined,
+  ) => void;
 }
 
 interface EditableAddRow {
@@ -231,6 +235,7 @@ function extractSafetyWarnings(payload: Record<string, unknown>): string[] {
 export function PendingActionCard({
   action,
   onDecide,
+  onOverrideChange,
 }: PendingActionCardProps) {
   const [submitting, setSubmitting] = useState<"approve" | "reject" | null>(
     null,
@@ -385,6 +390,25 @@ export function PendingActionCard({
 
     return undefined;
   }
+
+  useEffect(() => {
+    if (!onOverrideChange) return;
+    if (!isPending) {
+      onOverrideChange(action.id, undefined);
+      return;
+    }
+    onOverrideChange(action.id, buildOverridePayload());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    action.id,
+    action.actionType,
+    isPending,
+    addRows,
+    adjustRows,
+    adoptConsumeRows,
+    shoppingRows,
+    onOverrideChange,
+  ]);
 
   async function handle(decision: "approve" | "reject") {
     setErrorMsg(null);

@@ -5,7 +5,8 @@ import {
   Check,
   CheckCircle2,
   Coins,
-  HardDrive,
+  Eye,
+  EyeOff,
   Loader2,
   Monitor,
   Moon,
@@ -16,7 +17,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
-  SunMoon,
   Trash2,
   Utensils,
   X,
@@ -30,11 +30,6 @@ import type {
   ReminderSettingsView,
   UserProfile,
 } from "@agent-meal/protocol";
-import {
-  MobileSectionNav,
-  type SectionNavItem,
-} from "../components/MobileSectionNav";
-import { InfoTip } from "../components/InfoTip";
 import { api } from "../lib/api";
 import {
   CREDIT_LEDGER_TYPE_LABELS,
@@ -56,19 +51,23 @@ import {
 import { type ThemePreference, useThemePreference } from "../lib/theme";
 import { useToast } from "../lib/use-toast";
 
+export type SettingsTabId = "profile" | "meals" | "account" | "reminders";
+
 interface ProfileSettingsViewProps {
+  initialTab?: SettingsTabId;
+  onClose?: () => void;
   onReplayOnboarding?: () => Promise<void>;
 }
 
-const SETTINGS_SECTIONS: ReadonlyArray<
-  SectionNavItem & { icon: typeof SlidersHorizontal }
-> = [
-  { id: "section-profile", label: "饮食画像", icon: SlidersHorizontal },
-  { id: "section-appearance", label: "外观主题", icon: SunMoon },
-  { id: "section-meals", label: "餐食记录", icon: Utensils },
-  { id: "section-credits", label: "账号额度", icon: Coins },
-  { id: "section-reminders", label: "临期提醒", icon: Bell },
-  { id: "section-privacy", label: "数据与隐私", icon: HardDrive },
+const SETTINGS_TABS: ReadonlyArray<{
+  id: SettingsTabId;
+  label: string;
+  icon: typeof SlidersHorizontal;
+}> = [
+  { id: "profile", label: "饮食画像", icon: SlidersHorizontal },
+  { id: "meals", label: "餐食记录", icon: Utensils },
+  { id: "account", label: "账号与通用", icon: Coins },
+  { id: "reminders", label: "提醒与隐私", icon: Bell },
 ];
 
 const THEME_OPTIONS: ReadonlyArray<{
@@ -76,10 +75,22 @@ const THEME_OPTIONS: ReadonlyArray<{
   label: string;
   icon: typeof Sun;
 }> = [
-  { value: "system", label: "跟随系统", icon: Monitor },
   { value: "light", label: "浅色", icon: Sun },
   { value: "dark", label: "深色", icon: Moon },
+  { value: "system", label: "跟随系统", icon: Monitor },
 ];
+
+function detectBrowserTimezone(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (typeof tz === "string" && tz.trim().length > 0) {
+      return tz;
+    }
+  } catch {
+    // ignore Intl errors
+  }
+  return "Asia/Shanghai";
+}
 
 function TagEditor({
   values,
@@ -159,11 +170,11 @@ function TagEditor({
 }
 
 export function ProfileSettingsView({
+  initialTab = "profile",
+  onClose,
   onReplayOnboarding,
 }: ProfileSettingsViewProps) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const spyLockUntilRef = useRef(0);
-  const [activeSection, setActiveSection] = useState<string>("section-profile");
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [themePref, setThemePref] = useThemePreference();
 
   const [loading, setLoading] = useState(true);
@@ -171,9 +182,13 @@ export function ProfileSettingsView({
   const { toastMsg, showToast } = useToast();
   const [replayingOnboarding, setReplayingOnboarding] = useState(false);
 
-  // Profile state + debounced auto-save
+  // Profile state + debounced auto-save + raw string drafts for numeric inputs so Backspace works smoothly
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [servingsDraft, setServingsDraft] = useState("2");
+  const [maxPrepDraft, setMaxPrepDraft] = useState("");
+  const [saveState, setSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
   const [newStapleName, setNewStapleName] = useState("");
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -193,17 +208,21 @@ export function ProfileSettingsView({
     null,
   );
   const [purgingReceipts, setPurgingReceipts] = useState(false);
+  const [confirmingPurge, setConfirmingPurge] = useState(false);
 
-  // Expiring Webhook reminder state (write-only URL/Secret inputs)
+  // Expiring Webhook reminder state (string drafts for numeric fields + toggleable URL visibility)
   const [reminderView, setReminderView] =
     useState<ReminderSettingsView | null>(null);
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderChannel, setReminderChannel] =
     useState<ReminderChannel>("generic_json");
-  const [reminderWithinDays, setReminderWithinDays] = useState(3);
-  const [reminderHour, setReminderHour] = useState(18);
-  const [reminderTimezone, setReminderTimezone] = useState("Asia/Shanghai");
+  const [reminderWithinDaysDraft, setReminderWithinDaysDraft] = useState("3");
+  const [reminderHourDraft, setReminderHourDraft] = useState("18");
+  const [reminderTimezone, setReminderTimezone] = useState(() =>
+    detectBrowserTimezone(),
+  );
   const [webhookUrlInput, setWebhookUrlInput] = useState("");
+  const [showWebhookUrl, setShowWebhookUrl] = useState(false);
   const [webhookAuthSecretInput, setWebhookAuthSecretInput] = useState("");
   const [webhookSigningSecretInput, setWebhookSigningSecretInput] =
     useState("");
@@ -223,19 +242,25 @@ export function ProfileSettingsView({
         api.getReminderSettings(),
       ]);
       setProfile(p);
+      setServingsDraft(String(p.defaultServings));
+      setMaxPrepDraft(
+        p.defaultMaxPrepMinutes !== null ? String(p.defaultMaxPrepMinutes) : "",
+      );
       setMealLogs(logs);
       setCreditView(credits);
       setReceiptStats(stats);
       setReminderView(reminders);
       setReminderEnabled(reminders.enabled);
       setReminderChannel(reminders.channel);
-      setReminderWithinDays(reminders.withinDays);
-      setReminderHour(reminders.remindHour);
-      setReminderTimezone(reminders.timezone);
+      setReminderWithinDaysDraft(String(reminders.withinDays));
+      setReminderHourDraft(String(reminders.remindHour));
+      setReminderTimezone(
+        reminders.updatedAt ? reminders.timezone : detectBrowserTimezone(),
+      );
       setClearSigningSecret(false);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "加载画像与设置失败。",
+        err instanceof Error ? err.message : "加载系统设置失败。",
       );
     } finally {
       setLoading(false);
@@ -249,33 +274,6 @@ export function ProfileSettingsView({
       if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
     };
   }, [loadAll]);
-
-  // Scroll-spy for left sticky TOC and mobile section nav
-  useEffect(() => {
-    if (loading) return;
-    const container = scrollRef.current;
-    if (!container) return;
-
-    function handleScroll() {
-      if (Date.now() < spyLockUntilRef.current) return;
-      const root = scrollRef.current;
-      if (!root) return;
-      const rootTop = root.getBoundingClientRect().top;
-      let current = SETTINGS_SECTIONS[0]!.id;
-      for (const sec of SETTINGS_SECTIONS) {
-        const el = document.getElementById(sec.id);
-        if (!el) continue;
-        const offset = el.getBoundingClientRect().top - rootTop;
-        if (offset <= 120) {
-          current = sec.id;
-        }
-      }
-      setActiveSection(current);
-    }
-
-    container.addEventListener("scroll", handleScroll, { passive: true });
-    return () => container.removeEventListener("scroll", handleScroll);
-  }, [loading]);
 
   const persistProfile = useCallback(async (next: UserProfile) => {
     setSaveState("saving");
@@ -309,6 +307,65 @@ export function ProfileSettingsView({
     autoSaveTimerRef.current = setTimeout(() => {
       void persistProfile(next);
     }, 600);
+  }
+
+  function handleServingsChange(raw: string) {
+    setServingsDraft(raw);
+    if (!profile) return;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const parsed = Math.trunc(Number(trimmed));
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 20) {
+      updateProfileField({ ...profile, defaultServings: parsed });
+    }
+  }
+
+  function handleServingsBlur() {
+    if (!profile) return;
+    const trimmed = servingsDraft.trim();
+    const parsed = Math.trunc(Number(trimmed));
+    const clamped =
+      trimmed && Number.isFinite(parsed)
+        ? Math.max(1, Math.min(20, parsed))
+        : profile.defaultServings;
+    setServingsDraft(String(clamped));
+    if (clamped !== profile.defaultServings) {
+      updateProfileField({ ...profile, defaultServings: clamped }, true);
+    }
+  }
+
+  function handleMaxPrepChange(raw: string) {
+    setMaxPrepDraft(raw);
+    if (!profile) return;
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      updateProfileField({ ...profile, defaultMaxPrepMinutes: null });
+      return;
+    }
+    const parsed = Math.trunc(Number(trimmed));
+    if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 240) {
+      updateProfileField({ ...profile, defaultMaxPrepMinutes: parsed });
+    }
+  }
+
+  function handleMaxPrepBlur() {
+    if (!profile) return;
+    const trimmed = maxPrepDraft.trim();
+    if (!trimmed) {
+      setMaxPrepDraft("");
+      if (profile.defaultMaxPrepMinutes !== null) {
+        updateProfileField({ ...profile, defaultMaxPrepMinutes: null }, true);
+      }
+      return;
+    }
+    const parsed = Math.trunc(Number(trimmed));
+    const clamped = Number.isFinite(parsed)
+      ? Math.max(5, Math.min(240, parsed))
+      : 30;
+    setMaxPrepDraft(String(clamped));
+    if (clamped !== profile.defaultMaxPrepMinutes) {
+      updateProfileField({ ...profile, defaultMaxPrepMinutes: clamped }, true);
+    }
   }
 
   function toggleStaple(name: string) {
@@ -378,6 +435,7 @@ export function ProfileSettingsView({
 
   async function handlePurgeReceipts() {
     setPurgingReceipts(true);
+    setConfirmingPurge(false);
     setErrorMsg(null);
     try {
       const res = await api.purgeReceiptImages({ includeFailed: true });
@@ -397,6 +455,19 @@ export function ProfileSettingsView({
 
   async function handleSaveReminders(e: React.FormEvent) {
     e.preventDefault();
+    const parsedDays = Math.trunc(Number(reminderWithinDaysDraft.trim()));
+    const withinDays =
+      reminderWithinDaysDraft.trim() && Number.isFinite(parsedDays)
+        ? Math.max(1, Math.min(14, parsedDays))
+        : 3;
+    const parsedHour = Math.trunc(Number(reminderHourDraft.trim()));
+    const remindHour =
+      reminderHourDraft.trim() && Number.isFinite(parsedHour)
+        ? Math.max(0, Math.min(23, parsedHour))
+        : 18;
+    setReminderWithinDaysDraft(String(withinDays));
+    setReminderHourDraft(String(remindHour));
+
     setSavingReminder(true);
     setErrorMsg(null);
     try {
@@ -404,9 +475,9 @@ export function ProfileSettingsView({
       const saved = await api.updateReminderSettings({
         enabled: reminderEnabled,
         channel: reminderChannel,
-        withinDays: reminderWithinDays,
-        remindHour: reminderHour,
-        timezone: reminderTimezone.trim() || "Asia/Shanghai",
+        withinDays,
+        remindHour,
+        timezone: reminderTimezone.trim() || detectBrowserTimezone(),
         ...(webhookUrlInput.trim()
           ? { webhookUrl: webhookUrlInput.trim() }
           : {}),
@@ -448,548 +519,489 @@ export function ProfileSettingsView({
     }
   }
 
-  if (loading) {
-    return (
-      <div className="h-full overflow-y-auto bg-canvas">
-        <div className="mx-auto w-full max-w-5xl px-4 pt-6 pb-12 md:px-10 md:py-10">
-          <div className="mb-8 space-y-2">
-            <div className="skeleton h-7 w-44" />
-            <div className="skeleton h-4 w-72" />
-          </div>
-          <div className="md:grid md:grid-cols-[196px_minmax(0,1fr)] md:gap-10">
-            <div className="hidden space-y-2 md:block">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="skeleton h-9 w-full rounded-xl" />
-              ))}
-            </div>
-            <div className="space-y-6">
-              <div className="skeleton h-52 w-full rounded-2xl" />
-              <div className="skeleton h-36 w-full rounded-2xl" />
-              <div className="skeleton h-44 w-full rounded-2xl" />
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div ref={scrollRef} className="h-full overflow-y-auto bg-canvas">
-      <div className="page-narrow">
-        {/* Page header */}
-        <div className="mb-4 flex items-center justify-between gap-3 md:mb-5">
-          <div className="flex items-center gap-1.5">
-            <h2 className="page-title hidden md:block">饮食画像与设置</h2>
-            <span className="hidden md:inline-flex">
-              <InfoTip
-                align="left"
-                text="忌口、过敏原与厨房条件修改后会自动保存，并用于每轮菜谱推荐。"
-              />
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-elevated">
+      {/* DeepSeek-style modal header */}
+      <div className="modal-header shrink-0 border-b-0 pb-3">
+        <div className="flex items-center gap-2.5">
+          <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-ink">
+            系统设置
+          </h2>
+          {activeTab === "profile" && saveState === "saving" ? (
+            <span className="badge text-ink-2">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              保存中…
             </span>
-          </div>
-          {onReplayOnboarding ? (
+          ) : activeTab === "profile" && saveState === "saved" ? (
+            <span className="badge badge-ok">
+              <Check className="h-3 w-3" />
+              已自动保存
+            </span>
+          ) : activeTab === "profile" && saveState === "error" && profile ? (
             <button
               type="button"
-              disabled={replayingOnboarding}
-              onClick={() => {
-                setReplayingOnboarding(true);
-                void onReplayOnboarding().finally(() =>
-                  setReplayingOnboarding(false),
-                );
-              }}
-              className="btn btn-secondary btn-sm"
+              onClick={() => void persistProfile(profile)}
+              className="btn btn-danger btn-sm h-6 px-2.5 text-[11px]"
             >
-              {replayingOnboarding ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-              )}
-              重新查看新手引导
+              重试保存
             </button>
           ) : null}
         </div>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭设置"
+            className="icon-btn -mt-1 -mr-1.5"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        ) : null}
+      </div>
 
-        {/* Unified horizontal sticky anchor bar (both desktop & mobile — zero 3-column nesting!) */}
-        <MobileSectionNav
-          alwaysVisible
-          scrollContainerRef={scrollRef}
-          items={SETTINGS_SECTIONS}
-          activeId={activeSection}
-          onSelect={(id) => {
-            spyLockUntilRef.current = Date.now() + 550;
-            setActiveSection(id);
-          }}
-        />
-
-        {/* Single-column calm editorial stream */}
-        <div className="min-w-0 space-y-10">
-            {/* Sticky feedback banners */}
-            {toastMsg || errorMsg ? (
-              <div className="sticky top-14 z-30 space-y-2 md:top-14">
-                {toastMsg ? (
-                  <div className="notice notice-ok text-xs font-medium shadow-pop">
-                    <CheckCircle2
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>{toastMsg}</span>
-                  </div>
-                ) : null}
-                {errorMsg ? (
-                  <div
-                    role="alert"
-                    className="notice notice-danger text-xs shadow-pop"
-                  >
-                    <AlertTriangle
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>{errorMsg}</span>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            {/* Section 1: User Profile & Allergen Redline */}
-            {profile ? (
-              <section
-                id="section-profile"
-                className="scroll-mt-16 space-y-3.5 md:scroll-mt-16"
+      {/* Horizontal pill tab bar (DeepSeek style) */}
+      <div className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line/70 px-5 pb-3">
+        <div role="tablist" aria-label="系统设置分组" className="flex items-center gap-1">
+          {SETTINGS_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? "bg-chip-active-bg text-chip-active-text"
+                    : "text-ink-2 hover:bg-surface hover:text-ink"
+                }`}
               >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="section-title">饮食画像</h3>
-                    <InfoTip
-                      align="left"
-                      text="所有偏好修改后都会自动保存，无需手动点击保存按钮。"
-                    />
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {saveState === "saving" ? (
-                      <span className="badge text-ink-2">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        保存中…
-                      </span>
-                    ) : saveState === "saved" ? (
-                      <span className="badge badge-ok">
-                        <Check className="h-3 w-3" />
-                        已保存
-                      </span>
-                    ) : saveState === "error" ? (
-                      <button
-                        type="button"
-                        onClick={() => void persistProfile(profile)}
-                        className="btn btn-danger btn-sm"
-                      >
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                        重试保存
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
+                <Icon className="h-3.5 w-3.5" strokeWidth={1.8} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-                {/* Allergen redline callout */}
-                <div className="rounded-2xl bg-danger-soft/80 p-4 md:p-5">
-                  <div className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-danger-strong">
-                    <ShieldAlert
-                      className="h-4 w-4 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>过敏原</span>
-                    <InfoTip
-                      align="left"
-                      text="填写后推荐菜谱时会严格避开这些食材，绝不推荐。"
-                    />
-                  </div>
+      {/* Scrollable modal body */}
+      <div className="modal-body space-y-5">
+        {toastMsg ? (
+          <div className="notice notice-ok text-xs font-medium animate-fade-in">
+            <CheckCircle2
+              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{toastMsg}</span>
+          </div>
+        ) : null}
+
+        {errorMsg ? (
+          <div role="alert" className="notice notice-danger text-xs animate-fade-in">
+            <AlertTriangle
+              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{errorMsg}</span>
+          </div>
+        ) : null}
+
+        {loading ? (
+          /* Single-column skeleton matching modal body (zero CLS jump!) */
+          <div className="space-y-4">
+            <div className="skeleton h-28 w-full rounded-2xl" />
+            <div className="skeleton h-40 w-full rounded-2xl" />
+            <div className="skeleton h-32 w-full rounded-2xl" />
+          </div>
+        ) : activeTab === "profile" && profile ? (
+          <div className="space-y-4">
+            {/* Allergen redline */}
+            <div className="rounded-2xl bg-danger-soft/80 p-4">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-danger-strong">
+                  <ShieldAlert
+                    className="h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>过敏原红线</span>
+                </div>
+                <span className="text-[11px] text-danger-strong/80">
+                  严格拦截，绝不推荐
+                </span>
+              </div>
+              <TagEditor
+                values={profile.allergens}
+                placeholder="输入过敏原（如花生、虾、牛奶、麸质）后回车"
+                tone="danger"
+                onChange={(allergens) =>
+                  updateProfileField({ ...profile, allergens }, true)
+                }
+              />
+            </div>
+
+            <div className="list-group">
+              {/* Dislikes & Tastes */}
+              <div className="grid divide-y divide-line/70 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                <div className="space-y-2.5 px-4 py-4">
+                  <p className="text-sm font-medium text-ink">长期忌口</p>
                   <TagEditor
-                    values={profile.allergens}
-                    placeholder="输入过敏原（如花生、虾、牛奶、麸质）后回车"
-                    tone="danger"
-                    onChange={(allergens) =>
-                      updateProfileField({ ...profile, allergens }, true)
+                    values={profile.dislikes}
+                    placeholder="如：香菜、内脏、苦瓜"
+                    onChange={(dislikes) =>
+                      updateProfileField({ ...profile, dislikes }, true)
                     }
                   />
                 </div>
-
-                {/* Grouped profile settings rows */}
-                <div className="list-group">
-                  {/* Dislikes & Tastes */}
-                  <div className="grid divide-y divide-line/70 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-                    <div className="space-y-2.5 px-4 py-4 md:px-5">
-                      <div className="flex items-center gap-1.5">
-                        <p className="text-sm font-medium text-ink">长期忌口</p>
-                        <InfoTip
-                          align="left"
-                          text="不爱吃、希望推荐时尽量避开的食材。"
-                        />
-                      </div>
-                      <TagEditor
-                        values={profile.dislikes}
-                        placeholder="如：香菜、内脏、苦瓜"
-                        onChange={(dislikes) =>
-                          updateProfileField({ ...profile, dislikes }, true)
-                        }
-                      />
-                    </div>
-                    <div className="space-y-2.5 px-4 py-4 md:px-5">
-                      <div className="flex items-center gap-1.5">
-                        <p className="text-sm font-medium text-ink">口味偏好</p>
-                        <InfoTip
-                          align="left"
-                          text="平时偏好的调味方向或饮食风格。"
-                        />
-                      </div>
-                      <TagEditor
-                        values={profile.tastes}
-                        placeholder="如：清淡、微辣、家常、低脂"
-                        tone="accent"
-                        onChange={(tastes) =>
-                          updateProfileField({ ...profile, tastes }, true)
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  {/* Default servings */}
-                  <div className="list-row flex-wrap">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <label
-                        htmlFor="profile-default-servings"
-                        className="text-sm font-medium text-ink"
-                      >
-                        默认用餐人数
-                      </label>
-                      <InfoTip
-                        align="left"
-                        text="生成菜谱份量与估算食材用量时的默认人数。"
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="profile-default-servings"
-                        type="number"
-                        min={1}
-                        max={20}
-                        value={profile.defaultServings}
-                        onChange={(e) =>
-                          updateProfileField({
-                            ...profile,
-                            defaultServings: Math.max(
-                              1,
-                              Math.min(20, Number(e.target.value) || 1),
-                            ),
-                          })
-                        }
-                        className="input input-on-subtle h-10 w-24 text-center tabular-nums md:h-9"
-                      />
-                      <span className="text-xs text-ink-2">人</span>
-                    </div>
-                  </div>
-
-                  {/* Max prep minutes */}
-                  <div className="list-row flex-wrap">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <label
-                        htmlFor="profile-max-prep"
-                        className="text-sm font-medium text-ink"
-                      >
-                        默认烹饪耗时上限
-                      </label>
-                      <InfoTip
-                        align="left"
-                        text="留空表示不限制做菜时间。"
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="profile-max-prep"
-                        type="number"
-                        min={5}
-                        max={240}
-                        value={profile.defaultMaxPrepMinutes ?? ""}
-                        onChange={(e) => {
-                          const val = e.target.value.trim();
-                          updateProfileField({
-                            ...profile,
-                            defaultMaxPrepMinutes: val ? Number(val) : null,
-                          });
-                        }}
-                        placeholder="不限"
-                        className="input input-on-subtle h-10 w-24 text-center tabular-nums md:h-9"
-                      />
-                      <span className="text-xs text-ink-2">分钟</span>
-                    </div>
-                  </div>
-
-                  {/* Appliances */}
-                  <div className="space-y-3 px-4 py-4 md:px-5">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-sm font-medium text-ink">可用厨具</p>
-                      <InfoTip
-                        align="left"
-                        text="点选家里有的设备，推荐菜谱会匹配对应做法。"
-                      />
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {Array.from(
-                        new Set([...COMMON_APPLIANCES, ...profile.appliances]),
-                      ).map((app) => {
-                        const active = profile.appliances.includes(app);
-                        return (
-                          <button
-                            key={app}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() =>
-                              updateProfileField(
-                                {
-                                  ...profile,
-                                  appliances: active
-                                    ? profile.appliances.filter((a) => a !== app)
-                                    : [...profile.appliances, app],
-                                },
-                                true,
-                              )
-                            }
-                            className="pill h-9 px-3.5 md:h-8 md:px-3"
-                          >
-                            {active ? (
-                              <Check className="h-3 w-3 text-accent" aria-hidden="true" />
-                            ) : null}
-                            {app}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Pantry staples */}
-                  <div className="space-y-3 px-4 py-4 md:px-5">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-sm font-medium text-ink">
-                        常备基础调料
-                      </p>
-                      <InfoTip
-                        align="left"
-                        text="点选家中常备调料，不会占用冰箱库存列表。"
-                      />
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {Array.from(
-                        new Set([
-                          ...COMMON_STAPLES,
-                          ...profile.pantryStaples.map((s) => s.name),
-                        ]),
-                      ).map((stapleName) => {
-                        const found = profile.pantryStaples.find(
-                          (s) => s.name === stapleName,
-                        );
-                        const active = found?.available === true;
-                        return (
-                          <button
-                            key={stapleName}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => toggleStaple(stapleName)}
-                            className={`inline-flex h-9 cursor-pointer items-center gap-1 rounded-full px-3.5 text-xs font-medium transition-colors active:scale-95 md:h-8 md:px-3 ${
-                              active
-                                ? "bg-accent-soft text-accent"
-                                : "bg-canvas text-ink-2 hover:bg-hover hover:text-ink"
-                            }`}
-                          >
-                            {active ? (
-                              <Check className="h-3 w-3" aria-hidden="true" />
-                            ) : null}
-                            {stapleName}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="flex gap-2 pt-0.5">
-                      <input
-                        type="text"
-                        value={newStapleName}
-                        onChange={(e) => setNewStapleName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            addCustomStaple();
-                          }
-                        }}
-                        placeholder="补充其他常备调料（如豆瓣酱、黑胡椒）"
-                        className="input h-10 flex-1 text-base md:h-8 md:text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={addCustomStaple}
-                        disabled={!newStapleName.trim()}
-                        className="btn btn-secondary btn-sm h-10 md:h-8"
-                      >
-                        添加调料
-                      </button>
-                    </div>
-                  </div>
+                <div className="space-y-2.5 px-4 py-4">
+                  <p className="text-sm font-medium text-ink">口味偏好</p>
+                  <TagEditor
+                    values={profile.tastes}
+                    placeholder="如：清淡、微辣、家常、低脂"
+                    tone="accent"
+                    onChange={(tastes) =>
+                      updateProfileField({ ...profile, tastes }, true)
+                    }
+                  />
                 </div>
-              </section>
-            ) : null}
-
-            {/* Section 2: Appearance & Theme */}
-            <section
-              id="section-appearance"
-              className="scroll-mt-16 space-y-3 md:scroll-mt-8"
-            >
-              <div className="flex items-center gap-1.5">
-                <h3 className="section-title">外观与主题</h3>
-                <InfoTip
-                  align="left"
-                  text="仅保存在当前浏览器，可随时切换浅色、深色或跟随系统。"
-                />
               </div>
-              <div className="list-group">
-                <div className="list-row flex-wrap">
-                  <p className="text-sm font-medium text-ink">界面主题</p>
-                  <div
-                    role="group"
-                    aria-label="界面主题选择"
-                    className="segmented"
+
+              {/* Default servings */}
+              <div className="list-row flex-wrap">
+                <div>
+                  <label
+                    htmlFor="profile-default-servings"
+                    className="text-sm font-medium text-ink"
                   >
-                    {THEME_OPTIONS.map((opt) => {
-                      const Icon = opt.icon;
-                      const selected = themePref === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => setThemePref(opt.value)}
-                          className="segmented-item"
-                        >
-                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                    默认用餐人数
+                  </label>
+                  <p className="text-xs text-ink-3">1–20 人</p>
                 </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="profile-default-servings"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={servingsDraft}
+                    onChange={(e) => handleServingsChange(e.target.value)}
+                    onBlur={handleServingsBlur}
+                    className="input input-on-subtle h-10 w-24 text-center tabular-nums md:h-9"
+                  />
+                  <span className="text-xs text-ink-2">人</span>
+                </div>
+              </div>
+
+              {/* Max prep minutes */}
+              <div className="list-row flex-wrap">
+                <div>
+                  <label
+                    htmlFor="profile-max-prep"
+                    className="text-sm font-medium text-ink"
+                  >
+                    默认烹饪耗时上限
+                  </label>
+                  <p className="text-xs text-ink-3">留空表示不限制（5–240 分钟）</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="profile-max-prep"
+                    type="number"
+                    min={5}
+                    max={240}
+                    value={maxPrepDraft}
+                    onChange={(e) => handleMaxPrepChange(e.target.value)}
+                    onBlur={handleMaxPrepBlur}
+                    placeholder="不限"
+                    className="input input-on-subtle h-10 w-24 text-center tabular-nums md:h-9"
+                  />
+                  <span className="text-xs text-ink-2">分钟</span>
+                </div>
+              </div>
+
+              {/* Appliances */}
+              <div className="space-y-3 px-4 py-4">
+                <p className="text-sm font-medium text-ink">可用厨具</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {Array.from(
+                    new Set([...COMMON_APPLIANCES, ...profile.appliances]),
+                  ).map((app) => {
+                    const active = profile.appliances.includes(app);
+                    return (
+                      <button
+                        key={app}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          updateProfileField(
+                            {
+                              ...profile,
+                              appliances: active
+                                ? profile.appliances.filter((a) => a !== app)
+                                : [...profile.appliances, app],
+                            },
+                            true,
+                          )
+                        }
+                        className="pill h-9 px-3.5 md:h-8 md:px-3"
+                      >
+                        {active ? (
+                          <Check
+                            className="h-3 w-3 text-accent"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        {app}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Pantry staples */}
+              <div className="space-y-3 px-4 py-4">
+                <div>
+                  <p className="text-sm font-medium text-ink">常备基础调料</p>
+                  <p className="mt-0.5 text-xs text-ink-3">
+                    点选家中常备调料，不占用冰箱库存列表
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Array.from(
+                    new Set([
+                      ...COMMON_STAPLES,
+                      ...profile.pantryStaples.map((s) => s.name),
+                    ]),
+                  ).map((stapleName) => {
+                    const found = profile.pantryStaples.find(
+                      (s) => s.name === stapleName,
+                    );
+                    const active = found?.available === true;
+                    return (
+                      <button
+                        key={stapleName}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleStaple(stapleName)}
+                        className={`inline-flex h-9 cursor-pointer items-center gap-1 rounded-full px-3.5 text-xs font-medium transition-colors active:scale-95 md:h-8 md:px-3 ${
+                          active
+                            ? "bg-accent-soft text-accent"
+                            : "bg-canvas text-ink-2 hover:bg-hover hover:text-ink"
+                        }`}
+                      >
+                        {active ? (
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                        ) : null}
+                        {stapleName}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2 pt-0.5">
+                  <input
+                    type="text"
+                    value={newStapleName}
+                    onChange={(e) => setNewStapleName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomStaple();
+                      }
+                    }}
+                    placeholder="补充其他常备调料（如豆瓣酱、黑胡椒）"
+                    className="input input-on-subtle h-10 flex-1 text-base md:h-8 md:text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={addCustomStaple}
+                    disabled={!newStapleName.trim()}
+                    className="btn btn-secondary btn-sm h-10 md:h-8"
+                  >
+                    添加调料
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : activeTab === "meals" ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="section-title">近 14 天餐食记录</h3>
+                <p className="section-desc">
+                  最近 5 天吃过的菜会自动参与去重，减少连续重样推荐。
+                </p>
+              </div>
+              <span className="badge tabular-nums">{mealLogs.length} 条</span>
+            </div>
+
+            <div className="list-group">
+              <form
+                onSubmit={(e) => void handleAddMealLog(e)}
+                className="grid gap-2 bg-subtle/50 px-4 py-3.5 sm:grid-cols-6"
+              >
+                <input
+                  type="text"
+                  value={mealTitle}
+                  onChange={(e) => setMealTitle(e.target.value)}
+                  placeholder="补录菜名（如：番茄炒蛋）"
+                  className="input input-on-subtle h-10 text-base sm:col-span-2 md:h-8 md:text-xs"
+                />
+                <select
+                  aria-label="餐次"
+                  value={mealSlot}
+                  onChange={(e) => setMealSlot(e.target.value as MealSlot)}
+                  className="input input-on-subtle h-10 px-3 text-base md:h-8 md:px-2.5 md:text-xs"
+                >
+                  {(Object.keys(MEAL_SLOT_LABELS) as MealSlot[]).map((slot) => (
+                    <option key={slot} value={slot}>
+                      {MEAL_SLOT_LABELS[slot]}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={mealNotes}
+                  onChange={(e) => setMealNotes(e.target.value)}
+                  placeholder="备注（可选）"
+                  className="input input-on-subtle h-10 text-base sm:col-span-2 md:h-8 md:text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={addingMeal || !mealTitle.trim()}
+                  className="btn btn-primary btn-sm h-10 w-full md:h-8"
+                >
+                  {addingMeal ? (
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  补录
+                </button>
+              </form>
+
+              {mealLogs.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-ink-3">
+                  近 14 天暂无餐食记录
+                </div>
+              ) : (
+                mealLogs.map((log) => (
+                  <div key={log.id} className="list-row py-3 text-xs">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13.5px] font-medium text-ink">
+                          {log.title}
+                        </span>
+                        <span className="badge">
+                          {MEAL_SLOT_LABELS[log.mealSlot]}
+                        </span>
+                        <span className="text-[11.5px] text-ink-3 tabular-nums">
+                          {formatDateShort(log.mealDate)}
+                        </span>
+                      </div>
+                      {log.notes ? (
+                        <p className="mt-0.5 text-ink-2">{log.notes}</p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteMealLog(log.id)}
+                      aria-label={`删除餐食记录 ${log.title}`}
+                      className="icon-btn text-ink-3 hover:bg-danger-soft hover:text-danger-strong"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : activeTab === "account" ? (
+          <div className="space-y-6">
+            {/* DeepSeek-style 3-card Theme Selector */}
+            <section className="space-y-2.5">
+              <h3 className="section-title">主题</h3>
+              <div
+                role="group"
+                aria-label="界面主题选择"
+                className="grid grid-cols-3 gap-2.5"
+              >
+                {THEME_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  const selected = themePref === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setThemePref(opt.value)}
+                      className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border px-3 py-4 text-xs font-medium transition-colors ${
+                        selected
+                          ? "border-accent bg-accent-soft/60 text-accent"
+                          : "border-line bg-subtle text-ink-2 hover:bg-surface hover:text-ink"
+                      }`}
+                    >
+                      <Icon className="h-5 w-5" strokeWidth={1.75} />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </section>
 
-            {/* Section 3: Recent Meal Logs */}
-            <section
-              id="section-meals"
-              className="scroll-mt-16 space-y-3 md:scroll-mt-8"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <h3 className="section-title">近 14 天餐食记录</h3>
-                  <InfoTip
-                    align="left"
-                    text="最近 5 天吃过的菜会自动参与去重，减少连续几天重样推荐。"
-                  />
-                </div>
-                <span className="badge tabular-nums">{mealLogs.length} 条</span>
-              </div>
-
-              <div className="list-group">
-                <form
-                  onSubmit={(e) => void handleAddMealLog(e)}
-                  className="grid gap-2 bg-subtle/50 px-4 py-3.5 sm:grid-cols-6 md:px-5"
-                >
-                  <input
-                    type="text"
-                    value={mealTitle}
-                    onChange={(e) => setMealTitle(e.target.value)}
-                    placeholder="补录菜名（如：番茄炒蛋）"
-                    className="input h-10 text-base sm:col-span-2 md:h-8 md:text-xs"
-                  />
-                  <select
-                    aria-label="餐次"
-                    value={mealSlot}
-                    onChange={(e) => setMealSlot(e.target.value as MealSlot)}
-                    className="input h-10 px-3 text-base md:h-8 md:px-2.5 md:text-xs"
-                  >
-                    {(Object.keys(MEAL_SLOT_LABELS) as MealSlot[]).map(
-                      (slot) => (
-                        <option key={slot} value={slot}>
-                          {MEAL_SLOT_LABELS[slot]}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                  <input
-                    type="text"
-                    value={mealNotes}
-                    onChange={(e) => setMealNotes(e.target.value)}
-                    placeholder="备注（可选）"
-                    className="input h-10 text-base sm:col-span-2 md:h-8 md:text-xs"
-                  />
+            {/* Onboarding replay */}
+            {onReplayOnboarding ? (
+              <section className="list-group">
+                <div className="list-row flex-wrap">
+                  <div>
+                    <p className="text-sm font-medium text-ink">新手引导</p>
+                    <p className="text-xs text-ink-3">
+                      重新通过 3 步卡片核对过敏原、厨具与常备调料
+                    </p>
+                  </div>
                   <button
-                    type="submit"
-                    disabled={addingMeal || !mealTitle.trim()}
-                    className="btn btn-primary btn-sm h-10 w-full md:h-8"
+                    type="button"
+                    disabled={replayingOnboarding}
+                    onClick={() => {
+                      setReplayingOnboarding(true);
+                      void onReplayOnboarding().finally(() =>
+                        setReplayingOnboarding(false),
+                      );
+                    }}
+                    className="btn btn-secondary btn-sm"
                   >
-                    {addingMeal ? (
+                    {replayingOnboarding ? (
                       <Loader2
                         className="h-3.5 w-3.5 animate-spin"
                         aria-hidden="true"
                       />
                     ) : (
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Sparkles
+                        className="h-3.5 w-3.5 text-accent"
+                        aria-hidden="true"
+                      />
                     )}
-                    补录
+                    重新查看新手引导
                   </button>
-                </form>
+                </div>
+              </section>
+            ) : null}
 
-                {mealLogs.length === 0 ? (
-                  <div className="px-4 py-8 text-center text-xs text-ink-3">
-                    近 14 天暂无餐食记录
-                  </div>
-                ) : (
-                  mealLogs.map((log) => (
-                    <div key={log.id} className="list-row py-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[13.5px] font-medium text-ink">
-                            {log.title}
-                          </span>
-                          <span className="badge">
-                            {MEAL_SLOT_LABELS[log.mealSlot]}
-                          </span>
-                          <span className="text-[11.5px] text-ink-3 tabular-nums">
-                            {formatDateShort(log.mealDate)}
-                          </span>
-                        </div>
-                        {log.notes ? (
-                          <p className="mt-0.5 text-ink-2">{log.notes}</p>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteMealLog(log.id)}
-                        aria-label={`删除餐食记录 ${log.title}`}
-                        className="icon-btn text-ink-3 hover:bg-danger-soft hover:text-danger-strong"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-
-            {/* Section 4: Account Token Credits & Recent Ledger */}
+            {/* Account Token Credits */}
             <section
-              id="section-credits"
               data-testid="profile-credits-section"
-              className="scroll-mt-16 space-y-3 md:scroll-mt-8"
+              className="space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
+                <div>
                   <h3 className="section-title">账号额度</h3>
-                  <InfoTip
-                    align="left"
-                    text="对话推荐与小票识别按实际用量扣减，失败或未完成不会扣费。"
-                  />
+                  <p className="section-desc">
+                    按实际对话与识图用量扣减，失败、取消或缓存命中自动全额退还。
+                  </p>
                 </div>
                 {creditView ? (
                   <span className="badge badge-accent tabular-nums">
@@ -1000,22 +1012,21 @@ export function ProfileSettingsView({
 
               {creditView ? (
                 <div className="space-y-3">
-                  {/* KPI metric cards */}
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="surface-card p-4">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="surface-card p-3.5">
                       <p className="text-xs text-ink-3">可用余额</p>
                       <p
                         data-testid="credits-available"
-                        className="stat-value mt-1.5 text-2xl text-accent"
+                        className="stat-value mt-1 text-xl text-accent"
                       >
                         {formatCredits(getAvailableCredits(creditView.account))}
                       </p>
                     </div>
-                    <div className="surface-card p-4">
+                    <div className="surface-card p-3.5">
                       <p className="text-xs text-ink-3">当前冻结中</p>
                       <p
                         data-testid="credits-frozen"
-                        className={`stat-value mt-1.5 text-2xl ${
+                        className={`stat-value mt-1 text-xl ${
                           creditView.account.frozenCredits > 0
                             ? "text-warn"
                             : "text-ink-2"
@@ -1024,29 +1035,28 @@ export function ProfileSettingsView({
                         {formatCredits(creditView.account.frozenCredits)}
                       </p>
                     </div>
-                    <div className="surface-card p-4">
+                    <div className="surface-card p-3.5">
                       <p className="text-xs text-ink-3">累计已消耗</p>
                       <p
                         data-testid="credits-consumed"
-                        className="stat-value mt-1.5 text-2xl"
+                        className="stat-value mt-1 text-xl"
                       >
                         {formatCredits(creditView.account.totalConsumedCredits)}
                       </p>
                     </div>
-                    <div className="surface-card p-4">
+                    <div className="surface-card p-3.5">
                       <p className="text-xs text-ink-3">账户总额度</p>
                       <p
                         data-testid="credits-balance"
-                        className="stat-value mt-1.5 text-2xl"
+                        className="stat-value mt-1 text-xl"
                       >
                         {formatCredits(creditView.account.balanceCredits)}
                       </p>
                     </div>
                   </div>
 
-                  {/* Recent ledger table/list */}
                   <div className="list-group">
-                    <div className="flex items-center justify-between bg-subtle/60 px-4 py-2.5 md:px-5">
+                    <div className="flex items-center justify-between bg-subtle/60 px-4 py-2.5">
                       <span className="text-xs font-medium text-ink-2">
                         近期额度流水
                       </span>
@@ -1061,10 +1071,7 @@ export function ProfileSettingsView({
                       </div>
                     ) : (
                       creditView.recentLedger.map((entry) => (
-                        <div
-                          key={entry.id}
-                          className="list-row py-2.5 text-xs"
-                        >
+                        <div key={entry.id} className="list-row py-2.5 text-xs">
                           <div className="min-w-0 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-2">
                               <span
@@ -1079,8 +1086,7 @@ export function ProfileSettingsView({
                             <p className="text-[11px] text-ink-3 tabular-nums">
                               {formatDateShort(entry.createdAt)}{" "}
                               {formatTimeShort(entry.createdAt)} · 变动后余额{" "}
-                              {formatCredits(entry.balanceAfter)}（冻结{" "}
-                              {formatCredits(entry.frozenAfter)}）
+                              {formatCredits(entry.balanceAfter)}
                             </p>
                           </div>
                           <span
@@ -1101,40 +1107,29 @@ export function ProfileSettingsView({
                 </div>
               ) : null}
             </section>
-
-            {/* Section 5: Expiring Webhook Reminders */}
-            <section
-              id="section-reminders"
-              className="scroll-mt-16 space-y-3 md:scroll-mt-8"
-            >
-              <div className="flex items-center gap-1.5">
-                <h3 className="section-title">
-                  临期食材提醒（Webhook 轻推送）
-                </h3>
-                <InfoTip
-                  align="left"
-                  text="有食材快过期时每天按设定时间提醒 1 次，仅支持公网 HTTPS 地址。"
-                />
+          </div>
+        ) : (
+          /* Reminders & Privacy tab */
+          <div className="space-y-6">
+            <section className="space-y-3">
+              <div>
+                <h3 className="section-title">临期食材提醒（Webhook 轻推送）</h3>
+                <p className="section-desc">
+                  有食材快过期时每天按设定时间提醒 1 次，仅支持公网 HTTPS 地址，地址与密钥加密存服务端。
+                </p>
               </div>
 
               <form
                 onSubmit={(e) => void handleSaveReminders(e)}
                 className="list-group"
               >
-                {/* Toggle row */}
                 <div className="list-row">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <label
-                      htmlFor="reminder-enabled"
-                      className="cursor-pointer text-sm font-medium text-ink"
-                    >
-                      启用每日临期提醒
-                    </label>
-                    <InfoTip
-                      align="left"
-                      text="推送地址与密钥加密保存在服务端，保存后不再明文显示。"
-                    />
-                  </div>
+                  <label
+                    htmlFor="reminder-enabled"
+                    className="cursor-pointer text-sm font-medium text-ink"
+                  >
+                    启用每日临期提醒
+                  </label>
                   <input
                     id="reminder-enabled"
                     type="checkbox"
@@ -1144,8 +1139,7 @@ export function ProfileSettingsView({
                   />
                 </div>
 
-                {/* Channel & schedule grid */}
-                <div className="grid gap-3.5 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4 md:px-5">
+                <div className="grid gap-3.5 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
                     <label className="label" htmlFor="reminder-channel">
                       推送通道格式
@@ -1160,7 +1154,7 @@ export function ProfileSettingsView({
                           setClearSigningSecret(false);
                         }
                       }}
-                      className="input h-10 text-base md:h-9 md:text-xs"
+                      className="input input-on-subtle h-10 text-base md:h-9 md:text-xs"
                     >
                       {(
                         Object.keys(
@@ -1176,23 +1170,29 @@ export function ProfileSettingsView({
 
                   <div>
                     <label className="label" htmlFor="reminder-within-days">
-                      提前提醒天数
+                      提前提醒天数（1–14）
                     </label>
                     <input
                       id="reminder-within-days"
                       type="number"
                       min={1}
                       max={14}
-                      value={reminderWithinDays}
+                      value={reminderWithinDaysDraft}
                       onChange={(e) =>
-                        setReminderWithinDays(
-                          Math.max(
-                            1,
-                            Math.min(14, Number(e.target.value) || 3),
-                          ),
-                        )
+                        setReminderWithinDaysDraft(e.target.value)
                       }
-                      className="input h-10 text-base tabular-nums md:h-9 md:text-xs"
+                      onBlur={() => {
+                        const parsed = Math.trunc(
+                          Number(reminderWithinDaysDraft.trim()),
+                        );
+                        const clamped =
+                          reminderWithinDaysDraft.trim() &&
+                          Number.isFinite(parsed)
+                            ? Math.max(1, Math.min(14, parsed))
+                            : 3;
+                        setReminderWithinDaysDraft(String(clamped));
+                      }}
+                      className="input input-on-subtle h-10 text-base tabular-nums md:h-9 md:text-xs"
                     />
                   </div>
 
@@ -1205,63 +1205,70 @@ export function ProfileSettingsView({
                       type="number"
                       min={0}
                       max={23}
-                      value={reminderHour}
-                      onChange={(e) =>
-                        setReminderHour(
-                          Math.max(
-                            0,
-                            Math.min(23, Number(e.target.value) || 0),
-                          ),
-                        )
-                      }
-                      className="input h-10 text-base tabular-nums md:h-9 md:text-xs"
+                      value={reminderHourDraft}
+                      onChange={(e) => setReminderHourDraft(e.target.value)}
+                      onBlur={() => {
+                        const parsed = Math.trunc(
+                          Number(reminderHourDraft.trim()),
+                        );
+                        const clamped =
+                          reminderHourDraft.trim() && Number.isFinite(parsed)
+                            ? Math.max(0, Math.min(23, parsed))
+                            : 18;
+                        setReminderHourDraft(String(clamped));
+                      }}
+                      className="input input-on-subtle h-10 text-base tabular-nums md:h-9 md:text-xs"
                     />
                   </div>
 
                   <div>
                     <label className="label" htmlFor="reminder-timezone">
-                      时区（IANA）
+                      时区
                     </label>
                     <input
                       id="reminder-timezone"
                       type="text"
                       value={reminderTimezone}
                       onChange={(e) => setReminderTimezone(e.target.value)}
-                      placeholder="Asia/Shanghai"
-                      className="input h-10 font-mono text-base md:h-9 md:text-xs"
+                      placeholder={detectBrowserTimezone()}
+                      className="input input-on-subtle h-10 font-mono text-base md:h-9 md:text-xs"
                     />
                   </div>
                 </div>
 
-                {/* Webhook URL & secrets */}
-                <div className="space-y-3.5 px-4 py-4 md:px-5">
+                <div className="space-y-3.5 px-4 py-4">
                   <div className="grid gap-3.5 sm:grid-cols-2">
                     <div>
-                      <div className="mb-1.5 flex items-center gap-1">
-                        <label
-                          className="label !mb-0"
-                          htmlFor="reminder-webhook-url"
-                        >
-                          Webhook HTTPS 地址
-                        </label>
-                        <InfoTip
-                          align="left"
-                          text="仅用于保存，不回显明文；留空提交则保持原有地址不变。"
+                      <label className="label" htmlFor="reminder-webhook-url">
+                        Webhook HTTPS 地址
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="reminder-webhook-url"
+                          type={showWebhookUrl ? "text" : "password"}
+                          autoComplete="off"
+                          value={webhookUrlInput}
+                          onChange={(e) => setWebhookUrlInput(e.target.value)}
+                          placeholder={
+                            reminderView?.webhookUrlConfigured
+                              ? `已保存 ${reminderView.webhookUrlMasked ?? "HTTPS"}（留空保持不变）`
+                              : "https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                          }
+                          className="input input-on-subtle h-10 pr-9 font-mono text-base md:h-9 md:text-xs"
                         />
+                        <button
+                          type="button"
+                          onClick={() => setShowWebhookUrl((v) => !v)}
+                          aria-label={showWebhookUrl ? "隐藏地址" : "显示地址"}
+                          className="icon-btn icon-btn-sm absolute top-1/2 right-1.5 -translate-y-1/2 text-ink-3 hover:text-ink"
+                        >
+                          {showWebhookUrl ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </button>
                       </div>
-                      <input
-                        id="reminder-webhook-url"
-                        type="password"
-                        autoComplete="off"
-                        value={webhookUrlInput}
-                        onChange={(e) => setWebhookUrlInput(e.target.value)}
-                        placeholder={
-                          reminderView?.webhookUrlConfigured
-                            ? `已保存 ${reminderView.webhookUrlMasked ?? "HTTPS"}（留空保持不变）`
-                            : "https://open.feishu.cn/open-apis/bot/v2/hook/..."
-                        }
-                        className="input h-10 font-mono text-base md:h-9 md:text-xs"
-                      />
                     </div>
 
                     <div>
@@ -1281,7 +1288,7 @@ export function ProfileSettingsView({
                             ? "已保存鉴权密钥（留空保持不变）"
                             : "如目标 Webhook 需要 Authorization Bearer"
                         }
-                        className="input h-10 font-mono text-base md:h-9 md:text-xs"
+                        className="input input-on-subtle h-10 font-mono text-base md:h-9 md:text-xs"
                       />
                     </div>
                   </div>
@@ -1289,18 +1296,12 @@ export function ProfileSettingsView({
                   {reminderChannel === "feishu" ? (
                     <div>
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1">
-                          <label
-                            className="label !mb-0"
-                            htmlFor="reminder-signing-secret"
-                          >
-                            签名校验密钥（可选）
-                          </label>
-                          <InfoTip
-                            align="left"
-                            text="飞书机器人开启「签名校验」时填写，推送时会自动附带签名。"
-                          />
-                        </div>
+                        <label
+                          className="label !mb-0"
+                          htmlFor="reminder-signing-secret"
+                        >
+                          签名校验密钥（可选）
+                        </label>
                         {reminderView?.signingSecretConfigured ? (
                           <button
                             type="button"
@@ -1335,14 +1336,13 @@ export function ProfileSettingsView({
                               ? "已保存签名校验密钥（留空保持不变）"
                               : "在飞书机器人安全设置开启「签名校验」后复制密钥"
                         }
-                        className="input h-10 font-mono text-base md:h-9 md:text-xs"
+                        className="input input-on-subtle h-10 font-mono text-base md:h-9 md:text-xs"
                       />
                     </div>
                   ) : null}
                 </div>
 
-                {/* Delivery status & action footer */}
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-subtle/60 px-4 py-3 md:px-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-subtle/60 px-4 py-3">
                   <div className="min-w-0 text-xs text-ink-2">
                     {reminderView && reminderView.lastStatus !== "never" ? (
                       <div className="flex flex-wrap items-center gap-2">
@@ -1416,56 +1416,68 @@ export function ProfileSettingsView({
               </form>
             </section>
 
-            {/* Section 6: Privacy & Receipt Image Purge */}
-            <section
-              id="section-privacy"
-              className="scroll-mt-16 space-y-3 md:scroll-mt-8"
-            >
-              <div className="flex items-center gap-1.5">
+            <section className="space-y-3">
+              <div>
                 <h3 className="section-title">数据与隐私</h3>
-                <InfoTip
-                  align="left"
-                  text="可随时清理已入库或失败的小票原图释放空间，不会影响已有食材与记录。"
-                />
+                <p className="section-desc">
+                  可随时清理已入库或失败的小票原图释放空间，已有食材与餐食记录不受影响。
+                </p>
               </div>
 
               <div className="list-group">
                 <div className="list-row flex-wrap">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <p className="text-sm font-medium text-ink">
-                      清理已确认小票原图
-                    </p>
-                    <InfoTip
-                      align="left"
-                      text="待核对草稿受保护，已入库的食材记录不会受影响。"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={
-                      purgingReceipts ||
-                      !receiptStats ||
-                      receiptStats.purgeableCount === 0
-                    }
-                    onClick={() => void handlePurgeReceipts()}
-                    className="btn btn-danger btn-sm"
-                  >
-                    {purgingReceipts ? (
-                      <Loader2
-                        className="h-3.5 w-3.5 animate-spin"
-                        aria-hidden="true"
-                      />
-                    ) : (
+                  <p className="text-sm font-medium text-ink">
+                    清理已确认小票原图
+                  </p>
+                  {confirmingPurge ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-danger-strong">
+                        确认清理？
+                      </span>
+                      <button
+                        type="button"
+                        disabled={purgingReceipts}
+                        onClick={() => void handlePurgeReceipts()}
+                        className="btn btn-danger btn-sm"
+                      >
+                        {purgingReceipts ? (
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        确认清理
+                      </button>
+                      <button
+                        type="button"
+                        disabled={purgingReceipts}
+                        onClick={() => setConfirmingPurge(false)}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={
+                        purgingReceipts ||
+                        !receiptStats ||
+                        receiptStats.purgeableCount === 0
+                      }
+                      onClick={() => setConfirmingPurge(true)}
+                      className="btn btn-danger btn-sm"
+                    >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    一键清理已确认原图
-                  </button>
+                      一键清理已确认原图
+                    </button>
+                  )}
                 </div>
 
                 {receiptStats ? (
                   <div className="grid grid-cols-3 divide-x divide-line bg-subtle/50 text-center text-xs">
                     <div className="px-3 py-3.5">
-                      <p className="text-ink-3">本地留存原图</p>
+                      <p className="text-ink-3">云端留存原图</p>
                       <p className="stat-value mt-1 text-base">
                         {receiptStats.unpurgedCount} 张
                       </p>
@@ -1495,7 +1507,8 @@ export function ProfileSettingsView({
                 ) : null}
               </div>
             </section>
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

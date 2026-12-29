@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive,
-  ArchiveRestore,
   Check,
   Loader2,
   MoreHorizontal,
@@ -14,9 +12,11 @@ import type { Conversation } from "@agent-meal/protocol";
 import { useChatRunStore } from "../lib/chat-run-store";
 
 interface SidebarConversationsProps {
-  /** 当前是否处于对话页（用于高亮当前激活会话） */
-  isChatActive: boolean;
-  /** 选中某会话时的回调（例如切回对话页并关闭移动端抽屉） */
+  /** 控制是否展示搜索输入框（由侧栏顶部搜索图标触发） */
+  searchOpen: boolean;
+  /** 关闭搜索输入框 */
+  onCloseSearch?: () => void;
+  /** 选中某会话时的回调（例如关闭移动端抽屉或关闭模态面板） */
   onAfterSelect?: () => void;
 }
 
@@ -35,10 +35,12 @@ function groupByRecency(list: Conversation[]): ConversationGroup[] {
   const dayMs = 86_400_000;
   const startOfYesterday = startOfToday - dayMs;
   const startOfWeek = startOfToday - 6 * dayMs;
+  const startOfMonth = startOfToday - 29 * dayMs;
 
   const today: Conversation[] = [];
   const yesterday: Conversation[] = [];
   const week: Conversation[] = [];
+  const month: Conversation[] = [];
   const older: Conversation[] = [];
 
   for (const conv of list) {
@@ -49,6 +51,8 @@ function groupByRecency(list: Conversation[]): ConversationGroup[] {
       yesterday.push(conv);
     } else if (ts >= startOfWeek) {
       week.push(conv);
+    } else if (ts >= startOfMonth) {
+      month.push(conv);
     } else {
       older.push(conv);
     }
@@ -58,12 +62,14 @@ function groupByRecency(list: Conversation[]): ConversationGroup[] {
   if (today.length > 0) groups.push({ label: "今天", items: today });
   if (yesterday.length > 0) groups.push({ label: "昨天", items: yesterday });
   if (week.length > 0) groups.push({ label: "近 7 天", items: week });
+  if (month.length > 0) groups.push({ label: "30 天内", items: month });
   if (older.length > 0) groups.push({ label: "更早", items: older });
   return groups;
 }
 
 export function SidebarConversations({
-  isChatActive,
+  searchOpen,
+  onCloseSearch,
   onAfterSelect,
 }: SidebarConversationsProps) {
   const {
@@ -74,13 +80,10 @@ export function SidebarConversations({
     initIfNeeded,
     selectConversation,
     renameConversation,
-    toggleArchiveConversation,
     deleteConversation,
   } = useChatRunStore();
 
   const [query, setQuery] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -92,6 +95,12 @@ export function SidebarConversations({
   useEffect(() => {
     void initIfNeeded();
   }, [initIfNeeded]);
+
+  useEffect(() => {
+    if (!searchOpen && query) {
+      setQuery("");
+    }
+  }, [searchOpen, query]);
 
   useEffect(() => {
     if (!menuOpenId) return;
@@ -116,21 +125,11 @@ export function SidebarConversations({
     };
   }, [menuOpenId]);
 
-  const activeList = useMemo(
-    () => conversations.filter((c) => !c.archivedAt),
-    [conversations],
-  );
-  const archivedList = useMemo(
-    () => conversations.filter((c) => Boolean(c.archivedAt)),
-    [conversations],
-  );
-
   const filtered = useMemo(() => {
-    const source = showArchived ? archivedList : activeList;
     const q = query.trim().toLowerCase();
-    if (!q) return source;
-    return source.filter((c) => c.title.toLowerCase().includes(q));
-  }, [activeList, archivedList, query, showArchived]);
+    if (!q) return conversations;
+    return conversations.filter((c) => c.title.toLowerCase().includes(q));
+  }, [conversations, query]);
 
   const groups = useMemo(() => groupByRecency(filtered), [filtered]);
 
@@ -155,17 +154,6 @@ export function SidebarConversations({
     }
   }
 
-  async function handleArchive(conv: Conversation) {
-    if (activeStreamingIds.includes(conv.id)) return;
-    setMenuOpenId(null);
-    setMutatingId(conv.id);
-    try {
-      await toggleArchiveConversation(conv);
-    } finally {
-      setMutatingId(null);
-    }
-  }
-
   async function handleDelete(id: string) {
     if (activeStreamingIds.includes(id)) return;
     setMutatingId(id);
@@ -180,55 +168,9 @@ export function SidebarConversations({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Section header */}
-      <div className="flex items-center justify-between px-3 pt-3 pb-1.5">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11.5px] font-medium text-ink-3">
-            {showArchived ? "已归档对话" : "近期对话"}
-          </span>
-          {archivedList.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                setShowArchived((v) => !v);
-                setMenuOpenId(null);
-                setConfirmDeleteId(null);
-              }}
-              className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] text-ink-3 transition-colors hover:bg-muted hover:text-ink"
-            >
-              {showArchived
-                ? `返回全部 (${activeList.length})`
-                : `归档 (${archivedList.length})`}
-            </button>
-          ) : null}
-        </div>
-        {conversations.length > 0 ? (
-          <button
-            type="button"
-            aria-label={searchOpen ? "关闭对话搜索" : "搜索历史对话"}
-            title="搜索对话"
-            onClick={() => {
-              setSearchOpen((v) => {
-                if (v) setQuery("");
-                return !v;
-              });
-            }}
-            className={`icon-btn icon-btn-sm ${
-              searchOpen ? "bg-muted text-ink" : ""
-            }`}
-          >
-            {searchOpen ? (
-              <X className="h-3.5 w-3.5" />
-            ) : (
-              <Search className="h-3.5 w-3.5" />
-            )}
-          </button>
-        ) : null}
-      </div>
-
-      {/* Inline search input */}
+      {/* Inline search input triggered from sidebar header */}
       {searchOpen ? (
-        <div className="px-2.5 pb-2">
+        <div className="px-2.5 pt-1 pb-2">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
             <input
@@ -236,7 +178,13 @@ export function SidebarConversations({
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="筛选对话标题…"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setQuery("");
+                  onCloseSearch?.();
+                }
+              }}
+              placeholder="搜索历史对话…"
               aria-label="筛选对话标题"
               className="h-8 w-full rounded-lg bg-surface pr-7 pl-8 text-base text-ink outline-none placeholder:text-ink-3 focus:bg-canvas focus:ring-1 focus:ring-line-strong md:text-[12.5px]"
             />
@@ -255,7 +203,11 @@ export function SidebarConversations({
       ) : null}
 
       {/* Scrollable conversation groups */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div
+        role="list"
+        aria-label="历史对话列表"
+        className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-3"
+      >
         {loadingList && conversations.length === 0 ? (
           <div className="space-y-1.5 px-1.5 pt-2">
             <div className="skeleton h-8 w-full" />
@@ -263,23 +215,19 @@ export function SidebarConversations({
             <div className="skeleton h-8 w-3/4" />
           </div>
         ) : groups.length === 0 ? (
-          <p className="px-3 py-6 text-center text-xs text-ink-3">
-            {query.trim()
-              ? "没有匹配的对话"
-              : showArchived
-                ? "暂无已归档对话"
-                : "开始聊两句，历史会留在这里"}
+          <p className="px-3 py-8 text-center text-xs text-ink-3">
+            {query.trim() ? "没有匹配的对话" : "开始聊两句，历史会留在这里"}
           </p>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             {groups.map((group) => (
               <div key={group.label}>
-                <p className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-ink-3">
+                <p className="px-2.5 pt-0.5 pb-1 text-[11px] font-medium text-ink-3">
                   {group.label}
                 </p>
                 <ul className="space-y-0.5">
                   {group.items.map((conv) => {
-                    const selected = isChatActive && conv.id === activeId;
+                    const selected = conv.id === activeId;
                     const isStreaming = activeStreamingIds.includes(conv.id);
                     const isRenaming = renamingId === conv.id;
                     const isConfirming = confirmDeleteId === conv.id;
@@ -337,7 +285,7 @@ export function SidebarConversations({
                           className="flex items-center justify-between gap-2 rounded-xl border border-danger-strong/25 bg-danger-soft px-2.5 py-1.5 text-xs"
                         >
                           <span className="truncate font-medium text-danger-strong">
-                            删除这条对话？
+                            彻底删除？
                           </span>
                           <div className="flex shrink-0 items-center gap-1">
                             <button
@@ -364,6 +312,8 @@ export function SidebarConversations({
                     return (
                       <li
                         key={conv.id}
+                        data-conversation-id={conv.id}
+                        data-selected={selected ? "true" : "false"}
                         className={`group relative flex items-center rounded-xl transition-colors ${
                           selected
                             ? "bg-hover text-ink"
@@ -372,13 +322,17 @@ export function SidebarConversations({
                       >
                         <button
                           type="button"
+                          aria-current={selected ? "true" : undefined}
                           onClick={() => void handleSelect(conv.id)}
                           className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl py-2 pr-1 pl-2.5 text-left text-[13.5px] ${
                             selected ? "font-medium text-ink" : ""
                           }`}
                         >
                           {isStreaming ? (
-                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+                            <Loader2
+                              aria-label="生成中"
+                              className="h-3.5 w-3.5 shrink-0 animate-spin text-accent"
+                            />
                           ) : null}
                           <span className="truncate">{conv.title}</span>
                         </button>
@@ -411,7 +365,7 @@ export function SidebarConversations({
                           {isMenuOpen ? (
                             <div
                               role="menu"
-                              className="popover absolute top-full right-0 mt-1 w-36"
+                              className="popover absolute top-full right-0 mt-1 w-32"
                             >
                               <button
                                 type="button"
@@ -426,22 +380,6 @@ export function SidebarConversations({
                               >
                                 <Pencil className="h-3.5 w-3.5 text-ink-2" />
                                 <span>重命名</span>
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                disabled={isStreaming}
-                                onClick={() => void handleArchive(conv)}
-                                className="menu-item text-[13px]"
-                              >
-                                {conv.archivedAt ? (
-                                  <ArchiveRestore className="h-3.5 w-3.5 text-ink-2" />
-                                ) : (
-                                  <Archive className="h-3.5 w-3.5 text-ink-2" />
-                                )}
-                                <span>
-                                  {conv.archivedAt ? "取消归档" : "归档"}
-                                </span>
                               </button>
                               <div className="menu-sep" />
                               <button

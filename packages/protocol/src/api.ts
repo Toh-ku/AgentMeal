@@ -340,23 +340,15 @@ export type CreateConversationInput = z.infer<
 >;
 
 export const ListConversationsQuerySchema = z.object({
-  includeArchived: z.boolean().optional(),
-  archivedOnly: z.boolean().optional(),
   limit: z.number().int().min(1).max(200).optional(),
 });
 export type ListConversationsQuery = z.infer<
   typeof ListConversationsQuerySchema
 >;
 
-export const UpdateConversationInputSchema = z
-  .object({
-    title: z.string().trim().min(1).max(160).optional(),
-    archived: z.boolean().optional(),
-  })
-  .refine(
-    (data) => data.title !== undefined || data.archived !== undefined,
-    { message: "至少需要提供一个要更新的字段（title 或 archived）。" },
-  );
+export const UpdateConversationInputSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+});
 export type UpdateConversationInput = z.infer<
   typeof UpdateConversationInputSchema
 >;

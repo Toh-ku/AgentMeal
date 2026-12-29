@@ -346,7 +346,7 @@ export function OnboardingGuide({
                   ) : null}
                 </div>
                 <p className="text-xs leading-relaxed text-ink-2">
-                  勾选的过敏原会由后端核心层强制拦截，避免推荐或落库含过敏原的菜品。
+                  勾选的过敏原会严格拦截，避免推荐或加入含过敏原的菜品。
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {[...COMMON_ALLERGENS, ...extraAllergens].map((item) => {
@@ -752,7 +752,7 @@ export function OnboardingGuide({
                   <div className="flex items-start gap-2">
                     <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>
-                      你是管理员且当前 LLM 网关尚未就绪，可以先去管理后台查看网关状态、管理用户额度并生成亲友邀请码。
+                      你是管理员且当前 AI 网关尚未就绪，可以先去管理后台查看网关状态并管理用户额度。
                     </span>
                   </div>
                   <button
@@ -784,7 +784,7 @@ export function OnboardingGuide({
               </button>
             ) : (
               <span className="text-xs text-ink-3">
-                之后随时可在「画像与设置」修改
+                之后随时可在「系统设置」修改
               </span>
             )}
           </div>

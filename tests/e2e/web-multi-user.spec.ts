@@ -1,8 +1,15 @@
 import { expect, test } from "@playwright/test";
 import {
-  mainNav,
+  closeAdminModal,
+  closeInventoryModal,
+  closeSettingsModal,
   E2E_ADMIN_PASSWORD,
   E2E_ADMIN_USERNAME,
+  logoutViaAccountMenu,
+  openAccountMenu,
+  openAdminModal,
+  openInventoryModal,
+  openSettingsModal,
   SAMPLE_JPEG_BUFFER,
   startWebE2eServer,
 } from "./helpers/web-e2e-fixture.js";
@@ -31,20 +38,18 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await page.getByRole("button", { name: "登录", exact: true }).click();
 
       await expect(page.getByTestId("app-shell")).toBeVisible();
-      await expect(
-        mainNav(page).getByRole("button", { name: "管理后台", exact: true }),
-      ).toBeVisible();
 
-      // 2. Admin checks LLM Gateway readiness & confirms legacy invite section is removed
-      await mainNav(page).getByRole("button", { name: "管理后台", exact: true }).click();
+      // 2. Admin checks LLM Gateway readiness via Account Menu -> 管理后台
+      await openAdminModal(page);
       await expect(page.getByText("管理员轻运维后台")).toBeVisible();
       await expect(page.getByTestId("admin-gateway-status")).toContainText(
         "LLM Gateway 已连接就绪",
       );
       await expect(page.locator("#admin-invites")).toHaveCount(0);
+      await closeAdminModal(page);
 
-      // Admin logs out
-      await page.getByRole("button", { name: "退出" }).first().click();
+      // Admin logs out via account menu
+      await logoutViaAccountMenu(page);
       await expect(page.getByText("登录 AgentMeal")).toBeVisible();
 
       // 3. New user self-registers directly with username + password (zero invite code)
@@ -57,22 +62,29 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await page.getByRole("button", { name: "注册并进入" }).click();
 
       await expect(page.getByTestId("app-shell")).toBeVisible();
+      await openAccountMenu(page);
       await expect(
-        mainNav(page).getByRole("button", { name: "管理后台", exact: true }),
+        page.getByRole("menuitem", { name: "管理后台", exact: true }),
       ).toBeHidden();
+      // Close menu before next helper or click 系统设置 directly
+      await page.getByRole("menuitem", { name: "系统设置", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "系统设置" })).toBeVisible();
 
       // 4. Regular user checks initial Account Token Credits & confirms zero provider/key input
-      await mainNav(page).getByRole("button", { name: "画像与设置", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "系统设置" })
+        .getByRole("tab", { name: "账号与通用", exact: true })
+        .click();
       const creditsSection = page.getByTestId("profile-credits-section");
       await expect(creditsSection).toBeVisible();
       await expect(page.getByTestId("credits-available")).toHaveText("10,000");
       await expect(page.getByTestId("credits-consumed")).toHaveText("0");
       await expect(creditsSection.getByText("初始赠送")).toBeVisible();
-      // Zero personal API key or shared provider configuration form
       await expect(page.locator("#section-provider")).toHaveCount(0);
+      await closeSettingsModal(page);
 
       // 5. Regular user uploads receipt (presigned MinIO + worker-receipt) & chats (worker-agent)
-      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
+      await openInventoryModal(page);
       await page.getByRole("button", { name: "拍照/小票录入" }).click();
       await page.locator('input[type="file"]').setInputFiles({
         name: "receipt.jpg",
@@ -84,8 +96,14 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       });
       await page.getByRole("button", { name: /确认入库/ }).click();
       await expect(page.getByText("已确认入库 2 项食材")).toBeVisible();
+      await closeInventoryModal(page);
 
-      await mainNav(page).getByRole("button", { name: "今天吃什么", exact: true }).click();
+      // Skip onboarding if still shown before chatting
+      const skipBtn = page.getByRole("button", { name: "跳过引导" });
+      if (await skipBtn.isVisible().catch(() => false)) {
+        await skipBtn.click();
+      }
+
       await page.locator("textarea").fill("今晚推荐吃什么");
       await page.getByRole("button", { name: "发送" }).click();
       await expect(page.getByText(/番茄滑蛋/).first()).toBeVisible({
@@ -93,7 +111,7 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       });
 
       // Verify Token Credits were settled (consumed > 0, available < 10,000)
-      await mainNav(page).getByRole("button", { name: "画像与设置", exact: true }).click();
+      await openSettingsModal(page, "账号与通用");
       await expect(page.getByTestId("credits-consumed")).not.toHaveText("0");
       await expect(page.getByTestId("credits-available")).not.toHaveText(
         "10,000",
@@ -101,15 +119,16 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await expect(
         page.getByTestId("profile-credits-section").getByText("实际结算").first(),
       ).toBeVisible();
+      await closeSettingsModal(page);
 
-      await page.getByRole("button", { name: "退出" }).first().click();
+      await logoutViaAccountMenu(page);
       await expect(page.getByText("登录 AgentMeal")).toBeVisible();
 
       // 6. Admin logs back in, checks alice_e2e credits & object storage, adjusts credits, then disables alice_e2e
       await page.getByLabel("用户名").fill(E2E_ADMIN_USERNAME);
       await page.getByLabel("密码", { exact: true }).fill(E2E_ADMIN_PASSWORD);
       await page.getByRole("button", { name: "登录", exact: true }).click();
-      await mainNav(page).getByRole("button", { name: "管理后台", exact: true }).click();
+      await openAdminModal(page);
 
       const aliceRow = page.getByTestId("admin-user-row-alice_e2e");
       await expect(aliceRow).toBeVisible();
@@ -126,9 +145,10 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
 
       await aliceRow.getByRole("button", { name: "禁用" }).click();
       await expect(aliceRow.getByText("已禁用")).toBeVisible();
+      await closeAdminModal(page);
 
       // Confirm disabled alice_e2e cannot log back in
-      await page.getByRole("button", { name: "退出" }).first().click();
+      await logoutViaAccountMenu(page);
       await page.getByLabel("用户名").fill("alice_e2e");
       await page.getByLabel("密码", { exact: true }).fill("AlicePass123!");
       await page.getByRole("button", { name: "登录", exact: true }).click();
