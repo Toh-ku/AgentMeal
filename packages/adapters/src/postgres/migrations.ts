@@ -8,6 +8,7 @@ const MIGRATION_LOCK_KEY = 4_815_162_342;
 const MIGRATION_FILES = [
   "0001_init.sql",
   "0002_rls_policies.sql",
+  "0003_drop_conversation_archive.sql",
 ] as const;
 
 export interface MigrationRunResult {

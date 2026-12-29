@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChefHat,
   LogOut,
-  MessageSquareHeart,
-  PanelLeft,
+  MoreHorizontal,
   PanelLeftClose,
-  PanelLeftOpen,
   Refrigerator,
+  Search,
+  Settings,
   ShieldCheck,
   SquarePen,
-  UserRoundCog,
   WifiOff,
   X,
 } from "lucide-react";
@@ -26,13 +25,15 @@ import { useThemePreference } from "./lib/theme";
 import { AuthGate } from "./components/AuthGate";
 import type { OnboardingFinishAction } from "./components/OnboardingGuide";
 import { SidebarConversations } from "./components/SidebarConversations";
-import { ThemeToggle } from "./components/ThemeToggle";
 import { AdminView } from "./views/AdminView";
 import { ChatView } from "./views/ChatView";
 import { InventoryView } from "./views/InventoryView";
-import { ProfileSettingsView } from "./views/ProfileSettingsView";
+import {
+  ProfileSettingsView,
+  type SettingsTabId,
+} from "./views/ProfileSettingsView";
 
-type TabId = "chat" | "inventory" | "profile" | "admin";
+type OverlayPanel = "inventory" | "settings" | "admin" | null;
 
 const SIDEBAR_STORAGE_KEY = "agentmeal.sidebarCollapsed";
 
@@ -47,7 +48,9 @@ function readSidebarCollapsed(): boolean {
 export function App() {
   useThemePreference();
 
-  const [activeTab, setActiveTab] = useState<TabId>("chat");
+  const [activePanel, setActivePanel] = useState<OverlayPanel>(null);
+  const [settingsInitialTab, setSettingsInitialTab] =
+    useState<SettingsTabId>("profile");
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusView | null>(null);
   const [llmGatewayReady, setLlmGatewayReady] = useState<boolean>(true);
@@ -91,6 +94,7 @@ export function App() {
       setUserProfile(null);
       setLlmGatewayReady(true);
       setInventoryItems([]);
+      setActivePanel(null);
       setAuthStatus((prev) => ({
         authenticated: false,
         registrationEnabled: prev?.registrationEnabled ?? true,
@@ -121,9 +125,9 @@ export function App() {
     setRefreshToken((n) => n + 1);
     if (action === "receipt") {
       setOpenReceiptOnInventory(true);
-      setActiveTab("inventory");
+      setActivePanel("inventory");
     } else if (action === "admin") {
-      setActiveTab("admin");
+      setActivePanel("admin");
     }
   }
 
@@ -138,7 +142,7 @@ export function App() {
     const saved = await api.updateProfile({ completeOnboarding: false });
     setUserProfile(saved);
     setForceShowOnboarding(true);
-    setActiveTab("chat");
+    setActivePanel(null);
   }
 
   async function handleLogout() {
@@ -157,7 +161,7 @@ export function App() {
       setInventoryItems([]);
       setOpenReceiptOnInventory(false);
       setForceShowOnboarding(false);
-      setActiveTab("chat");
+      setActivePanel(null);
     }
   }
 
@@ -184,29 +188,9 @@ export function App() {
 
   const aiReady = llmGatewayReady;
   const isAdmin = authStatus?.user?.role === "admin";
-  const effectiveTab: TabId =
-    activeTab === "admin" && !isAdmin ? "chat" : activeTab;
-
+  const effectivePanel: OverlayPanel =
+    activePanel === "admin" && !isAdmin ? null : activePanel;
   const expiringCount = countExpiring(inventoryItems);
-
-  const navItems: Array<{
-    id: TabId;
-    label: string;
-    icon: typeof MessageSquareHeart;
-    badge?: number;
-  }> = [
-    { id: "chat", label: "今天吃什么", icon: MessageSquareHeart },
-    {
-      id: "inventory",
-      label: "食材库存",
-      icon: Refrigerator,
-      badge: expiringCount > 0 ? expiringCount : undefined,
-    },
-    { id: "profile", label: "画像与设置", icon: UserRoundCog },
-    ...(isAdmin
-      ? [{ id: "admin" as const, label: "管理后台", icon: ShieldCheck }]
-      : []),
-  ];
 
   return (
     <ChatRunProvider
@@ -215,17 +199,22 @@ export function App() {
       onDataMutated={handleDataMutated}
     >
       <AuthenticatedAppShell
-        effectiveTab={effectiveTab}
-        navItems={navItems}
+        activePanel={effectivePanel}
+        settingsInitialTab={settingsInitialTab}
         serverOnline={serverOnline}
         authStatus={authStatus}
         aiReady={aiReady}
         userProfile={userProfile}
         inventoryItems={inventoryItems}
+        expiringCount={expiringCount}
         isAdmin={isAdmin}
         forceShowOnboarding={forceShowOnboarding}
         openReceiptOnInventory={openReceiptOnInventory}
-        onSelectTab={setActiveTab}
+        onOpenPanel={(panel, tab) => {
+          if (tab) setSettingsInitialTab(tab);
+          setActivePanel(panel);
+        }}
+        onClosePanel={() => setActivePanel(null)}
         onLogout={handleLogout}
         onCompleteOnboarding={handleCompleteOnboarding}
         onSkipOnboarding={handleSkipOnboarding}
@@ -238,22 +227,19 @@ export function App() {
 }
 
 interface AuthenticatedAppShellProps {
-  effectiveTab: TabId;
-  navItems: Array<{
-    id: TabId;
-    label: string;
-    icon: typeof MessageSquareHeart;
-    badge?: number;
-  }>;
+  activePanel: OverlayPanel;
+  settingsInitialTab: SettingsTabId;
   serverOnline: boolean | null;
   authStatus: AuthStatusView | null;
   aiReady: boolean;
   userProfile: UserProfile | null;
   inventoryItems: InventoryItem[];
+  expiringCount: number;
   isAdmin: boolean;
   forceShowOnboarding: boolean;
   openReceiptOnInventory: boolean;
-  onSelectTab: (tab: TabId) => void;
+  onOpenPanel: (panel: Exclude<OverlayPanel, null>, tab?: SettingsTabId) => void;
+  onClosePanel: () => void;
   onLogout: () => Promise<void>;
   onCompleteOnboarding: (
     patch: UpdateUserProfileInput,
@@ -265,25 +251,20 @@ interface AuthenticatedAppShellProps {
   onAutoOpenReceiptConsumed: () => void;
 }
 
-const MOBILE_TAB_TITLES: Record<TabId, string> = {
-  chat: "今天吃什么",
-  inventory: "食材库存",
-  profile: "画像与设置",
-  admin: "管理后台",
-};
-
 function AuthenticatedAppShell({
-  effectiveTab,
-  navItems,
+  activePanel,
+  settingsInitialTab,
   serverOnline,
   authStatus,
   aiReady,
   userProfile,
   inventoryItems,
+  expiringCount,
   isAdmin,
   forceShowOnboarding,
   openReceiptOnInventory,
-  onSelectTab,
+  onOpenPanel,
+  onClosePanel,
   onLogout,
   onCompleteOnboarding,
   onSkipOnboarding,
@@ -291,11 +272,13 @@ function AuthenticatedAppShell({
   onDataMutated,
   onAutoOpenReceiptConsumed,
 }: AuthenticatedAppShellProps) {
-  const { anyStreaming, createConversation } = useChatRunStore();
+  const { createConversation } = useChatRunStore();
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     readSidebarCollapsed(),
   );
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [sidebarSearchOpen, setSidebarSearchOpen] = useState(false);
+  const [inventorySubModalOpen, setInventorySubModalOpen] = useState(false);
 
   function toggleSidebar() {
     setSidebarCollapsed((prev) => {
@@ -311,11 +294,11 @@ function AuthenticatedAppShell({
 
   const handleNewChatFromShell = useCallback(async () => {
     setMobileDrawerOpen(false);
-    onSelectTab("chat");
+    onClosePanel();
     await createConversation();
-  }, [createConversation, onSelectTab]);
+  }, [createConversation, onClosePanel]);
 
-  // 全局快捷键：Ctrl/Cmd + Shift + O 开启新对话
+  // Global keyboard shortcuts: Ctrl/Cmd + Shift + O for new chat; Escape closes top-most overlay
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (
@@ -325,164 +308,164 @@ function AuthenticatedAppShell({
       ) {
         e.preventDefault();
         void handleNewChatFromShell();
-      } else if (e.key === "Escape" && mobileDrawerOpen) {
-        setMobileDrawerOpen(false);
+      } else if (e.key === "Escape") {
+        if (activePanel) {
+          if (activePanel === "inventory" && inventorySubModalOpen) {
+            return;
+          }
+          onClosePanel();
+        } else if (mobileDrawerOpen) {
+          setMobileDrawerOpen(false);
+        }
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleNewChatFromShell, mobileDrawerOpen]);
+  }, [
+    activePanel,
+    handleNewChatFromShell,
+    inventorySubModalOpen,
+    mobileDrawerOpen,
+    onClosePanel,
+  ]);
+
+  function openPanelFromAccountMenu(panel: Exclude<OverlayPanel, null>) {
+    setMobileDrawerOpen(false);
+    onOpenPanel(panel, panel === "settings" ? "profile" : undefined);
+  }
+
+  function renderSidebarInner(isMobile: boolean) {
+    return (
+      <>
+        {/* Header: Brand + Search + Collapse/Close */}
+        <div className="flex h-14 shrink-0 items-center justify-between px-3">
+          <button
+            type="button"
+            onClick={() => {
+              onClosePanel();
+              if (isMobile) setMobileDrawerOpen(false);
+            }}
+            className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover/70"
+          >
+            <LogoMark />
+            <span className="text-[15px] font-semibold tracking-[-0.02em] text-ink">
+              AgentMeal
+            </span>
+          </button>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              aria-label={sidebarSearchOpen ? "关闭对话搜索" : "搜索历史对话"}
+              title="搜索历史对话"
+              onClick={() => setSidebarSearchOpen((v) => !v)}
+              className={`icon-btn h-8 w-8 ${
+                sidebarSearchOpen ? "bg-hover text-ink" : ""
+              }`}
+            >
+              <Search className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              aria-label={isMobile ? "关闭侧栏" : "收起侧栏"}
+              title={isMobile ? "关闭侧栏" : "收起侧栏"}
+              onClick={() => {
+                if (isMobile) setMobileDrawerOpen(false);
+                else toggleSidebar();
+              }}
+              className="icon-btn h-8 w-8"
+            >
+              {isMobile ? (
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              ) : (
+                <PanelLeftClose
+                  className="h-[18px] w-[18px]"
+                  strokeWidth={1.75}
+                />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Full-width pill CTA: 开启新对话 (DeepSeek style) */}
+        <div className="px-3 pb-2">
+          <button
+            type="button"
+            onClick={() => void handleNewChatFromShell()}
+            title="开启新对话 (Ctrl+Shift+O)"
+            className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-line-strong/70 bg-canvas px-4 text-[13.5px] font-medium text-ink transition-colors hover:bg-hover/70 active:scale-[0.99] dark:bg-surface dark:hover:bg-hover"
+          >
+            <SquarePen
+              className="h-4 w-4 text-ink-2"
+              strokeWidth={1.85}
+            />
+            <span>开启新对话</span>
+          </button>
+        </div>
+
+        {/* Pure conversation history */}
+        <SidebarConversations
+          searchOpen={sidebarSearchOpen}
+          onCloseSearch={() => setSidebarSearchOpen(false)}
+          onAfterSelect={() => {
+            onClosePanel();
+            if (isMobile) setMobileDrawerOpen(false);
+          }}
+        />
+
+        {/* Bottom account entry -> upward popover for Inventory, Settings, Admin, Logout */}
+        <div
+          className={`shrink-0 space-y-1.5 border-t border-line/70 p-2.5 ${
+            isMobile ? "pb-[calc(0.625rem+env(safe-area-inset-bottom))]" : ""
+          }`}
+        >
+          {serverOnline === false ? (
+            <div className="flex items-center gap-2 rounded-xl bg-danger-soft px-3 py-2 text-xs font-medium text-danger-strong">
+              <WifiOff className="h-3.5 w-3.5 shrink-0" />
+              <span>服务暂未连接</span>
+            </div>
+          ) : null}
+
+          {authStatus?.user ? (
+            <AccountMenu
+              username={authStatus.user.username}
+              isAdmin={isAdmin}
+              expiringCount={expiringCount}
+              onOpenInventory={() => openPanelFromAccountMenu("inventory")}
+              onOpenSettings={() => openPanelFromAccountMenu("settings")}
+              onOpenAdmin={() => openPanelFromAccountMenu("admin")}
+              onLogout={() => {
+                setMobileDrawerOpen(false);
+                void onLogout();
+              }}
+            />
+          ) : null}
+        </div>
+      </>
+    );
+  }
 
   return (
     <div
       data-testid="app-shell"
       className="flex h-[100dvh] flex-col bg-canvas text-ink md:flex-row"
     >
-      {/* Desktop collapsible sidebar (ChatGPT 260px rail) */}
+      {/* Desktop collapsible sidebar (default expanded on wide screen) */}
       {!sidebarCollapsed ? (
-        <aside className="hidden w-[260px] shrink-0 flex-col border-r border-line/70 bg-sidebar md:flex">
-          {/* Brand + collapse toggle */}
-          <div className="flex h-14 shrink-0 items-center justify-between px-3">
-            <button
-              type="button"
-              onClick={() => onSelectTab("chat")}
-              className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover/70"
-            >
-              <LogoMark />
-              <span className="text-[15px] font-semibold tracking-[-0.02em] text-ink">
-                AgentMeal
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-label="收起侧栏"
-              title="收起侧栏"
-              onClick={toggleSidebar}
-              className="icon-btn"
-            >
-              <PanelLeftClose
-                className="h-[18px] w-[18px]"
-                strokeWidth={1.75}
-              />
-            </button>
-          </div>
-
-          {/* Primary action: New Chat */}
-          <div className="px-2.5 pb-1">
-            <button
-              type="button"
-              onClick={() => void handleNewChatFromShell()}
-              title="开启新对话 (Ctrl+Shift+O)"
-              className="flex h-10 w-full cursor-pointer items-center justify-between rounded-xl px-3 text-[14px] font-medium text-ink transition-colors hover:bg-hover/70 active:scale-[0.99]"
-            >
-              <span className="flex items-center gap-2.5">
-                <SquarePen
-                  className="h-[17px] w-[17px] text-ink-2"
-                  strokeWidth={1.8}
-                />
-                <span>新对话</span>
-              </span>
-              <span className="kbd hidden lg:inline-flex">⇧⌘O</span>
-            </button>
-          </div>
-
-          {/* Primary navigation */}
-          <nav aria-label="主导航" className="shrink-0 space-y-0.5 px-2.5 pb-2">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = effectiveTab === item.id;
-              const showStreamingDot =
-                item.id === "chat" && anyStreaming && !active;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectTab(item.id)}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-xl px-3 text-[13.5px] transition-colors ${
-                    active
-                      ? "bg-hover font-medium text-ink"
-                      : "text-ink-2 hover:bg-hover/60 hover:text-ink"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon
-                      className={`h-[17px] w-[17px] ${active ? "text-ink" : "text-ink-2"}`}
-                      strokeWidth={1.75}
-                    />
-                    {item.label}
-                  </span>
-                  {showStreamingDot ? (
-                    <span
-                      aria-label="后台生成中"
-                      title="对话正在后台生成回复"
-                      className="inline-flex h-2 w-2 rounded-full bg-accent animate-pulse"
-                    />
-                  ) : item.badge ? (
-                    <span className="badge badge-warn tabular-nums">
-                      {item.badge}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="mx-3.5 h-px bg-line/70" />
-
-          {/* Inline conversation history */}
-          <SidebarConversations
-            isChatActive={effectiveTab === "chat"}
-            onAfterSelect={() => onSelectTab("chat")}
-          />
-
-          {/* Clean footer: only show offline alert when disconnected */}
-          <div className="shrink-0 space-y-1.5 border-t border-line/70 p-2.5">
-            {serverOnline === false ? (
-              <div className="flex items-center gap-2 rounded-xl bg-danger-soft px-3 py-2 text-xs font-medium text-danger-strong">
-                <WifiOff className="h-3.5 w-3.5 shrink-0" />
-                <span>服务暂未连接</span>
-              </div>
-            ) : null}
-
-            {authStatus?.user ? (
-              <div className="flex items-center justify-between gap-1.5 rounded-xl px-2 py-1.5">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <Avatar name={authStatus.user.username} />
-                  <div className="min-w-0 leading-tight">
-                    <p className="truncate text-[13.5px] font-medium text-ink">
-                      {authStatus.user.username}
-                    </p>
-                    {authStatus.user.role === "admin" ? (
-                      <p className="text-[11px] text-ink-3">管理员</p>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <ThemeToggle variant="popover" align="right" direction="up" />
-                  <button
-                    type="button"
-                    aria-label="退出"
-                    title="退出登录"
-                    onClick={() => void onLogout()}
-                    className="icon-btn h-8 w-8 text-ink-3 hover:text-ink"
-                  >
-                    <LogOut className="h-4 w-4" strokeWidth={1.75} />
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
+        <aside
+          aria-label="侧边栏"
+          className="hidden w-[260px] shrink-0 flex-col border-r border-line/70 bg-sidebar md:flex"
+        >
+          {renderSidebarInner(false)}
         </aside>
       ) : null}
 
-      {/* Mobile slide-over drawer (history + theme + account/logout) */}
+      {/* Mobile slide-over drawer (default closed on narrow screen) */}
       {mobileDrawerOpen ? (
         <div
-          className="fixed inset-0 z-50 flex md:hidden"
+          className="fixed inset-0 z-40 flex md:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="历史对话抽屉"
+          aria-label="侧边栏抽屉"
         >
           <button
             type="button"
@@ -491,251 +474,246 @@ function AuthenticatedAppShell({
             className="fixed inset-0 bg-black/45 backdrop-blur-[1px] animate-fade-in"
           />
           <div className="relative z-10 flex h-full w-[82vw] max-w-[300px] flex-col border-r border-line/70 bg-sidebar shadow-pop animate-slide-in-left">
-            <div className="flex h-13 shrink-0 items-center justify-between border-b border-line/70 px-3.5">
-              <div className="flex items-center gap-2">
-                <LogoMark />
-                <span className="text-[15px] font-semibold tracking-[-0.02em] text-ink">
-                  AgentMeal
-                </span>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭侧栏"
-                onClick={() => setMobileDrawerOpen(false)}
-                className="icon-btn"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="px-2.5 pt-2.5 pb-1">
-              <button
-                type="button"
-                onClick={() => void handleNewChatFromShell()}
-                className="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-xl bg-surface px-3 text-sm font-medium text-ink transition-colors active:scale-[0.99]"
-              >
-                <SquarePen className="h-4 w-4 text-ink-2" />
-                <span>开启新对话</span>
-              </button>
-            </div>
-
-            <SidebarConversations
-              isChatActive={effectiveTab === "chat"}
-              onAfterSelect={() => {
-                onSelectTab("chat");
-                setMobileDrawerOpen(false);
-              }}
-            />
-
-            <div className="shrink-0 space-y-3 border-t border-line/70 px-3.5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-ink-2">外观</span>
-                <ThemeToggle variant="segmented" />
-              </div>
-
-              {authStatus?.user ? (
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-surface/80 px-2.5 py-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Avatar name={authStatus.user.username} />
-                    <div className="min-w-0 leading-tight">
-                      <p className="truncate text-[13.5px] font-medium text-ink">
-                        {authStatus.user.username}
-                      </p>
-                      {authStatus.user.role === "admin" ? (
-                        <p className="text-[11px] text-ink-3">管理员</p>
-                      ) : null}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileDrawerOpen(false);
-                      void onLogout();
-                    }}
-                    className="btn btn-ghost btn-sm text-ink-2 hover:text-danger-strong"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    退出
-                  </button>
-                </div>
-              ) : null}
-            </div>
+            {renderSidebarInner(true)}
           </div>
         </div>
       ) : null}
 
-      {/* Mobile SINGLE top header (non-chat views only; ChatView renders its own single unified header on mobile!) */}
-      {effectiveTab !== "chat" ? (
-        <header className="flex h-12 shrink-0 items-center justify-between bg-canvas/95 px-3 backdrop-blur-md md:hidden">
-          <button
-            type="button"
-            aria-label="打开历史对话"
-            onClick={() => setMobileDrawerOpen(true)}
-            className="icon-btn h-9 w-9"
+      {/* Single primary stage: ChatView */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ChatView
+          apiKeyConfigured={aiReady}
+          userProfile={userProfile}
+          inventoryItems={inventoryItems}
+          expiringCount={expiringCount}
+          username={authStatus?.user?.username}
+          isAdmin={isAdmin}
+          serverOnline={serverOnline}
+          forceShowOnboarding={forceShowOnboarding}
+          sidebarCollapsed={sidebarCollapsed}
+          onExpandSidebar={toggleSidebar}
+          onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
+          onCompleteOnboarding={onCompleteOnboarding}
+          onSkipOnboarding={onSkipOnboarding}
+          onOpenAdmin={() => onOpenPanel("admin")}
+          onOpenInventory={() => onOpenPanel("inventory")}
+          onDataMutated={onDataMutated}
+        />
+      </main>
+
+      {/* DeepSeek-style centered overlay modals for Inventory / Settings / Admin */}
+      {activePanel ? (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              if (activePanel === "inventory" && inventorySubModalOpen) return;
+              onClosePanel();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              activePanel === "inventory"
+                ? "食材库存"
+                : activePanel === "settings"
+                  ? "系统设置"
+                  : "管理员轻运维后台"
+            }
+            className={`modal-panel ${
+              activePanel === "settings"
+                ? "md:h-[min(680px,86vh)] md:max-w-2xl"
+                : "h-[92dvh] md:h-[min(780px,88vh)] md:max-w-4xl"
+            }`}
           >
-            <PanelLeft className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          </button>
-          <span className="text-[15px] font-semibold tracking-[-0.02em] text-ink">
-            {MOBILE_TAB_TITLES[effectiveTab]}
-          </span>
-          <div className="flex w-9 items-center justify-end">
-            {serverOnline === false ? (
-              <WifiOff
-                aria-label="服务未连接"
-                className="h-4 w-4 text-danger-strong"
+            <div className="modal-handle" />
+            {activePanel === "inventory" ? (
+              <InventoryView
+                onClose={onClosePanel}
+                onDataMutated={onDataMutated}
+                onSubModalOpenChange={setInventorySubModalOpen}
+                autoOpenReceiptModal={openReceiptOnInventory}
+                onAutoOpenReceiptConsumed={onAutoOpenReceiptConsumed}
+              />
+            ) : activePanel === "settings" ? (
+              <ProfileSettingsView
+                initialTab={settingsInitialTab}
+                onClose={onClosePanel}
+                onReplayOnboarding={onReplayOnboarding}
+              />
+            ) : activePanel === "admin" && isAdmin && authStatus?.user ? (
+              <AdminView
+                currentUserId={authStatus.user.id}
+                onClose={onClosePanel}
+                onAdminDataUpdated={onDataMutated}
               />
             ) : null}
           </div>
-        </header>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface AccountMenuProps {
+  username: string;
+  isAdmin: boolean;
+  expiringCount: number;
+  onOpenInventory: () => void;
+  onOpenSettings: () => void;
+  onOpenAdmin: () => void;
+  onLogout: () => void;
+}
+
+function AccountMenu({
+  username,
+  isAdmin,
+  expiringCount,
+  onOpenInventory,
+  onOpenSettings,
+  onOpenAdmin,
+  onLogout,
+}: AccountMenuProps) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(e: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative">
+      {open ? (
+        <div
+          role="menu"
+          aria-label="账号与功能菜单"
+          className="popover absolute right-0 bottom-full left-0 mb-2"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onOpenInventory();
+            }}
+            className="menu-item justify-between"
+          >
+            <span className="flex items-center gap-2.5">
+              <Refrigerator
+                className="h-4 w-4 text-ink-2"
+                strokeWidth={1.75}
+              />
+              <span>食材库存</span>
+            </span>
+            {expiringCount > 0 ? (
+              <span className="badge badge-warn tabular-nums">
+                {expiringCount} 临期
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onOpenSettings();
+            }}
+            className="menu-item"
+          >
+            <Settings className="h-4 w-4 text-ink-2" strokeWidth={1.75} />
+            <span>系统设置</span>
+          </button>
+
+          {isAdmin ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onOpenAdmin();
+              }}
+              className="menu-item"
+            >
+              <ShieldCheck
+                className="h-4 w-4 text-ink-2"
+                strokeWidth={1.75}
+              />
+              <span>管理后台</span>
+            </button>
+          ) : null}
+
+          <div className="menu-sep" />
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onLogout();
+            }}
+            className="menu-item menu-item-danger"
+          >
+            <LogOut className="h-4 w-4" strokeWidth={1.75} />
+            <span>退出登录</span>
+          </button>
+        </div>
       ) : null}
 
-      {/* Main content */}
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Desktop compact top bar when sidebar is collapsed on non-chat views */}
-        {sidebarCollapsed && effectiveTab !== "chat" ? (
-          <div className="hidden h-13 shrink-0 items-center justify-between gap-3 bg-canvas px-4 md:flex">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                aria-label="展开侧栏"
-                title="展开侧栏"
-                onClick={toggleSidebar}
-                className="icon-btn"
-              >
-                <PanelLeftOpen
-                  className="h-[18px] w-[18px]"
-                  strokeWidth={1.75}
-                />
-              </button>
-              <nav aria-label="快捷导航" className="flex items-center gap-1">
-                {navItems.map((item) => {
-                  const active = effectiveTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelectTab(item.id)}
-                      aria-current={active ? "page" : undefined}
-                      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors ${
-                        active
-                          ? "bg-surface text-ink"
-                          : "text-ink-2 hover:bg-subtle hover:text-ink"
-                      }`}
-                    >
-                      <span>{item.label}</span>
-                      {item.badge ? (
-                        <span className="badge badge-warn tabular-nums">
-                          {item.badge}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </nav>
-            </div>
-            <div className="flex items-center gap-1">
-              {serverOnline === false ? (
-                <span className="badge badge-danger mr-1">服务未连接</span>
-              ) : null}
-              <ThemeToggle variant="popover" align="right" direction="down" />
-              {authStatus?.user ? (
-                <button
-                  type="button"
-                  aria-label="退出"
-                  title="退出登录"
-                  onClick={() => void onLogout()}
-                  className="icon-btn h-8 w-8 text-ink-3 hover:text-ink"
-                >
-                  <LogOut className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-
-        <div className="min-h-0 flex-1 overflow-hidden">
-          {effectiveTab === "chat" ? (
-            <ChatView
-              apiKeyConfigured={aiReady}
-              userProfile={userProfile}
-              inventoryItems={inventoryItems}
-              username={authStatus?.user?.username}
-              isAdmin={isAdmin}
-              serverOnline={serverOnline}
-              forceShowOnboarding={forceShowOnboarding}
-              sidebarCollapsed={sidebarCollapsed}
-              onExpandSidebar={toggleSidebar}
-              onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
-              onCompleteOnboarding={onCompleteOnboarding}
-              onSkipOnboarding={onSkipOnboarding}
-              onGoToSettings={() => onSelectTab("admin")}
-              onGoToInventory={() => onSelectTab("inventory")}
-              onDataMutated={onDataMutated}
-            />
-          ) : effectiveTab === "inventory" ? (
-            <InventoryView
-              onDataMutated={onDataMutated}
-              autoOpenReceiptModal={openReceiptOnInventory}
-              onAutoOpenReceiptConsumed={onAutoOpenReceiptConsumed}
-            />
-          ) : effectiveTab === "admin" && isAdmin && authStatus?.user ? (
-            <AdminView
-              currentUserId={authStatus.user.id}
-              onAdminDataUpdated={onDataMutated}
-            />
-          ) : (
-            <ProfileSettingsView onReplayOnboarding={onReplayOnboarding} />
-          )}
-        </div>
-      </main>
-
-      {/* Mobile bottom tab bar */}
-      <nav
-        aria-label="底部导航"
-        className={`grid shrink-0 border-t border-line/70 bg-canvas/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden ${
-          navItems.length === 4 ? "grid-cols-4" : "grid-cols-3"
+      <button
+        type="button"
+        data-testid="account-menu-trigger"
+        aria-label="账号与设置菜单"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((v) => !v)}
+        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+          open ? "bg-hover" : "hover:bg-hover/70"
         }`}
       >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = effectiveTab === item.id;
-          const showStreamingDot =
-            item.id === "chat" && anyStreaming && !active;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectTab(item.id)}
-              aria-current={active ? "page" : undefined}
-              className={`relative flex min-h-[54px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[11px] transition-transform active:scale-95 ${
-                active ? "font-semibold text-ink" : "text-ink-3"
-              }`}
-            >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="relative">
+            <Avatar name={username} />
+            {expiringCount > 0 ? (
               <span
-                className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
-                  active ? "bg-surface" : ""
-                }`}
-              >
-                <Icon
-                  className="h-[19px] w-[19px]"
-                  strokeWidth={active ? 2 : 1.75}
-                />
-              </span>
-              <span>{item.label}</span>
-              {showStreamingDot ? (
-                <span
-                  aria-label="后台生成中"
-                  className="absolute top-2 right-[calc(50%-18px)] h-2 w-2 rounded-full bg-accent animate-pulse"
-                />
-              ) : item.badge ? (
-                <span className="absolute top-1.5 right-[calc(50%-22px)] flex h-4 min-w-4 items-center justify-center rounded-full bg-warn px-1 text-[9px] font-semibold text-on-ink tabular-nums">
-                  {item.badge}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </nav>
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-sidebar bg-warn"
+              />
+            ) : null}
+          </div>
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-[13.5px] font-medium text-ink">
+              {username}
+            </p>
+            {isAdmin ? (
+              <p className="text-[11px] text-ink-3">管理员</p>
+            ) : null}
+          </div>
+        </div>
+        <MoreHorizontal
+          className="h-4 w-4 shrink-0 text-ink-3"
+          strokeWidth={1.8}
+        />
+      </button>
     </div>
   );
 }

@@ -1,12 +1,13 @@
 import { expect, test } from "@playwright/test";
 import {
-  mainNav,
+  closeInventoryModal,
   loginAsE2eAdmin,
+  openInventoryModal,
   startWebE2eServer,
 } from "./helpers/web-e2e-fixture.js";
 
 test.describe("Web UI Chat Persistence & Non-Blocking Navigation E2E (ADR 0031)", () => {
-  test("E2E-WEB-CHAT-PERSISTENCE: keeps chat running across tab switches, conversation switches, page reload, and supports explicit stop", async ({
+  test("E2E-WEB-CHAT-PERSISTENCE: keeps chat running across modal switches, conversation switches, page reload, and supports explicit stop", async ({
     page,
   }) => {
     const server = await startWebE2eServer();
@@ -17,19 +18,19 @@ test.describe("Web UI Chat Persistence & Non-Blocking Navigation E2E (ADR 0031)"
       await page.getByRole("button", { name: "跳过引导" }).click();
       await expect(page.getByText("今天想吃点什么？")).toBeVisible();
 
-      // 1. Tab switch mid-stream: chat continues in background without pausing
+      // 1. Open Inventory modal mid-stream: chat continues in background without pausing
       await page.locator("textarea").fill("慢速推荐晚餐");
       await page.getByRole("button", { name: "发送" }).click();
 
       // Wait for first chunk to arrive
       await expect(page.getByText(/第一阶段：正在分析冰箱库存/).first()).toBeVisible();
 
-      // Switch to Inventory tab while streaming
-      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
+      // Open Inventory modal while streaming
+      await openInventoryModal(page);
       await expect(page.getByRole("button", { name: "拍照/小票录入" })).toBeVisible();
 
-      // Switch back to Chat tab and verify full response finishes cleanly
-      await mainNav(page).getByRole("button", { name: "今天吃什么", exact: true }).click();
+      // Close modal back to Chat and verify full response finishes cleanly
+      await closeInventoryModal(page);
       await expect(page.getByText(/附带15分钟快手步骤/).first()).toBeVisible({
         timeout: 10_000,
       });
@@ -39,8 +40,8 @@ test.describe("Web UI Chat Persistence & Non-Blocking Navigation E2E (ADR 0031)"
       await page.getByRole("button", { name: "发送" }).click();
       await expect(page.getByText(/第一阶段：正在分析冰箱库存/).last()).toBeVisible();
 
-      // New conversation button must stay enabled during streaming!
-      const newConvBtn = page.getByRole("button", { name: "新对话" });
+      // Top-right new conversation button must stay enabled during streaming!
+      const newConvBtn = page.getByRole("button", { name: "新对话", exact: true });
       await expect(newConvBtn).toBeEnabled();
       await newConvBtn.click();
 
@@ -54,13 +55,11 @@ test.describe("Web UI Chat Persistence & Non-Blocking Navigation E2E (ADR 0031)"
       // Conv A's exclusive conclusion must NOT leak into Conv B
       await expect(page.getByText(/方案A专属结论/)).toHaveCount(0);
 
-      // Switch back to Conv A via conversation selector and verify it finished in background
-      await page.getByRole("button", { name: "选择对话会话" }).click();
-      const options = page.getByRole("option");
-      await expect(options).toHaveCount(2);
-      // Select the non-selected conversation (Conv A)
-      await page
-        .locator('[role="option"][aria-selected="false"] button')
+      // Switch back to Conv A via the sidebar conversation history list and verify it finished in background
+      const historyList = page.getByRole("list", { name: "历史对话列表" });
+      await expect(historyList.locator("li[data-conversation-id]")).toHaveCount(2);
+      await historyList
+        .locator('li[data-selected="false"] button')
         .first()
         .click();
       await expect(page.getByText(/方案A专属结论/).first()).toBeVisible({

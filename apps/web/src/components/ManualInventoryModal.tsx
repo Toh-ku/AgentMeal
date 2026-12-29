@@ -10,6 +10,7 @@ import type {
 import {
   fromDateInputValue,
   LOCATION_LABELS,
+  offsetLocalDateInputValue,
   STATUS_LABELS,
   toDateInputValue,
 } from "../lib/format";
@@ -34,6 +35,13 @@ const CATEGORIES = [
 ];
 
 const QUICK_UNITS = ["个", "g", "盒", "袋", "瓶", "把", "份"] as const;
+
+const QUICK_SHELF_LIFE_DAYS = [
+  { label: "3 天", days: 3 },
+  { label: "7 天", days: 7 },
+  { label: "14 天", days: 14 },
+  { label: "1 个月", days: 30 },
+] as const;
 
 export function ManualInventoryModal({
   initialItem,
@@ -225,12 +233,9 @@ export function ManualInventoryModal({
                     <button
                       key={u}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setUnit(u)}
-                      className={`h-7 cursor-pointer rounded-full px-2.5 text-xs transition-colors ${
-                        active
-                          ? "bg-ink font-medium text-on-ink"
-                          : "bg-muted text-ink-2 hover:bg-hover hover:text-ink"
-                      }`}
+                      className="pill h-7 px-2.5 text-xs"
                     >
                       {u}
                     </button>
@@ -300,6 +305,34 @@ export function ManualInventoryModal({
                     className="input"
                   />
                 </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-0.5 text-[11px] text-ink-3">快捷保质期</span>
+                {QUICK_SHELF_LIFE_DAYS.map((preset) => {
+                  const presetDate = offsetLocalDateInputValue(preset.days);
+                  const active = expiresDate === presetDate;
+                  return (
+                    <button
+                      key={preset.days}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setExpiresDate(presetDate)}
+                      className="pill h-7 px-2.5 text-xs"
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                {expiresDate ? (
+                  <button
+                    type="button"
+                    onClick={() => setExpiresDate("")}
+                    className="cursor-pointer rounded-full px-2 py-1 text-xs text-ink-3 transition-colors hover:bg-surface hover:text-ink"
+                  >
+                    清空
+                  </button>
+                ) : null}
               </div>
 
               {isEdit ? (

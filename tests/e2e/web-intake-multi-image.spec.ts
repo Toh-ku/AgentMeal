@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { mainNav, loginAsE2eAdmin, startWebE2eServer } from "./helpers/web-e2e-fixture.js";
+import {
+  loginAsE2eAdmin,
+  openInventoryModal,
+  startWebE2eServer,
+} from "./helpers/web-e2e-fixture.js";
 
 test.describe("Web UI Client Pre-Compression & Multi-Image Receipt Merge E2E (ADR 0018)", () => {
   test("E2E-WEB-MULTI-IMAGE-INTAKE: compresses oversized PNG on client, queues & reorders 2 receipt segments, merges into one draft, and confirms into inventory", async ({
@@ -50,7 +54,7 @@ test.describe("Web UI Client Pre-Compression & Multi-Image Receipt Merge E2E (AD
       expect(part1Buffer.byteLength).toBeGreaterThan(700 * 1024);
 
       // Open receipt intake modal and multi-select both images
-      await mainNav(page).getByRole("button", { name: "食材库存", exact: true }).click();
+      await openInventoryModal(page);
       await page.getByRole("button", { name: "拍照/小票录入" }).click();
       await expect(page.getByText("小票 / 订单截图识别入库")).toBeVisible();
 

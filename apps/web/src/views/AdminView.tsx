@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,10 +12,6 @@ import {
   X,
 } from "lucide-react";
 import type { AdminOverview, AdminUserSummary } from "@agent-meal/protocol";
-import {
-  MobileSectionNav,
-  type SectionNavItem,
-} from "../components/MobileSectionNav";
 import { api } from "../lib/api";
 import { formatCredits, getAvailableCredits } from "../lib/credits";
 import { formatBytes, formatDateShort } from "../lib/format";
@@ -23,6 +19,7 @@ import { useToast } from "../lib/use-toast";
 
 interface AdminViewProps {
   currentUserId: string;
+  onClose?: () => void;
   onAdminDataUpdated?: () => void;
 }
 
@@ -31,17 +28,11 @@ interface CreditAdjustDraft {
   reason: string;
 }
 
-const ADMIN_SECTIONS: ReadonlyArray<SectionNavItem> = [
-  { id: "admin-overview", label: "状态概览" },
-  { id: "admin-users", label: "用户与额度" },
-];
-
 export function AdminView({
   currentUserId,
+  onClose,
   onAdminDataUpdated,
 }: AdminViewProps) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [activeSection, setActiveSection] = useState<string>("admin-overview");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -91,30 +82,6 @@ export function AdminView({
   useEffect(() => {
     void loadAll(false);
   }, [loadAll]);
-
-  useEffect(() => {
-    if (loading) return;
-    const container = scrollRef.current;
-    if (!container) return;
-
-    function handleScroll() {
-      const root = scrollRef.current;
-      if (!root) return;
-      const rootTop = root.getBoundingClientRect().top;
-      let current = ADMIN_SECTIONS[0]!.id;
-      for (const sec of ADMIN_SECTIONS) {
-        const el = document.getElementById(sec.id);
-        if (!el) continue;
-        if (el.getBoundingClientRect().top - rootTop <= 120) {
-          current = sec.id;
-        }
-      }
-      setActiveSection(current);
-    }
-
-    container.addEventListener("scroll", handleScroll, { passive: true });
-    return () => container.removeEventListener("scroll", handleScroll);
-  }, [loading]);
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -181,39 +148,22 @@ export function AdminView({
     }
   }
 
-  if (loading) {
-    return (
-      <div className="h-full overflow-y-auto bg-canvas">
-        <div className="page max-w-4xl space-y-6">
-          <div className="space-y-2">
-            <div className="skeleton h-7 w-48" />
-            <div className="skeleton h-4 w-72" />
-          </div>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="skeleton h-24 rounded-2xl" />
-            ))}
-          </div>
-          <div className="skeleton h-64 rounded-2xl" />
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div ref={scrollRef} className="h-full overflow-y-auto bg-canvas">
-      <div className="page max-w-4xl pb-16">
-        {/* Header */}
-        <div className="page-header">
-          <div>
-            <h2 className="page-title hidden md:block">管理员轻运维后台</h2>
-            <p className="page-desc">
-              查看模型网关状态、管理用户账号与 Token 额度。
-            </p>
-          </div>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-elevated">
+      {/* Header */}
+      <div className="modal-header shrink-0 items-center">
+        <div>
+          <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-ink">
+            管理员轻运维后台
+          </h2>
+          <p className="mt-0.5 text-xs text-ink-3">
+            查看模型网关状态、管理用户账号与 Token 额度。
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={refreshing}
+            disabled={refreshing || loading}
             onClick={() => void loadAll(true)}
             className="btn btn-secondary btn-sm"
           >
@@ -223,36 +173,52 @@ export function AdminView({
             />
             刷新统计
           </button>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭管理后台"
+              className="icon-btn -mr-1.5"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
+      </div>
 
-        <MobileSectionNav
-          scrollContainerRef={scrollRef}
-          items={ADMIN_SECTIONS}
-          activeId={activeSection}
-          onSelect={setActiveSection}
-        />
-
-        {toastMsg ? (
-          <div className="notice notice-ok mb-5 text-xs font-medium">
-            <CheckCircle2
-              className="mt-0.5 h-3.5 w-3.5 shrink-0"
-              aria-hidden="true"
-            />
-            <span>{toastMsg}</span>
+      <div className="modal-body space-y-6">
+        {loading ? (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="skeleton h-24 rounded-2xl" />
+              ))}
+            </div>
+            <div className="skeleton h-56 rounded-2xl" />
           </div>
-        ) : null}
+        ) : (
+          <>
+            {toastMsg ? (
+              <div className="notice notice-ok text-xs font-medium">
+                <CheckCircle2
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{toastMsg}</span>
+              </div>
+            ) : null}
 
-        {errorMsg ? (
-          <div role="alert" className="notice notice-danger mb-5 text-xs">
-            <AlertTriangle
-              className="mt-0.5 h-3.5 w-3.5 shrink-0"
-              aria-hidden="true"
-            />
-            <span>{errorMsg}</span>
-          </div>
-        ) : null}
+            {errorMsg ? (
+              <div role="alert" className="notice notice-danger text-xs">
+                <AlertTriangle
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{errorMsg}</span>
+              </div>
+            ) : null}
 
-        <div className="space-y-8">
+            <div className="space-y-6">
           {/* Borderless surface KPI cards */}
           {overview ? (
             <section
@@ -560,7 +526,9 @@ export function AdminView({
               </div>
             )}
           </section>
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

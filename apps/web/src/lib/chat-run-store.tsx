@@ -55,7 +55,6 @@ interface ChatRunStoreValue {
   selectConversation: (id: string) => Promise<void>;
   createConversation: () => Promise<string | null>;
   renameConversation: (id: string, title: string) => Promise<void>;
-  toggleArchiveConversation: (conv: Conversation) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
   patchWorkingContext: (
     conversationId: string,
@@ -67,7 +66,10 @@ interface ChatRunStoreValue {
     decision: "approve" | "reject",
     overridePayload?: Record<string, unknown>,
   ) => Promise<void>;
-  approveAllPendingActions: (conversationId: string) => Promise<void>;
+  approveAllPendingActions: (
+    conversationId: string,
+    overridePayloadsById?: Record<string, Record<string, unknown> | undefined>,
+  ) => Promise<void>;
   setDraft: (conversationId: string, value: string) => void;
   sendMessage: (
     conversationId: string | null,
@@ -166,9 +168,7 @@ export function ChatRunProvider({
 
   const refreshConversationList = useCallback(async () => {
     try {
-      const res = await api.listConversationsWithActive({
-        includeArchived: true,
-      });
+      const res = await api.listConversationsWithActive();
       if (unmountedRef.current) return;
       setConversations(res.conversations);
       setServerActiveIds(res.activeConversationIds);
@@ -304,9 +304,7 @@ export function ChatRunProvider({
               const nextTitle = ev.conversationTitle;
               setConversations((prev) =>
                 prev.map((c) =>
-                  c.id === ev.conversationId
-                    ? { ...c, title: nextTitle, archivedAt: null }
-                    : c,
+                  c.id === ev.conversationId ? { ...c, title: nextTitle } : c,
                 ),
               );
             }
@@ -342,6 +340,14 @@ export function ChatRunProvider({
                 conversationId,
                 formatErrorWithCode(err.code, err.message),
               );
+              if (params.content) {
+                const restoreText = params.content;
+                setDraftById((prev) =>
+                  prev[conversationId]
+                    ? prev
+                    : { ...prev, [conversationId]: restoreText },
+                );
+              }
             } else if (
               !(err instanceof DOMException && err.name === "AbortError")
             ) {
@@ -556,11 +562,10 @@ export function ChatRunProvider({
       setGlobalError(null);
       try {
         const { conversations: list, activeConversationIds } =
-          await api.listConversationsWithActive({ includeArchived: true });
+          await api.listConversationsWithActive();
         if (unmountedRef.current) return;
-        const activeList = list.filter((c) => !c.archivedAt);
         setServerActiveIds(activeConversationIds);
-        if (activeList.length > 0 && activeList[0]) {
+        if (list.length > 0 && list[0]) {
           setConversations(list);
           let rememberedId: string | null = null;
           try {
@@ -573,17 +578,15 @@ export function ChatRunProvider({
             (rememberedId && list.some((c) => c.id === rememberedId)
               ? rememberedId
               : null) ??
-            activeConversationIds.find((id) =>
-              activeList.some((c) => c.id === id),
-            ) ??
-            activeList[0].id;
+            activeConversationIds.find((id) => list.some((c) => c.id === id)) ??
+            list[0].id;
           rememberActiveId(preferredId);
           initializedRef.current = true;
           await loadDetail(preferredId);
         } else {
           const created = await api.createConversation();
           if (unmountedRef.current) return;
-          setConversations([created.conversation, ...list]);
+          setConversations([created.conversation]);
           rememberActiveId(created.conversation.id);
           setDetailsById((prev) => ({
             ...prev,
@@ -704,34 +707,6 @@ export function ChatRunProvider({
     [setConversationError],
   );
 
-  const toggleArchiveConversation = useCallback(
-    async (conv: Conversation) => {
-      if (runsRef.current[conv.id]) return;
-      const nextArchived = !conv.archivedAt;
-      setConversationError(conv.id, null);
-      const updated = await api.updateConversation(conv.id, {
-        archived: nextArchived,
-      });
-      const nextList = conversationsRef.current.map((c) =>
-        c.id === conv.id ? updated : c,
-      );
-      setConversations(nextList);
-
-      if (nextArchived && conv.id === activeIdRef.current) {
-        const fallback = nextList.find(
-          (c) => !c.archivedAt && c.id !== conv.id,
-        );
-        if (fallback) {
-          rememberActiveId(fallback.id);
-          await loadDetail(fallback.id);
-        } else {
-          await createConversation();
-        }
-      }
-    },
-    [createConversation, loadDetail, rememberActiveId, setConversationError],
-  );
-
   const deleteConversation = useCallback(
     async (id: string) => {
       if (runsRef.current[id]) {
@@ -758,7 +733,7 @@ export function ChatRunProvider({
       });
 
       if (id === activeIdRef.current) {
-        const nextActive = remaining.find((c) => !c.archivedAt);
+        const nextActive = remaining[0];
         if (nextActive) {
           setConversations(remaining);
           rememberActiveId(nextActive.id);
@@ -829,7 +804,10 @@ export function ChatRunProvider({
   );
 
   const approveAllPendingActions = useCallback(
-    async (conversationId: string) => {
+    async (
+      conversationId: string,
+      overridePayloadsById?: Record<string, Record<string, unknown> | undefined>,
+    ) => {
       const currentPending =
         detailsById[conversationId]?.pendingActions.filter(
           (p) => p.status === "pending",
@@ -839,8 +817,10 @@ export function ChatRunProvider({
       let anyApproved = false;
       try {
         for (const pa of currentPending) {
+          const overridePayload = overridePayloadsById?.[pa.id];
           const out = await api.decidePendingAction(pa.id, {
             decision: "approve",
+            ...(overridePayload ? { overridePayload } : {}),
           });
           anyApproved = true;
           setDetailsById((prev) => {
@@ -994,7 +974,6 @@ export function ChatRunProvider({
       selectConversation,
       createConversation,
       renameConversation,
-      toggleArchiveConversation,
       deleteConversation,
       patchWorkingContext,
       decidePendingAction,
@@ -1019,7 +998,6 @@ export function ChatRunProvider({
       selectConversation,
       createConversation,
       renameConversation,
-      toggleArchiveConversation,
       deleteConversation,
       patchWorkingContext,
       decidePendingAction,

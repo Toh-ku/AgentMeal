@@ -161,8 +161,6 @@ export function registerConversationRoutes(
     const tenant = buildTenantServices(user.id);
     const [conversations, activeConversationIds] = await Promise.all([
       tenant.conversationService.listConversations({
-        includeArchived: query.includeArchived === "true" ? true : undefined,
-        archivedOnly: query.archivedOnly === "true" ? true : undefined,
         limit: query.limit !== undefined ? Number(query.limit) : undefined,
       }),
       coordinator.getActiveConversationIds(user.id),

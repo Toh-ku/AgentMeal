@@ -66,7 +66,6 @@ export class ConversationService {
       const conversation = await this.conversations.createConversation({
         id,
         title: input.title ? redactString(input.title) : DEFAULT_CONVERSATION_TITLE,
-        archivedAt: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
@@ -99,17 +98,9 @@ export class ConversationService {
     }
 
     const nowIso = this.clock.now().toISOString();
-    const nextArchivedAt =
-      input.archived === undefined
-        ? existing.archivedAt
-        : input.archived
-          ? existing.archivedAt ?? nowIso
-          : null;
-
     const updated: Conversation = {
       ...existing,
-      title: input.title !== undefined ? redactString(input.title) : existing.title,
-      archivedAt: nextArchivedAt,
+      title: redactString(input.title),
       updatedAt: nowIso,
     };
 

@@ -202,28 +202,44 @@ export function summarizeToolTraces(toolNames: string[]): string {
     : summary;
 }
 
-export function getDaysRemaining(expiresAt: string | null): number | null {
+const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function parseLocalCalendarDate(value: string): Date | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const dateOnly = DATE_ONLY_PATTERN.exec(trimmed);
+  if (dateOnly) {
+    const y = Number(dateOnly[1]);
+    const m = Number(dateOnly[2]);
+    const d = Number(dateOnly[3]);
+    return new Date(y, m - 1, d);
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+}
+
+export function getDaysRemaining(
+  expiresAt: string | null,
+  now: Date = new Date(),
+): number | null {
   if (!expiresAt) return null;
-  const target = new Date(expiresAt);
-  if (Number.isNaN(target.getTime())) return null;
-  const now = new Date();
+  const targetDay = parseLocalCalendarDate(expiresAt);
+  if (!targetDay) return null;
   const startOfToday = new Date(
     now.getFullYear(),
     now.getMonth(),
     now.getDate(),
   ).getTime();
-  const targetDay = new Date(
-    target.getFullYear(),
-    target.getMonth(),
-    target.getDate(),
-  ).getTime();
-  return Math.floor((targetDay - startOfToday) / 86_400_000);
+  return Math.round((targetDay.getTime() - startOfToday) / 86_400_000);
 }
 
 export function formatDateShort(iso: string | null | undefined): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const trimmed = iso.trim();
+  if (DATE_ONLY_PATTERN.test(trimmed)) return trimmed;
+  const d = new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return trimmed.slice(0, 10);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
@@ -240,11 +256,26 @@ export function formatTimeShort(iso: string): string {
 
 export function toDateInputValue(iso: string | null | undefined): string {
   if (!iso) return "";
-  const match = iso.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (match?.[1]) return match[1];
-  const d = new Date(iso);
+  const trimmed = iso.trim();
+  if (DATE_ONLY_PATTERN.test(trimmed)) return trimmed;
+  const d = new Date(trimmed);
   if (Number.isNaN(d.getTime())) return "";
-  return formatDateShort(iso);
+  return formatDateShort(trimmed);
+}
+
+export function offsetLocalDateInputValue(
+  daysFromToday: number,
+  now: Date = new Date(),
+): string {
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + daysFromToday,
+  );
+  const y = target.getFullYear();
+  const m = String(target.getMonth() + 1).padStart(2, "0");
+  const d = String(target.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 export function formatBytes(bytes: number, kbDigits = 1): string {
@@ -312,5 +343,14 @@ export function togglePantryStaple(
 export function fromDateInputValue(dateStr: string): string | null {
   const trimmed = dateStr.trim();
   if (!trimmed) return null;
-  return `${trimmed}T23:59:59.000Z`;
+  const match = DATE_ONLY_PATTERN.exec(trimmed);
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    // 使用本地时区当日 23:59:59 转 UTC ISO，避免东八区等正偏移时区在解析时多算一天
+    return new Date(y, m - 1, d, 23, 59, 59, 0).toISOString();
+  }
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }

@@ -1,8 +1,8 @@
 # ADR 0051: 升级 ChatGPT 风格应用外壳、侧栏内嵌会话历史与全站交互布局
 
-- 状态：Accepted
+- 状态：Superseded by 0052
 - 日期：2026-12-27
-- 影响规范：01, 04
+- 影响规范：—
 - 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)、[ADR 0007](0007-chatgpt-inspired-mobile-first-web-ui-system.md)、[ADR 0028](0028-streamdown-markdown-and-collapsible-tool-activity-ui.md)、[ADR 0050](0050-semantic-dual-theme-and-no-fouc-boot.md)
 
 ## 背景（Context）

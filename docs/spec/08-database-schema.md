@@ -1,8 +1,8 @@
 # 08. PostgreSQL 数据库结构与 RLS 隔离规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)、[0052](../adr/0052-minimal-chat-shell-modal-settings-and-drop-archive.md)。
 
-本规范汇总 AgentMeal v1.0.3 PostgreSQL 16（`pgvector/pgvector:pg16`）数据库的全部 **25 张表**（控制面 3 表 + 租户业务 16 表 + 密文密钥 1 表 + 额度/用量账本与 Outbox 4 表 + 迁移元表 1 表）、双角色 `FORCE RLS` 策略、复合外键、跨租户触发器、FTS/向量预留列与索引契约；权威 DDL 以 `packages/adapters/src/postgres/migrations/`（`0001_init.sql`、`0002_rls_policies.sql`）与 `infra/postgres/init-roles.sql` 为准。
+本规范汇总 AgentMeal v1.0.10 PostgreSQL 16（`pgvector/pgvector:pg16`）数据库的全部 **25 张表**（控制面 3 表 + 租户业务 16 表 + 密文密钥 1 表 + 额度/用量账本与 Outbox 4 表 + 迁移元表 1 表）、双角色 `FORCE RLS` 策略、复合外键、跨租户触发器、FTS/向量预留列与索引契约；权威 DDL 以 `packages/adapters/src/postgres/migrations/`（`0001_init.sql`、`0002_rls_policies.sql`、`0003_drop_conversation_archive.sql`）与 `infra/postgres/init-roles.sql` 为准。
 
 ## 1. 运行时引擎、双角色连接池与 RLS 隔离机制
 
@@ -246,10 +246,9 @@ erDiagram
 | `id` | `TEXT PRIMARY KEY` | 会话 ID（同时声明 `UNIQUE (user_id, id)` 供子表复合外键引用） |
 | `user_id` | `TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE` | 归属用户 |
 | `title` | `TEXT NOT NULL` | 会话标题 |
-| `archived_at` | `TIMESTAMPTZ` | 归档时间（`NULL` 表示活跃） |
 | `created_at` / `updated_at` | `TIMESTAMPTZ NOT NULL` | 创建与最近活跃时间 |
 
-- 索引：`idx_conversations_user_archived_updated(user_id, archived_at, updated_at DESC)`。
+- 索引：`idx_conversations_user_updated(user_id, updated_at DESC, id DESC)`。
 
 #### `messages`（会话消息流水）
 
@@ -398,7 +397,7 @@ erDiagram
 
 ### `schema_migrations`（迁移元表）
 
-记录已执行的 SQL 迁移文件版本（`0001_init`、`0002_rls_policies`）及 `applied_at TIMESTAMPTZ`。
+记录已执行的 SQL 迁移文件版本（`0001_init`、`0002_rls_policies`、`0003_drop_conversation_archive`）及 `applied_at TIMESTAMPTZ`。
 
 ## 6. 数据库级防串户机制总结
 

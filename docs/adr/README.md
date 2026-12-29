@@ -58,4 +58,5 @@
 | [0048](0048-redis-session-cache-and-supersede-adr-0013.md) | 采用 Redis 活跃会话读缓存（即时失效）并理顺历史 ADR 0013 状态 | 02, 03 | Accepted |
 | [0049](0049-standardize-docker-compose-delivery-and-drop-kubernetes.md) | 统一采用 Docker Compose 多服务交付并移除 Kubernetes 清单 | 01, 02, 03, 04 | Accepted |
 | [0050](0050-semantic-dual-theme-and-no-fouc-boot.md) | 语义双主题 Token 体系、三态深色模式与 CSP 兼容首帧防闪白 | 01, 04 | Accepted |
-| [0051](0051-collapsible-chat-history-sidebar-and-settings-shell.md) | 升级 ChatGPT 风格应用外壳、侧栏内嵌会话历史与全站交互布局 | 01, 04 | Accepted |
+| [0051](0051-collapsible-chat-history-sidebar-and-settings-shell.md) | 升级 ChatGPT 风格应用外壳、侧栏内嵌会话历史与全站交互布局 | — | Superseded by 0052 |
+| [0052](0052-minimal-chat-shell-modal-settings-and-drop-archive.md) | 采用极简单主舞台对话外壳、账号入口收口弹窗与移除会话归档状态 | 01, 04, 08 | Accepted |

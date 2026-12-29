@@ -39,6 +39,8 @@ import { ReceiptIntakeModal } from "../components/ReceiptIntakeModal";
 
 interface InventoryViewProps {
   onDataMutated: () => void;
+  onClose?: () => void;
+  onSubModalOpenChange?: (open: boolean) => void;
   autoOpenReceiptModal?: boolean;
   onAutoOpenReceiptConsumed?: () => void;
 }
@@ -69,6 +71,8 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{
 
 export function InventoryView({
   onDataMutated,
+  onClose,
+  onSubModalOpenChange,
   autoOpenReceiptModal = false,
   onAutoOpenReceiptConsumed,
 }: InventoryViewProps) {
@@ -101,10 +105,15 @@ export function InventoryView({
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // 就地编辑数量状态
   const [inlineQtyId, setInlineQtyId] = useState<string | null>(null);
   const [inlineQtyDraft, setInlineQtyDraft] = useState("");
+
+  useEffect(() => {
+    onSubModalOpenChange?.(showReceiptModal || showManualModal);
+  }, [showReceiptModal, showManualModal, onSubModalOpenChange]);
 
   const loadInventory = useCallback(async () => {
     setLoading(true);
@@ -138,14 +147,20 @@ export function InventoryView({
   }, [autoOpenReceiptModal, onAutoOpenReceiptConsumed]);
 
   useEffect(() => {
-    if (!openMenuId) return;
+    if (!openMenuId) {
+      setConfirmDeleteId(null);
+      return;
+    }
     function handleDocumentClick(e: MouseEvent) {
       const target = e.target as HTMLElement | null;
       if (target?.closest("[data-item-menu-root]")) return;
       setOpenMenuId(null);
     }
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpenMenuId(null);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpenMenuId(null);
+      }
     }
     document.addEventListener("mousedown", handleDocumentClick);
     window.addEventListener("keydown", handleKeyDown);
@@ -251,13 +266,13 @@ export function InventoryView({
   const groupedItems = useMemo(() => {
     const urgent: InventoryItem[] = [];
     const regular: InventoryItem[] = [];
-    const archived: InventoryItem[] = [];
+    const inactive: InventoryItem[] = [];
 
     for (const item of filteredItems) {
       const isInactive =
         item.status === "consumed" || item.status === "discarded";
       if (isInactive) {
-        archived.push(item);
+        inactive.push(item);
         continue;
       }
       const days = getDaysRemaining(item.expiresAt);
@@ -268,13 +283,13 @@ export function InventoryView({
       }
     }
 
-    return { urgent, regular, archived };
+    return { urgent, regular, inactive };
   }, [filteredItems]);
 
   const activeGroupCount =
     (groupedItems.urgent.length > 0 ? 1 : 0) +
     (groupedItems.regular.length > 0 ? 1 : 0) +
-    (groupedItems.archived.length > 0 ? 1 : 0);
+    (groupedItems.inactive.length > 0 ? 1 : 0);
 
   const hasActiveFilters =
     locationFilter !== "all" ||
@@ -425,8 +440,40 @@ export function InventoryView({
     }
   }
 
+  async function handleSmartIncrement(item: InventoryItem) {
+    const baseQty = item.quantity > 0 ? item.quantity : 1;
+    const { step } = getSmartDecrementStep(item.unit, baseQty);
+    const incStep = step > 0 ? step : 1;
+    setBusyId(item.id);
+    setErrorMsg(null);
+    try {
+      const nextQty = Number((item.quantity + incStep).toFixed(2));
+      const nextStatus: InventoryStatus =
+        item.status === "consumed" || item.status === "discarded"
+          ? "active"
+          : item.status;
+      await api.updateInventoryItem(item.id, {
+        quantity: nextQty,
+        status: nextStatus,
+      });
+      await loadInventory();
+      onDataMutated();
+      showToast(`「${item.name}」+${incStep} ${item.unit}（当前 ${nextQty} ${item.unit}）`, {
+        itemId: item.id,
+        name: item.name,
+        previousQuantity: item.quantity,
+        previousStatus: item.status,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "增加数量失败。");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleDelete(item: InventoryItem) {
     setOpenMenuId(null);
+    setConfirmDeleteId(null);
     setBusyId(item.id);
     try {
       await api.deleteInventoryItem(item.id);
@@ -701,21 +748,45 @@ export function InventoryView({
                   </button>
                 ) : null}
                 <div className="menu-sep" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleDelete(item)}
-                  className="menu-item menu-item-danger"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  删除记录
-                </button>
+                {confirmDeleteId === item.id ? (
+                  <div className="flex items-center justify-between gap-1.5 rounded-xl bg-danger-soft px-2.5 py-1.5 text-xs">
+                    <span className="font-medium text-danger-strong">
+                      确认删除？
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(item)}
+                        className="cursor-pointer rounded-md bg-danger-strong px-2 py-0.5 text-[11px] font-medium text-white hover:opacity-90"
+                      >
+                        删除
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] text-ink-2 hover:bg-canvas"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfirmDeleteId(item.id)}
+                    className="menu-item menu-item-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除记录
+                  </button>
+                )}
               </div>
             ) : null}
           </div>
         </div>
 
-        {/* Card footer: Inline-editable quantity + smart decrement + consume */}
+        {/* Card footer: Inline-editable quantity + smart steppers + consume */}
         <div className="flex items-center justify-between gap-2 pt-0.5">
           {editingInlineQty ? (
             <form
@@ -735,7 +806,10 @@ export function InventoryView({
                 onChange={(e) => setInlineQtyDraft(e.target.value)}
                 onBlur={() => void commitInlineQtyEdit(item)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setInlineQtyId(null);
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setInlineQtyId(null);
+                  }
                 }}
                 className="h-8 w-20 rounded-lg bg-canvas px-2 text-base font-semibold text-ink tabular-nums ring-1 ring-line-strong outline-none focus:ring-ink/40 md:text-[13px]"
               />
@@ -747,16 +821,30 @@ export function InventoryView({
               disabled={busyId === item.id}
               title="点击直接修改数量"
               onClick={() => startInlineQtyEdit(item)}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg bg-canvas px-2.5 text-[13.5px] font-semibold text-ink tabular-nums transition-colors hover:bg-hover/80"
+              className="group/qty inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-canvas px-2.5 text-[13.5px] font-semibold text-ink tabular-nums transition-colors hover:bg-hover/80"
             >
               <span>
                 {item.quantity} {item.unit}
               </span>
+              <Pencil
+                className="h-3 w-3 text-ink-3 opacity-50 transition-opacity group-hover/qty:opacity-100"
+                aria-hidden="true"
+              />
             </button>
           )}
 
           {!isInactive ? (
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={busyId === item.id}
+                aria-label={`${item.name} 快捷增加`}
+                title="增加数量"
+                onClick={() => void handleSmartIncrement(item)}
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-canvas text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
               <button
                 type="button"
                 disabled={busyId === item.id || item.quantity <= 0}
@@ -782,13 +870,15 @@ export function InventoryView({
   }
 
   return (
-    <div className="relative h-full overflow-y-auto bg-canvas">
-      <div className="page pb-28 md:pb-12">
-        {/* Clean page header */}
-        <div className="mb-4 flex items-center justify-between gap-2 md:mb-7 md:items-end">
-          <div className="min-w-0">
-            <h2 className="page-title hidden md:block">食材库存</h2>
-            <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-2 md:mt-1 md:gap-2 md:text-[13px]">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-elevated">
+      {/* Clean modal header */}
+      <div className="modal-header shrink-0 flex-wrap items-center">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-ink">
+              食材库存
+            </h2>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-2">
               <span className="tabular-nums">在库 {inStockCount} 项</span>
               <span aria-hidden="true" className="text-ink-3">
                 ·
@@ -818,49 +908,47 @@ export function InventoryView({
               ) : (
                 <span className="text-ink-3">暂无临期</span>
               )}
-              {pendingShoppingItems.length > 0 ? (
-                <>
-                  <span aria-hidden="true" className="hidden text-ink-3 sm:inline">
-                    ·
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("shopping")}
-                    className="hidden cursor-pointer text-ink-2 transition-colors hover:text-ink tabular-nums sm:inline"
-                  >
-                    待买 {pendingShoppingItems.length} 项
-                  </button>
-                </>
-              ) : null}
             </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {/* Desktop primary CTA (mobile uses thumb-zone FAB below) */}
-            <button
-              type="button"
-              onClick={() => setShowReceiptModal(true)}
-              className="btn btn-primary hidden md:inline-flex"
-            >
-              <Camera className="h-4 w-4" />
-              拍照/小票录入
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingItem(null);
-                setShowManualModal(true);
-              }}
-              className="btn btn-secondary btn-sm md:h-9 md:px-4 md:text-[13.5px]"
-            >
-              <Plus className="h-4 w-4" />
-              手动添加
-            </button>
           </div>
         </div>
 
-        {/* Sleek Sticky Toolbar: zero pill-wall clutter */}
-        <div className="toolbar-sticky mb-5">
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowReceiptModal(true)}
+            className="btn btn-primary btn-sm hidden md:inline-flex"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            拍照/小票录入
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingItem(null);
+              setShowManualModal(true);
+            }}
+            className="btn btn-secondary btn-sm"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            手动添加
+          </button>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭库存"
+              className="icon-btn -mr-1.5"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Scrollable body */}
+      <div className="modal-body pb-24 md:pb-6">
+        {/* Toolbar */}
+        <div className="mb-5 space-y-3">
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <div
               role="tablist"
@@ -918,9 +1006,8 @@ export function InventoryView({
             ) : null}
           </div>
 
-          {/* Compact single-row filter bar: 4 soft location pills + compact status & category selects */}
           {activeTab === "inventory" ? (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
                 {(["all", "fridge", "freezer", "pantry"] as const).map(
                   (loc) => {
@@ -1289,18 +1376,18 @@ export function InventoryView({
             ) : null}
 
             {/* Group 3: Consumed / Discarded */}
-            {groupedItems.archived.length > 0 ? (
+            {groupedItems.inactive.length > 0 ? (
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between px-0.5">
                   <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink-3">
                     已用完 / 已丢弃
                     <span className="badge tabular-nums">
-                      {groupedItems.archived.length}
+                      {groupedItems.inactive.length}
                     </span>
                   </h3>
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  {groupedItems.archived.map(renderInventoryCard)}
+                  {groupedItems.inactive.map(renderInventoryCard)}
                 </div>
               </section>
             ) : null}
@@ -1308,15 +1395,17 @@ export function InventoryView({
         )}
       </div>
 
-      {/* Mobile thumb-zone floating CTA (generous pb-28 above guarantees zero overlap!) */}
-      <button
-        type="button"
-        onClick={() => setShowReceiptModal(true)}
-        className="btn btn-primary fixed right-4 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 h-11 px-4 text-[13.5px] shadow-fab md:hidden"
-      >
-        <Camera className="h-4 w-4" strokeWidth={2} />
-        拍照/小票录入
-      </button>
+      {/* Mobile thumb-zone floating CTA (only on inventory tab, hidden on shopping list!) */}
+      {activeTab === "inventory" ? (
+        <button
+          type="button"
+          onClick={() => setShowReceiptModal(true)}
+          className="btn btn-primary absolute right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 h-11 px-4 text-[13.5px] shadow-fab md:hidden"
+        >
+          <Camera className="h-4 w-4" strokeWidth={2} />
+          拍照/小票录入
+        </button>
+      ) : null}
 
       {showReceiptModal ? (
         <ReceiptIntakeModal

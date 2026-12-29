@@ -945,11 +945,8 @@ export function createInMemoryServerDeps(
         return state.conversations.get(id) ?? null;
       },
       async listConversations(opts?: ListConversationsQuery) {
-        let list = [...state.conversations.values()];
-        if (opts?.archivedOnly) list = list.filter((c) => c.archivedAt !== null);
-        else if (!opts?.includeArchived)
-          list = list.filter((c) => c.archivedAt === null);
-        return list;
+        const list = [...state.conversations.values()];
+        return opts?.limit !== undefined ? list.slice(0, opts.limit) : list;
       },
       async updateConversation(c) {
         state.conversations.set(c.id, c);
