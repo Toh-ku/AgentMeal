@@ -33,6 +33,7 @@ describe("apps/server stateless Core API routes", () => {
       expect(await statusRes.json()).toEqual({
         authenticated: false,
         registrationEnabled: true,
+        emailVerificationRequired: false,
         user: null,
       });
 
@@ -164,6 +165,7 @@ describe("apps/server stateless Core API routes", () => {
       expect(await closedStatus.json()).toEqual({
         authenticated: false,
         registrationEnabled: false,
+        emailVerificationRequired: false,
         user: null,
       });
       const blockedReg = await closedCtx.app.request("/api/v1/auth/register", {
@@ -891,6 +893,199 @@ describe("apps/server stateless Core API routes", () => {
         headers: { Cookie: sessionCookie2 },
       });
       expect(afterDisable.status).toBe(401);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("enforces registration email OTP flow, fail-closed 503 without sender, cooldown, email login, and admin email visibility", async () => {
+    // 1. Fail-closed when emailVerificationRequired=true and no emailSender configured
+    const unconfiguredInfra = createInMemoryServerDeps({
+      emailVerificationRequired: true,
+      emailSender: undefined,
+    });
+    const unconfiguredCtx = createServerApp(unconfiguredInfra.options);
+    try {
+      await unconfiguredCtx.ready;
+      const statusRes = await unconfiguredCtx.app.request("/api/v1/auth/status");
+      expect(await statusRes.json()).toEqual({
+        authenticated: false,
+        registrationEnabled: true,
+        emailVerificationRequired: true,
+        user: null,
+      });
+
+      const sendFailClosed = await unconfiguredCtx.app.request(
+        "/api/v1/auth/register/email-code",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "failclosed@example.com" }),
+        },
+      );
+      expect(sendFailClosed.status).toBe(503);
+      expect(await sendFailClosed.json()).toMatchObject({
+        error: { code: "SERVICE_UNAVAILABLE" },
+      });
+
+      const regFailClosed = await unconfiguredCtx.app.request(
+        "/api/v1/auth/register",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: "failclosed_u",
+            email: "failclosed@example.com",
+            verificationCode: "123456",
+            password: "Password123!",
+          }),
+        },
+      );
+      expect(regFailClosed.status).toBe(503);
+    } finally {
+      await unconfiguredCtx.close();
+    }
+
+    // 2. Full OTP registration + email login + admin visibility
+    const infra = createInMemoryServerDeps({
+      emailVerificationRequired: true,
+      seedAdmin: { username: "ops_admin", password: "AdminPassword123!" },
+    });
+    const ctx = createServerApp(infra.options);
+
+    try {
+      await ctx.ready;
+
+      // Register without email/code rejected (400)
+      const missingEmailReg = await ctx.app.request("/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "no_email_user",
+          password: "Password123!",
+        }),
+      });
+      expect(missingEmailReg.status).toBe(400);
+
+      // Delivery failure returns 503 EMAIL_DELIVERY_FAILED and rolls back cooldown
+      infra.failNextEmailSend = true;
+      const failedSend = await ctx.app.request(
+        "/api/v1/auth/register/email-code",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "Carol@Example.COM" }),
+        },
+      );
+      expect(failedSend.status).toBe(503);
+      expect(await failedSend.json()).toMatchObject({
+        error: { code: "EMAIL_DELIVERY_FAILED" },
+      });
+
+      // Immediate retry succeeds
+      const okSend = await ctx.app.request(
+        "/api/v1/auth/register/email-code",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "Carol@Example.COM" }),
+        },
+      );
+      expect(okSend.status).toBe(200);
+      expect(await okSend.json()).toMatchObject({
+        sent: true,
+        expiresInSeconds: 600,
+        cooldownSeconds: 60,
+      });
+      expect(infra.sentEmails).toHaveLength(1);
+      const otpMatch = infra.sentEmails[0]!.text.match(/\b(\d{6})\b/);
+      expect(otpMatch).not.toBeNull();
+      const otp = otpMatch![1]!;
+
+      // Resend during cooldown returns 429
+      const cooldownRes = await ctx.app.request(
+        "/api/v1/auth/register/email-code",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "carol@example.com" }),
+        },
+      );
+      expect(cooldownRes.status).toBe(429);
+
+      // Wrong OTP returns 400 EMAIL_VERIFICATION_INVALID
+      const wrongOtp = otp === "000000" ? "111111" : "000000";
+      const badCodeRes = await ctx.app.request("/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "carol_user",
+          email: "carol@example.com",
+          verificationCode: wrongOtp,
+          password: "CarolPassword123!",
+        }),
+      });
+      expect(badCodeRes.status).toBe(400);
+      expect(await badCodeRes.json()).toMatchObject({
+        error: { code: "EMAIL_VERIFICATION_INVALID" },
+      });
+
+      // Correct OTP registers and sets session cookie
+      const regRes = await ctx.app.request("/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "carol_user",
+          email: "CAROL@example.com",
+          verificationCode: otp,
+          password: "CarolPassword123!",
+        }),
+      });
+      expect(regRes.status).toBe(201);
+      const regJson = (await regRes.json()) as {
+        authenticated: boolean;
+        emailVerificationRequired: boolean;
+        user: { username: string; email: string | null; emailVerifiedAt: string | null };
+      };
+      expect(regJson.authenticated).toBe(true);
+      expect(regJson.emailVerificationRequired).toBe(true);
+      expect(regJson.user.email).toBe("carol@example.com");
+      expect(regJson.user.emailVerifiedAt).toBeTruthy();
+
+      // Login using email (case-insensitive) + password works
+      const emailLoginRes = await ctx.app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "Carol@Example.com",
+          password: "CarolPassword123!",
+        }),
+      });
+      expect(emailLoginRes.status).toBe(200);
+      expect(
+        ((await emailLoginRes.json()) as { user: { username: string } }).user
+          .username,
+      ).toBe("carol_user");
+
+      // Admin sees verified email in /api/v1/admin/users
+      const adminLogin = await ctx.app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "ops_admin",
+          password: "AdminPassword123!",
+        }),
+      });
+      const adminCookie = extractCookie(adminLogin.headers.get("set-cookie"));
+      const usersRes = await ctx.app.request("/api/v1/admin/users", {
+        headers: { Cookie: adminCookie },
+      });
+      expect(usersRes.status).toBe(200);
+      const usersJson = (await usersRes.json()) as {
+        users: Array<{ username: string; email: string | null }>;
+      };
+      const carolRow = usersJson.users.find((u) => u.username === "carol_user");
+      expect(carolRow?.email).toBe("carol@example.com");
     } finally {
       await ctx.close();
     }

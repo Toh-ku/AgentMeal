@@ -49,7 +49,7 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
 
     await pools.ping();
     const first = await runPgMigrations(pools.systemPool);
-    expect(first.applied.length + first.skipped.length).toBeGreaterThanOrEqual(3);
+    expect(first.applied.length + first.skipped.length).toBeGreaterThanOrEqual(4);
 
     const second = await runPgMigrations(pools.systemPool);
     expect(second.applied).toEqual([]);
@@ -57,6 +57,7 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
       "0001_init",
       "0002_rls_policies",
       "0003_drop_conversation_archive",
+      "0004_user_email_verification",
     ]);
   });
 
@@ -86,6 +87,8 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
     await control.createUser({
       id: USER_A,
       username: "rls_tenant_a",
+      email: null,
+      emailVerifiedAt: null,
       passwordHash: "scrypt$00$00",
       role: "user",
       status: "active",
@@ -95,6 +98,8 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
     await control.createUser({
       id: USER_B,
       username: "rls_tenant_b",
+      email: null,
+      emailVerifiedAt: null,
       passwordHash: "scrypt$00$00",
       role: "user",
       status: "active",
@@ -799,5 +804,53 @@ describe("PostgreSQL dual-role RLS, transactions, outbox & credits integration",
       authSecret: "bearer-rotate",
       signingSecret: "sign-rotate",
     });
+  });
+
+  it("enforces case-insensitive unique email index while allowing multiple NULL emails", async () => {
+    const now = "2027-01-01T10:00:00.000Z";
+    const u1 = "usr_eee0000000000001";
+    const u2 = "usr_eee0000000000002";
+    await pools.systemPool.query("DELETE FROM users WHERE id IN ($1, $2)", [
+      u1,
+      u2,
+    ]);
+
+    try {
+      const created = await control.createUser({
+        id: u1,
+        username: "email_unique_1",
+        email: "Alice.Unique@Example.com",
+        emailVerifiedAt: now,
+        passwordHash: "scrypt$00$00",
+        role: "user",
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      });
+      expect(created.email).toBe("Alice.Unique@Example.com");
+      expect(created.emailVerifiedAt).toBe(now);
+
+      const found = await control.findUserByEmail("alice.unique@example.com");
+      expect(found?.id).toBe(u1);
+
+      await expect(
+        control.createUser({
+          id: u2,
+          username: "email_unique_2",
+          email: "alice.unique@example.com",
+          emailVerifiedAt: now,
+          passwordHash: "scrypt$00$00",
+          role: "user",
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ).rejects.toThrow(/idx_users_email_lower|unique/i);
+    } finally {
+      await pools.systemPool.query("DELETE FROM users WHERE id IN ($1, $2)", [
+        u1,
+        u2,
+      ]);
+    }
   });
 });

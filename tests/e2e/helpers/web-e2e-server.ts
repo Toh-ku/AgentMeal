@@ -18,10 +18,12 @@ import {
   PgReceiptJobRepository,
   PgTransactionManager,
   RedisDistributedLock,
+  RedisEmailVerificationStore,
   RedisIdempotencyStore,
   RedisPubSub,
   RedisSessionCache,
   RedisSlidingWindowRateLimiter,
+  ResendEmailSender,
   SecretEnvelopeCipher,
   createPgPools,
   createPgTenantRepositories,
@@ -71,6 +73,7 @@ const KNOWN_WEB_E2E_USERNAMES = [
   "e2e_admin",
   "boss_admin",
   "alice_e2e",
+  "verified_e2e",
   "guide_admin",
   "newbie_e2e",
 ];
@@ -708,6 +711,65 @@ async function main() {
   await mockLlm.start(0);
   const dynamicMock = await startDynamicMockDispatcher(mockLlm);
 
+  const emailVerificationRequired =
+    process.env.E2E_EMAIL_VERIFICATION === "1";
+  const capturedEmails: Array<{
+    to: string[];
+    subject: string;
+    text: string;
+  }> = [];
+  const mockEmailServer = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method === "POST" && reqUrl.pathname === "/emails") {
+      let raw = "";
+      req.on("data", (chunk) => {
+        raw += chunk.toString("utf8");
+      });
+      req.on("end", () => {
+        try {
+          const parsed = JSON.parse(raw) as {
+            to?: string[];
+            subject?: string;
+            text?: string;
+          };
+          capturedEmails.push({
+            to: Array.isArray(parsed.to) ? parsed.to : [],
+            subject: String(parsed.subject ?? ""),
+            text: String(parsed.text ?? ""),
+          });
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ id: `email_${capturedEmails.length}` }));
+        } catch {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_json" }));
+        }
+      });
+      return;
+    }
+    if (req.method === "GET" && reqUrl.pathname === "/__e2e/emails") {
+      const toFilter = reqUrl.searchParams.get("to")?.trim().toLowerCase();
+      const matched = toFilter
+        ? capturedEmails.filter((e) =>
+            e.to.some((addr) => addr.toLowerCase() === toFilter),
+          )
+        : capturedEmails;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ emails: matched }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) =>
+    mockEmailServer.listen(0, "127.0.0.1", resolve),
+  );
+  const mockEmailPort = (mockEmailServer.address() as AddressInfo).port;
+  const mockEmailSender = new ResendEmailSender({
+    apiKey: "re_e2e_mock_key",
+    from: "AgentMeal <noreply@agentmeal.test>",
+    baseUrl: `http://127.0.0.1:${mockEmailPort}`,
+  });
+
   const pgPools = createPgPools({ maxConnections: 5 });
   await pgPools.ping();
   await runPgMigrations(pgPools.systemPool);
@@ -837,6 +899,9 @@ async function main() {
       trustProxy: true,
       sseKeepaliveMs: 1_000,
       secretsMasterKey: E2E_SECRETS_MASTER_KEY,
+      emailVerificationRequired,
+      emailVerificationStore: new RedisEmailVerificationStore(apiRedis),
+      emailSender: mockEmailSender,
       seedAdmin,
       pgPools: apiPgPools,
       txManager: apiTx,
@@ -985,7 +1050,7 @@ async function main() {
   // Allow kafkajs newly-joined consumers (fromBeginning: false) to settle LIST_OFFSETS
   await new Promise((resolve) => setTimeout(resolve, 600));
 
-  console.log(`READY ${proxy.port}`);
+  console.log(`READY ${proxy.port} ${mockEmailPort}`);
 
   let shuttingDown = false;
   const shutdown = async () => {
@@ -1020,6 +1085,7 @@ async function main() {
     await gwRedis.quit().catch(() => {});
     await gwPgPools.close().catch(() => {});
     await dynamicMock.close().catch(() => {});
+    await new Promise<void>((resolve) => mockEmailServer.close(() => resolve()));
     await mockLlm.stop().catch(() => {});
 
     // Delete all users created during this E2E run + their MinIO objects

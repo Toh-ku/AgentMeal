@@ -88,6 +88,8 @@ describe("CreditService + PgCreditRepository + PgLlmUsageLedgerRepository end-to
     adminUser = await controlRepo.createUser({
       id: ADMIN_USER_ID,
       username: "credit_admin",
+      email: null,
+      emailVerifiedAt: null,
       passwordHash: "scrypt$00$00",
       role: "admin",
       status: "active",
@@ -97,6 +99,8 @@ describe("CreditService + PgCreditRepository + PgLlmUsageLedgerRepository end-to
     normalUser = await controlRepo.createUser({
       id: TARGET_USER_ID,
       username: "credit_user",
+      email: null,
+      emailVerifiedAt: null,
       passwordHash: "scrypt$00$00",
       role: "user",
       status: "active",

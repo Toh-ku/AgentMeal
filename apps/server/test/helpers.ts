@@ -31,6 +31,9 @@ import {
   type ControlRepository,
   type ConversationRepository,
   type CreditRepository,
+  type EmailSender,
+  type EmailVerificationPurpose,
+  type EmailVerificationStore,
   type EventBus,
   type EventBusMessage,
   type EventBusSubscription,
@@ -46,12 +49,14 @@ import {
   type ReceiptJobRepository,
   type ReminderDeliveryOutcomePatch,
   type ReminderSettingsRepository,
+  type SendEmailMessage,
   type SessionCache,
   type ShoppingListRepository,
   type StoredSessionRecord,
   type StoredUserRecord,
   type StoredWebhookSecrets,
   type TransactionManager,
+  type VerifyEmailCodeResult,
   type WebhookSecretStore,
 } from "@agent-meal/core";
 import type {
@@ -85,6 +90,8 @@ export interface InMemoryServerInfra {
   setStore: Map<string, Set<string>>;
   runEvents: Map<string, string[]>;
   sessionCacheEntries: Map<string, CachedSessionEntry>;
+  sentEmails: SendEmailMessage[];
+  failNextEmailSend: boolean;
   sessionDbLookups: number;
   failSessionCache: boolean;
   failNextKafkaPublish: boolean;
@@ -136,6 +143,12 @@ export function createInMemoryServerDeps(
   const pubSubListeners = new Map<string, Set<(msg: string) => void>>();
   const sessionCacheEntries = new Map<string, CachedSessionEntry>();
   const userSessionHashes = new Map<string, Set<string>>();
+  const sentEmails: SendEmailMessage[] = [];
+  const emailCooldowns = new Map<string, number>();
+  const emailChallenges = new Map<
+    string,
+    { codeHash: string; expiresAtMs: number; attempts: number; maxAttempts: number }
+  >();
 
   const receiptJobsById = new Map<string, ReceiptJob>();
 
@@ -219,6 +232,13 @@ export function createInMemoryServerDeps(
       const lower = username.toLowerCase();
       for (const u of users.values()) {
         if (u.username.toLowerCase() === lower) return { ...u };
+      }
+      return null;
+    },
+    async findUserByEmail(email) {
+      const lower = email.toLowerCase();
+      for (const u of users.values()) {
+        if (u.email && u.email.toLowerCase() === lower) return { ...u };
       }
       return null;
     },
@@ -1075,6 +1095,59 @@ export function createInMemoryServerDeps(
     },
   };
 
+  const emailKey = (purpose: EmailVerificationPurpose, email: string) =>
+    `${purpose}:${email.toLowerCase()}`;
+
+  const emailVerificationStore: EmailVerificationStore = {
+    async acquireCooldown(purpose, normalizedEmail, ttlSeconds) {
+      const key = emailKey(purpose, normalizedEmail);
+      const exp = emailCooldowns.get(key);
+      if (exp !== undefined && exp > Date.now()) return false;
+      emailCooldowns.set(key, Date.now() + ttlSeconds * 1000);
+      return true;
+    },
+    async releaseCooldown(purpose, normalizedEmail) {
+      emailCooldowns.delete(emailKey(purpose, normalizedEmail));
+    },
+    async saveChallenge(purpose, normalizedEmail, codeHash, ttlSeconds, maxAttempts) {
+      emailChallenges.set(emailKey(purpose, normalizedEmail), {
+        codeHash,
+        expiresAtMs: Date.now() + ttlSeconds * 1000,
+        attempts: 0,
+        maxAttempts,
+      });
+    },
+    async verifyAndConsume(purpose, normalizedEmail, codeHash): Promise<VerifyEmailCodeResult> {
+      const key = emailKey(purpose, normalizedEmail);
+      const entry = emailChallenges.get(key);
+      if (!entry || entry.expiresAtMs <= Date.now()) {
+        emailChallenges.delete(key);
+        return { status: "not_found" };
+      }
+      if (entry.codeHash === codeHash) {
+        emailChallenges.delete(key);
+        return { status: "verified" };
+      }
+      entry.attempts += 1;
+      if (entry.attempts >= entry.maxAttempts) {
+        emailChallenges.delete(key);
+        return { status: "locked" };
+      }
+      return { status: "invalid", remainingAttempts: entry.maxAttempts - entry.attempts };
+    },
+  };
+
+  const emailSender: EmailSender = {
+    providerName: "test-capture",
+    async send(message) {
+      if (infra.failNextEmailSend) {
+        infra.failNextEmailSend = false;
+        throw new Error("Simulated email send error");
+      }
+      sentEmails.push(message);
+    },
+  };
+
   const infra: InMemoryServerInfra = {
     options: {},
     objects,
@@ -1084,6 +1157,8 @@ export function createInMemoryServerDeps(
     setStore,
     runEvents,
     sessionCacheEntries,
+    sentEmails,
+    failNextEmailSend: false,
     sessionDbLookups: 0,
     failSessionCache: false,
     failNextKafkaPublish: false,
@@ -1122,6 +1197,9 @@ export function createInMemoryServerDeps(
     rateLimiter,
     idempotencyStore,
     sessionCache,
+    emailVerificationRequired: false,
+    emailVerificationStore,
+    emailSender,
     pubSub,
     conversationRunStore,
     gatewayClient: {

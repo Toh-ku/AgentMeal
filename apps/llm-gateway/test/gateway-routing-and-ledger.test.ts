@@ -106,6 +106,8 @@ describe("LLM Gateway routing, circuit breaker, rate limit & usage ledger integr
     await controlRepo.createUser({
       id: USER_ID,
       username: "gw_test_user",
+      email: null,
+      emailVerifiedAt: null,
       passwordHash: "scrypt$00$00",
       role: "user",
       status: "active",

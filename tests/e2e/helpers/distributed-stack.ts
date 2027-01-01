@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type {
   Clock,
   CompactionConfig,
+  EmailSender,
   IdGenerator,
   LogSink,
   WebhookSender,
@@ -19,6 +20,7 @@ import {
   PgReceiptJobRepository,
   PgTransactionManager,
   RedisDistributedLock,
+  RedisEmailVerificationStore,
   RedisIdempotencyStore,
   RedisPubSub,
   RedisSessionCache,
@@ -78,6 +80,8 @@ export interface DistributedStackOptions {
   maxConcurrentRunsPerUser?: number;
   defaultInitialCredits?: number;
   registrationEnabled?: boolean;
+  emailVerificationRequired?: boolean;
+  emailSender?: EmailSender;
   seedAdmin?: { username: string; password: string };
   sseKeepaliveMs?: number;
   authRateLimit?: Partial<RateLimitConfig>;
@@ -320,6 +324,9 @@ export async function startDistributedStack(
       maxConcurrentRunsPerUser: options.maxConcurrentRunsPerUser,
       defaultInitialCredits: options.defaultInitialCredits,
       registrationEnabled: options.registrationEnabled,
+      emailVerificationRequired: options.emailVerificationRequired ?? false,
+      emailVerificationStore: new RedisEmailVerificationStore(apiRedis),
+      emailSender: options.emailSender,
       seedAdmin,
       secretsMasterKey: E2E_SECRETS_MASTER_KEY,
       authRateLimit: options.authRateLimit,

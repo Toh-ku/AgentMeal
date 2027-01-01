@@ -157,4 +157,70 @@ test.describe("Web UI Multi-User, Token Credits & Admin Browser E2E", () => {
       await server.stop();
     }
   });
+
+  test("E2E-WEB-EMAIL-VERIFICATION: sends 6-digit OTP -> rejects wrong code -> verifies and registers -> logs in with email -> admin views email", async ({
+    page,
+  }) => {
+    const server = await startWebE2eServer({ emailVerificationRequired: true });
+    try {
+      await page.goto(server.baseUrl);
+      await expect(page.getByText("登录 AgentMeal")).toBeVisible();
+      await page.getByRole("button", { name: "注册新账号" }).click();
+      await expect(page.getByText("注册 AgentMeal 账号")).toBeVisible();
+
+      const email = "verified_e2e@example.com";
+      await page.getByLabel("用户名", { exact: true }).fill("verified_e2e");
+      await page.getByLabel("邮箱", { exact: true }).fill(email);
+      await page.getByRole("button", { name: "获取验证码" }).click();
+
+      await expect(page.getByText(/验证码已发送至邮箱/)).toBeVisible();
+      await expect(page.getByRole("button", { name: /\d+s 后重发/ })).toBeDisabled();
+
+      expect(server.emailMockBaseUrl).toBeTruthy();
+      const emailRes = await page.request.get(
+        `${server.emailMockBaseUrl}/__e2e/emails?to=${encodeURIComponent(email)}`,
+      );
+      expect(emailRes.status()).toBe(200);
+      const emailPayload = (await emailRes.json()) as {
+        emails: Array<{ text: string }>;
+      };
+      expect(emailPayload.emails).toHaveLength(1);
+      const otpMatch = emailPayload.emails[0]!.text.match(/\b(\d{6})\b/);
+      expect(otpMatch).not.toBeNull();
+      const otp = otpMatch![1]!;
+      const wrongOtp = otp === "000000" ? "111111" : "000000";
+
+      // Wrong OTP shows validation error
+      await page.getByLabel("邮箱验证码", { exact: true }).fill(wrongOtp);
+      await page.getByLabel("密码", { exact: true }).fill("VerifiedPass123!");
+      await page.getByRole("button", { name: "注册并进入" }).click();
+      await expect(page.getByText(/验证码错误/)).toBeVisible();
+
+      // Correct OTP registers and enters app
+      await page.getByLabel("邮箱验证码", { exact: true }).fill(otp);
+      await page.getByRole("button", { name: "注册并进入" }).click();
+      await expect(page.getByTestId("app-shell")).toBeVisible();
+
+      // Logout and log back in with verified email + password
+      await logoutViaAccountMenu(page);
+      await expect(page.getByText("登录 AgentMeal")).toBeVisible();
+      await page.getByLabel("用户名或邮箱").fill(email.toUpperCase());
+      await page.getByLabel("密码", { exact: true }).fill("VerifiedPass123!");
+      await page.getByRole("button", { name: "登录", exact: true }).click();
+      await expect(page.getByTestId("app-shell")).toBeVisible();
+
+      // Admin sees verified email in AdminView
+      await logoutViaAccountMenu(page);
+      await page.getByLabel("用户名或邮箱").fill(E2E_ADMIN_USERNAME);
+      await page.getByLabel("密码", { exact: true }).fill(E2E_ADMIN_PASSWORD);
+      await page.getByRole("button", { name: "登录", exact: true }).click();
+      await openAdminModal(page);
+      const verifiedRow = page.getByTestId("admin-user-row-verified_e2e");
+      await expect(verifiedRow).toBeVisible();
+      await expect(verifiedRow).toContainText(email);
+      await closeAdminModal(page);
+    } finally {
+      await server.stop();
+    }
+  });
 });

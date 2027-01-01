@@ -11,6 +11,8 @@ import {
   ApiErrorSchema,
   AuthLoginInputSchema,
   AuthRegisterInputSchema,
+  AuthSendEmailCodeInputSchema,
+  AuthSendEmailCodeOutputSchema,
   AuthStatusViewSchema,
   CancelConversationRunOutputSchema,
   ConfirmIntakeDraftInputSchema,
@@ -233,9 +235,12 @@ describe("@agent-meal/protocol schemas", () => {
     const status = AuthStatusViewSchema.parse({
       authenticated: true,
       registrationEnabled: true,
+      emailVerificationRequired: true,
       user: {
         id: "usr_0123456789abcdef",
         username: "kitchen_admin",
+        email: "admin@example.com",
+        emailVerifiedAt: "2027-01-01T00:00:00.000Z",
         role: "admin",
         status: "active",
         createdAt: "2026-12-06T00:00:00.000Z",
@@ -243,13 +248,42 @@ describe("@agent-meal/protocol schemas", () => {
       },
     });
     expect(status.user?.role).toBe("admin");
+    expect(status.user?.email).toBe("admin@example.com");
     expect(status.registrationEnabled).toBe(true);
+    expect(status.emailVerificationRequired).toBe(true);
+
+    const sendCodeInput = AuthSendEmailCodeInputSchema.parse({
+      email: "  Alice@Example.COM ",
+    });
+    expect(sendCodeInput.email).toBe("alice@example.com");
+    expect(
+      AuthSendEmailCodeInputSchema.safeParse({ email: "not-an-email" }).success,
+    ).toBe(false);
+
+    const sendCodeOut = AuthSendEmailCodeOutputSchema.parse({
+      sent: true,
+      expiresInSeconds: 600,
+      cooldownSeconds: 60,
+    });
+    expect(sendCodeOut.sent).toBe(true);
 
     const register = AuthRegisterInputSchema.parse({
       username: "alice_01",
       password: "AlicePassword123!",
+      email: "Alice@Example.com",
+      verificationCode: "123456",
     });
     expect(register.username).toBe("alice_01");
+    expect(register.email).toBe("alice@example.com");
+    expect(register.verificationCode).toBe("123456");
+    expect(
+      AuthRegisterInputSchema.safeParse({
+        username: "alice_01",
+        password: "AlicePassword123!",
+        email: "alice@example.com",
+        verificationCode: "12ab56",
+      }).success,
+    ).toBe(false);
     expect(
       AuthRegisterInputSchema.safeParse({
         username: "a",
@@ -257,11 +291,17 @@ describe("@agent-meal/protocol schemas", () => {
       }).success,
     ).toBe(false);
 
-    const login = AuthLoginInputSchema.parse({
+    const loginByUsername = AuthLoginInputSchema.parse({
       username: "alice_01",
       password: "AlicePassword123!",
     });
-    expect(login.username).toBe("alice_01");
+    expect(loginByUsername.username).toBe("alice_01");
+
+    const loginByEmail = AuthLoginInputSchema.parse({
+      username: "alice@example.com",
+      password: "AlicePassword123!",
+    });
+    expect(loginByEmail.username).toBe("alice@example.com");
 
     const account = CreditAccountSchema.parse({
       userId: "usr_0123456789abcdef",
@@ -364,6 +404,8 @@ describe("@agent-meal/protocol schemas", () => {
       "MODEL_TIMEOUT",
       "SSRF_BLOCKED",
       "WEBHOOK_DELIVERY_FAILED",
+      "EMAIL_VERIFICATION_INVALID",
+      "EMAIL_DELIVERY_FAILED",
       "SERVICE_UNAVAILABLE",
     ] as const) {
       const err = ApiErrorSchema.parse({

@@ -234,6 +234,8 @@ describe("CreditService and token credit calculations", () => {
     const normalUser: UserAccount = {
       id: "usr_1111111111111111",
       username: "bob_01",
+      email: null,
+      emailVerifiedAt: null,
       role: "user",
       status: "active",
       createdAt: "2026-12-25T00:00:00.000Z",
@@ -283,6 +285,8 @@ describe("CreditService and token credit calculations", () => {
     const adminUser: UserAccount = {
       id: "usr_0000000000000001",
       username: "admin_01",
+      email: null,
+      emailVerifiedAt: null,
       role: "admin",
       status: "active",
       createdAt: "2026-12-25T00:00:00.000Z",

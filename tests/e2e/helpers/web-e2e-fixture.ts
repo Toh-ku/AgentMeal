@@ -72,14 +72,22 @@ export async function logoutViaAccountMenu(page: Page): Promise<void> {
 
 export interface StartedFixtureServer {
   baseUrl: string;
+  emailMockBaseUrl: string | null;
   stop: () => Promise<void>;
 }
 
-export async function startWebE2eServer(): Promise<StartedFixtureServer> {
+export interface StartWebE2eServerOptions {
+  emailVerificationRequired?: boolean;
+}
+
+export async function startWebE2eServer(
+  options: StartWebE2eServerOptions = {},
+): Promise<StartedFixtureServer> {
   const externalBaseUrl = process.env.AGENTMEAL_E2E_BASE_URL?.trim();
   if (externalBaseUrl) {
     return {
       baseUrl: externalBaseUrl.replace(/\/+$/, ""),
+      emailMockBaseUrl: null,
       stop: async () => {},
     };
   }
@@ -94,11 +102,17 @@ export async function startWebE2eServer(): Promise<StartedFixtureServer> {
     env: {
       ...process.env,
       E2E_PORT: "0",
+      ...(options.emailVerificationRequired
+        ? { E2E_EMAIL_VERIFICATION: "1" }
+        : {}),
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
 
-  const port = await new Promise<number>((resolve, reject) => {
+  const { port, emailPort } = await new Promise<{
+    port: number;
+    emailPort: number | null;
+  }>((resolve, reject) => {
     let stderr = "";
     const timer = setTimeout(() => {
       reject(new Error(`Fixture server startup timed out. stderr=${stderr}`));
@@ -106,10 +120,13 @@ export async function startWebE2eServer(): Promise<StartedFixtureServer> {
 
     child.stdout?.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
-      const match = text.match(/READY\s+(\d+)/);
+      const match = text.match(/READY\s+(\d+)(?:\s+(\d+))?/);
       if (match?.[1]) {
         clearTimeout(timer);
-        resolve(Number(match[1]));
+        resolve({
+          port: Number(match[1]),
+          emailPort: match[2] ? Number(match[2]) : null,
+        });
       }
     });
     child.stderr?.on("data", (chunk: Buffer) => {
@@ -123,6 +140,7 @@ export async function startWebE2eServer(): Promise<StartedFixtureServer> {
 
   return {
     baseUrl: `http://127.0.0.1:${port}`,
+    emailMockBaseUrl: emailPort ? `http://127.0.0.1:${emailPort}` : null,
     stop: async () => {
       if (child.exitCode !== null || child.killed) return;
 

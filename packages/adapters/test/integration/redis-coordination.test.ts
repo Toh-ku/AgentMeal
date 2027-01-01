@@ -4,6 +4,7 @@ import {
   createRedisClient,
   pingRedis,
   RedisDistributedLock,
+  RedisEmailVerificationStore,
   RedisIdempotencyStore,
   RedisPubSub,
   RedisSessionCache,
@@ -30,6 +31,9 @@ describe("Redis coordination adapters integration", () => {
   const sessionCache = new RedisSessionCache(redis, {
     sessionKeyPrefix: `${ns}session:`,
     userSessionsKeyPrefix: `${ns}user:sessions:`,
+  });
+  const emailVerifyStore = new RedisEmailVerificationStore(redis, {
+    keyPrefix: `${ns}email_verify:`,
   });
 
   afterAll(async () => {
@@ -179,6 +183,8 @@ describe("Redis coordination adapters integration", () => {
     const user = {
       id: "usr_cache_test",
       username: "cacheuser",
+      email: "cacheuser@example.com",
+      emailVerifiedAt: "2026-12-25T00:00:00.000Z",
       role: "user" as const,
       status: "active" as const,
       createdAt: "2026-12-25T00:00:00.000Z",
@@ -208,6 +214,38 @@ describe("Redis coordination adapters integration", () => {
     expect(await sessionCache.get("hash_ttl")).toEqual({ user, expiresAt });
     await new Promise((r) => setTimeout(r, 1_150));
     expect(await sessionCache.get("hash_ttl")).toBeNull();
+  }, 15_000);
+
+  it("atomically manages email OTP cooldown, attempt lock, and single-use consumption via Lua", async () => {
+    const email = "lua-otp@example.com";
+    expect(await emailVerifyStore.acquireCooldown("register", email, 30)).toBe(true);
+    expect(await emailVerifyStore.acquireCooldown("register", email, 30)).toBe(false);
+    await emailVerifyStore.releaseCooldown("register", email);
+    expect(await emailVerifyStore.acquireCooldown("register", email, 30)).toBe(true);
+
+    await emailVerifyStore.saveChallenge("register", email, "expected_hash_1", 30, 2);
+    expect(
+      await emailVerifyStore.verifyAndConsume("register", email, "wrong_hash"),
+    ).toEqual({ status: "invalid", remainingAttempts: 1 });
+    expect(
+      await emailVerifyStore.verifyAndConsume("register", email, "expected_hash_1"),
+    ).toEqual({ status: "verified" });
+    // Single-use: replay returns not_found
+    expect(
+      await emailVerifyStore.verifyAndConsume("register", email, "expected_hash_1"),
+    ).toEqual({ status: "not_found" });
+
+    // Locking after maxAttempts
+    await emailVerifyStore.saveChallenge("register", email, "expected_hash_2", 30, 2);
+    expect(
+      await emailVerifyStore.verifyAndConsume("register", email, "bad_1"),
+    ).toEqual({ status: "invalid", remainingAttempts: 1 });
+    expect(
+      await emailVerifyStore.verifyAndConsume("register", email, "bad_2"),
+    ).toEqual({ status: "locked" });
+    expect(
+      await emailVerifyStore.verifyAndConsume("register", email, "expected_hash_2"),
+    ).toEqual({ status: "not_found" });
   }, 15_000);
 });
 

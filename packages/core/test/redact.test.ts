@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   REDACTED_PLACEHOLDER,
+  maskEmail,
   maskSecret,
   redact,
   redactString,
@@ -38,10 +39,24 @@ describe("security/redact", () => {
     expect(cleaned).toContain(REDACTED_PLACEHOLDER);
   });
 
-  it("masks secrets safely for UI display", () => {
+  it("masks secrets and emails safely for UI and audit display", () => {
     expect(maskSecret("sk-1234567890abcd")).toBe("sk-***abcd");
     expect(maskSecret("short")).toBe("***");
     expect(maskSecret(null)).toBeNull();
+
+    expect(maskEmail("alice@example.com")).toBe("al***@example.com");
+    expect(maskEmail("ab@example.com")).toBe("a***@example.com");
+    expect(maskEmail("  Bob.Chen@Mail.CN ")).toBe("bo***@mail.cn");
+    expect(maskEmail(null)).toBeNull();
+
+    const redacted = redact({
+      verificationCode: "123456",
+      smtpPass: "my-smtp-secret",
+      otp: "654321",
+    });
+    expect(redacted.verificationCode).toBe(REDACTED_PLACEHOLDER);
+    expect(redacted.smtpPass).toBe(REDACTED_PLACEHOLDER);
+    expect(redacted.otp).toBe(REDACTED_PLACEHOLDER);
   });
 
   it("handles circular references, Error instances, and Date serialization safely", () => {
