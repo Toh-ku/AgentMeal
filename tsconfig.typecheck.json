@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.tests.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false
+  },
+  "include": [
+    "packages/protocol/src/**/*.ts",
+    "packages/core/src/**/*.ts",
+    "packages/adapters/src/**/*.ts",
+    "apps/llm-gateway/src/**/*.ts",
+    "apps/server/src/**/*.ts",
+    "apps/worker-agent/src/**/*.ts",
+    "apps/worker-receipt/src/**/*.ts",
+    "apps/worker-async/src/**/*.ts",
+    "apps/cron/src/**/*.ts",
+    "packages/*/test/**/*.ts",
+    "apps/*/test/**/*.ts",
+    "tests/**/*.ts",
+    "test/**/*.ts"
+  ]
+}
