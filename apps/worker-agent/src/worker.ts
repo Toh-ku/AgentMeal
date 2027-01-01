@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { Hono } from "hono";
 import {
   ConversationCancelSignalSchema,
@@ -19,9 +18,11 @@ import {
   ProfileService,
   ShoppingListService,
   StdoutJsonLogSink,
+  createCryptoIdGenerator,
   redact,
   redactString,
   runWithTraceContext,
+  sleep,
   type Clock,
   type CompactionConfig,
   type EventBusSubscription,
@@ -92,18 +93,6 @@ export function buildConvEventsChannel(runId: string): string {
   return `conv:events:${runId}`;
 }
 
-function createIdGenerator(): IdGenerator {
-  return {
-    nextId(prefix = "id") {
-      return `${prefix}_${crypto.randomBytes(8).toString("hex")}`;
-    },
-  };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export interface WorkerAgentOptions {
   pgPools?: PgPools;
   redis?: RedisClient;
@@ -156,7 +145,7 @@ export function createWorkerAgent(
     });
 
   const clock: Clock = options.clock ?? { now: () => new Date() };
-  const ids = options.ids ?? createIdGenerator();
+  const ids = options.ids ?? createCryptoIdGenerator();
   const logSink =
     options.logSink ?? new StdoutJsonLogSink({ defaultService: "worker-agent" });
 
@@ -301,6 +290,7 @@ export function createWorkerAgent(
         let unsubscribeCancel: (() => Promise<void>) | null = null;
         let lastSeq = 0;
         let publishChain: Promise<void> = Promise.resolve();
+        let kafkaPublishChain: Promise<void> = Promise.resolve();
         let terminalStatus: "done" | "error" | "cancelled" = "done";
         let pendingTerminalEvent: AgentSseEvent | null = null;
 
@@ -347,14 +337,43 @@ export function createWorkerAgent(
           };
           const json = JSON.stringify(sequenced);
 
+          const activeStateJson = JSON.stringify({
+            runId: cmd.runId,
+            userId: cmd.userId,
+            conversationId: cmd.conversationId,
+            status: "running",
+            lastSeq: seq,
+            startedAt: cmd.createdAt,
+            updatedAt: timestamp,
+          } satisfies ActiveRunStateRecord);
+
+          // Single Redis pipeline RTT (RPUSH + EXPIRE + PUBLISH + SET activeKey) for live SSE delivery;
+          // Kafka conversation.events runs on an independent ordered queue so live tokens never stall on broker acks.
           publishChain = publishChain
             .then(async () => {
-              await pubSub.appendRunEvent(
-                cmd.runId,
-                json,
-                RUN_EVENTS_TTL_SECONDS,
-              );
-              await pubSub.publish(eventsChannel, json);
+              await pubSub.appendAndPublishRunEvent({
+                runId: cmd.runId,
+                channel: eventsChannel,
+                payload: json,
+                ttlSeconds: RUN_EVENTS_TTL_SECONDS,
+                activeKey,
+                activeValue: activeStateJson,
+                activeTtlSeconds: ACTIVE_RUN_TTL_SECONDS,
+              });
+            })
+            .catch((err) => {
+              void logSink.write({
+                level: "error",
+                code: "WORKER_AGENT_EVENT_PUBLISH_ERROR",
+                runId: cmd.runId,
+                conversationId: cmd.conversationId,
+                seq,
+                error: redact(err),
+              });
+            });
+
+          kafkaPublishChain = kafkaPublishChain
+            .then(async () => {
               await kafkaBus.publish(
                 KAFKA_TOPICS.CONVERSATION_EVENTS,
                 cmd.conversationId,
@@ -365,12 +384,11 @@ export function createWorkerAgent(
                   "x-user-id": cmd.userId,
                 },
               );
-              await writeActiveState("running", seq, ACTIVE_RUN_TTL_SECONDS);
             })
             .catch((err) => {
               void logSink.write({
                 level: "error",
-                code: "WORKER_AGENT_EVENT_PUBLISH_ERROR",
+                code: "WORKER_AGENT_KAFKA_EVENT_PUBLISH_ERROR",
                 runId: cmd.runId,
                 conversationId: cmd.conversationId,
                 seq,
@@ -619,7 +637,10 @@ export function createWorkerAgent(
           if (unsubscribeCancel) {
             await unsubscribeCancel().catch(() => {});
           }
-          await publishChain.catch(() => {});
+          await Promise.all([
+            publishChain.catch(() => {}),
+            kafkaPublishChain.catch(() => {}),
+          ]);
 
           // 1. 先将终态事件写入回放缓冲与 Kafka，确保断线重连可完整回放
           let terminalJson: string | null = null;

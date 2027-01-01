@@ -420,6 +420,28 @@ export class ConversationCoordinator {
     }
   }
 
+  /**
+   * O(1) terminal-state check via LRANGE -1 -1 (avoids downloading & Zod-parsing hundreds of text_delta chunks).
+   */
+  private async isRunStillRunning(
+    runId: string,
+    initialStatus?: "running" | "done" | "cancelled" | "error",
+  ): Promise<boolean> {
+    if (initialStatus && initialStatus !== "running") {
+      return false;
+    }
+    const tail = await this.pubSub.readRunEvents(runId, -1, -1);
+    const lastRaw = tail[tail.length - 1];
+    if (!lastRaw) {
+      return true;
+    }
+    const lastEvent = parseSequencedEventRaw(lastRaw);
+    if (!lastEvent) {
+      return true;
+    }
+    return !isTerminalAgentEventType(lastEvent.event.type);
+  }
+
   async getActiveConversationIds(userId: string): Promise<string[]> {
     const activeConvIds = new Set<string>();
     const validRunIds = new Set<string>();
@@ -429,58 +451,44 @@ export class ConversationCoordinator {
       this.store.listUserActiveRuns(userId),
     ]);
 
-    for (const { conversationId, rawValue } of activeKeys) {
-      const parsed = parseActiveConvValue(rawValue);
-      if (!parsed) continue;
-      if (parsed.status && parsed.status !== "running") {
-        continue;
-      }
-      const rawEvents = await this.pubSub.readRunEvents(parsed.runId, 0, -1);
-      const view = reduceActiveRunView({
-        runId: parsed.runId,
-        conversationId,
-        startedAtFallback: parsed.startedAt ?? this.clock.now().toISOString(),
-        initialStatus: parsed.status,
-        rawEvents,
-      });
-      if (view.status === "running") {
-        activeConvIds.add(conversationId);
-        validRunIds.add(parsed.runId);
-      }
-    }
+    await Promise.all(
+      activeKeys.map(async ({ conversationId, rawValue }) => {
+        const parsed = parseActiveConvValue(rawValue);
+        if (!parsed) return;
+        if (await this.isRunStillRunning(parsed.runId, parsed.status)) {
+          activeConvIds.add(conversationId);
+          validRunIds.add(parsed.runId);
+        }
+      }),
+    );
 
-    // Prune stale runIds from user:active_runs:<userId>
-    for (const runId of memberRunIds) {
-      if (validRunIds.has(runId)) continue;
-      const meta = await this.readMeta(runId);
-      if (!meta) {
-        await this.store.removeUserActiveRun(userId, runId);
-        continue;
-      }
-      const activeRaw = await this.store.getActiveConversation(
-        userId,
-        meta.conversationId,
-      );
-      const parsed = activeRaw ? parseActiveConvValue(activeRaw) : null;
-      if (!parsed || parsed.runId !== runId) {
-        await this.store.removeUserActiveRun(userId, runId);
-        continue;
-      }
-      const rawEvents = await this.pubSub.readRunEvents(runId, 0, -1);
-      const view = reduceActiveRunView({
-        runId,
-        conversationId: meta.conversationId,
-        startedAtFallback: meta.startedAt,
-        initialStatus: parsed.status,
-        rawEvents,
-      });
-      if (view.status === "running") {
-        activeConvIds.add(meta.conversationId);
-        validRunIds.add(runId);
-      } else {
-        await this.store.removeUserActiveRun(userId, runId);
-      }
-    }
+    // Prune stale runIds from user:active_runs:<userId> in parallel
+    await Promise.all(
+      memberRunIds
+        .filter((runId) => !validRunIds.has(runId))
+        .map(async (runId) => {
+          const meta = await this.readMeta(runId);
+          if (!meta) {
+            await this.store.removeUserActiveRun(userId, runId);
+            return;
+          }
+          const activeRaw = await this.store.getActiveConversation(
+            userId,
+            meta.conversationId,
+          );
+          const parsed = activeRaw ? parseActiveConvValue(activeRaw) : null;
+          if (!parsed || parsed.runId !== runId) {
+            await this.store.removeUserActiveRun(userId, runId);
+            return;
+          }
+          if (await this.isRunStillRunning(runId, parsed.status)) {
+            activeConvIds.add(meta.conversationId);
+            validRunIds.add(runId);
+          } else {
+            await this.store.removeUserActiveRun(userId, runId);
+          }
+        }),
+    );
 
     return [...activeConvIds];
   }
@@ -572,29 +580,12 @@ export class ConversationCoordinator {
       }
 
       const parsedExisting = parseActiveConvValue(existingRaw);
-      let canReplace = false;
-      if (parsedExisting) {
-        if (parsedExisting.status && parsedExisting.status !== "running") {
-          canReplace = true;
-        } else {
-          const rawEvents = await this.pubSub.readRunEvents(
-            parsedExisting.runId,
-            0,
-            -1,
-          );
-          const view = reduceActiveRunView({
-            runId: parsedExisting.runId,
-            conversationId: params.conversationId,
-            startedAtFallback:
-              parsedExisting.startedAt ?? this.clock.now().toISOString(),
-            initialStatus: parsedExisting.status,
-            rawEvents,
-          });
-          if (view.status !== "running") {
-            canReplace = true;
-          }
-        }
-      }
+      const canReplace =
+        parsedExisting !== null &&
+        !(await this.isRunStillRunning(
+          parsedExisting.runId,
+          parsedExisting.status,
+        ));
 
       if (!canReplace) {
         break;

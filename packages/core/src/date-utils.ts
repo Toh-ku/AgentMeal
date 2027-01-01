@@ -3,9 +3,30 @@ const CALENDAR_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export const DEFAULT_TIMEZONE = "Asia/Shanghai";
 
+const DATE_HOUR_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
+
+function getDateHourFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = DATE_HOUR_FORMATTER_CACHE.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hourCycle: "h23",
+    });
+    if (DATE_HOUR_FORMATTER_CACHE.size < 128) {
+      DATE_HOUR_FORMATTER_CACHE.set(timeZone, formatter);
+    }
+  }
+  return formatter;
+}
+
 export function isValidIanaTimezone(timeZone: string): boolean {
+  if (DATE_HOUR_FORMATTER_CACHE.has(timeZone)) return true;
   try {
-    new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date(0));
+    getDateHourFormatter(timeZone).format(new Date(0));
     return true;
   } catch {
     return false;
@@ -30,19 +51,18 @@ export function getLocalDateAndHour(
   date: Date,
   timeZone: string = DEFAULT_TIMEZONE,
 ): { localDate: string; hour: number } {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value;
-  const year = get("year");
-  const month = get("month");
-  const day = get("day");
-  const hourRaw = Number(get("hour") ?? "0");
+  const parts = getDateHourFormatter(timeZone).formatToParts(date);
+  let year: string | undefined;
+  let month: string | undefined;
+  let day: string | undefined;
+  let hourStr: string | undefined;
+  for (const p of parts) {
+    if (p.type === "year") year = p.value;
+    else if (p.type === "month") month = p.value;
+    else if (p.type === "day") day = p.value;
+    else if (p.type === "hour") hourStr = p.value;
+  }
+  const hourRaw = Number(hourStr ?? "0");
   const hour = Number.isFinite(hourRaw) ? hourRaw % 24 : 0;
   return {
     localDate: year && month && day ? `${year}-${month}-${day}` : date.toISOString().slice(0, 10),

@@ -1,6 +1,9 @@
 import type { Message } from "@agent-meal/protocol";
 
-const STRUCTURAL_CHARS = new Set([..."{}[]\":,;()<>|/"]);
+const STRUCTURAL_CHAR_CODES = new Uint8Array(128);
+for (const ch of "{}[]\":,;()<>|/") {
+  STRUCTURAL_CHAR_CODES[ch.charCodeAt(0)] = 1;
+}
 
 /**
  * Lightweight zero-dependency token estimator calibrated for mixed CJK,
@@ -11,10 +14,11 @@ const STRUCTURAL_CHARS = new Set([..."{}[]\":,;()<>|/"]);
  * - Other ASCII / whitespace: 0.28 tokens/char
  */
 export function estimateTokens(text: string): number {
-  if (!text) return 0;
+  const len = text.length;
+  if (len === 0) return 0;
 
   let score = 0;
-  for (let i = 0; i < text.length; i += 1) {
+  for (let i = 0; i < len; i += 1) {
     const code = text.charCodeAt(i);
     if (
       (code >= 0x3400 && code <= 0x9fff) ||
@@ -28,7 +32,7 @@ export function estimateTokens(text: string): number {
       score += 1.0;
     } else if (
       (code >= 0x30 && code <= 0x39) ||
-      STRUCTURAL_CHARS.has(text[i]!)
+      (code < 128 && STRUCTURAL_CHAR_CODES[code] === 1)
     ) {
       score += 0.5;
     } else {

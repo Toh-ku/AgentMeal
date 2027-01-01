@@ -68,9 +68,11 @@ export class PgTransactionManager implements TransactionManager {
 
     const client = await this.pools.tenantPool.connect();
     try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('app.current_user_id', $1, true)", [
-        safeUserId,
+      await Promise.all([
+        client.query("BEGIN"),
+        client.query("SELECT set_config('app.current_user_id', $1, true)", [
+          safeUserId,
+        ]),
       ]);
       const result = await this.als.run(
         {
@@ -112,9 +114,11 @@ export class PgTransactionManager implements TransactionManager {
 
     const client = await this.pools.tenantPool.connect();
     try {
-      await client.query("BEGIN READ ONLY");
-      await client.query("SELECT set_config('app.current_user_id', $1, true)", [
-        safeUserId,
+      await Promise.all([
+        client.query("BEGIN READ ONLY"),
+        client.query("SELECT set_config('app.current_user_id', $1, true)", [
+          safeUserId,
+        ]),
       ]);
       const result = await this.als.run(
         {
@@ -164,9 +168,11 @@ export class PgTransactionManager implements TransactionManager {
 
     const client = await this.pools.tenantPool.connect();
     try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('app.current_user_id', $1, true)", [
-        safeUserId,
+      await Promise.all([
+        client.query("BEGIN"),
+        client.query("SELECT set_config('app.current_user_id', $1, true)", [
+          safeUserId,
+        ]),
       ]);
       const result = await this.als.run(
         {

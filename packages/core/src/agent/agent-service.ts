@@ -1,6 +1,8 @@
 import {
   SendMessageInputSchema,
   type AgentSseEvent,
+  type ExpiringInventoryItem,
+  type InventoryItem,
   type Message,
   type PendingAction,
   type WorkingContext,
@@ -14,12 +16,16 @@ import {
 import { estimateMessagesTokens } from "../context/token-estimator.js";
 import type { ConversationService } from "../conversation/conversation-service.js";
 import { deriveConversationTitle } from "../conversation/title-generator.js";
-import type { InventoryService } from "../inventory/inventory-service.js";
+import {
+  computeDaysRemaining,
+  type InventoryService,
+} from "../inventory/inventory-service.js";
 import type { MealLogService } from "../meal-log/meal-log-service.js";
 import type { PendingActionService } from "../pending-action/pending-action-service.js";
 import {
   runInOptionalTx,
   type AgentRuntime,
+  type AgentTurnOutput,
   type AuditRepository,
   type Clock,
   type ConversationRepository,
@@ -34,6 +40,22 @@ import type { ShoppingListService } from "../shopping-list/shopping-list-service
 import { createAgentTools } from "./tool-handlers.js";
 
 const DEFAULT_MAX_TOOL_ROUNDS = 6;
+
+function projectExpiringItems(
+  items: readonly InventoryItem[],
+  now: Date,
+  withinDays = 3,
+  limit = 10,
+): ExpiringInventoryItem[] {
+  const matched: ExpiringInventoryItem[] = [];
+  for (const item of items) {
+    const daysRemaining = computeDaysRemaining(item.expiresAt, now);
+    if (daysRemaining === null || daysRemaining > withinDays) continue;
+    matched.push({ ...item, daysRemaining, isExpired: daysRemaining < 0 });
+  }
+  matched.sort((a, b) => a.daysRemaining - b.daysRemaining);
+  return matched.slice(0, limit);
+}
 
 export interface SendMessageResult {
   userMessage: Message;
@@ -78,6 +100,61 @@ export class AgentService {
     };
   }
 
+  private async guardReplyTextAllergens(
+    allergens: readonly string[],
+    conversationId: string,
+    text: string,
+    onEvent?: (event: AgentSseEvent) => Promise<void> | void,
+  ): Promise<string> {
+    const textCheck = checkAllergensInReplyText(allergens, text);
+    if (!textCheck.blocked) return text;
+
+    const matchedSummary = textCheck.matches
+      .map((m) => `${m.allergen}(${m.matchedTerm})`)
+      .join("、");
+    await this.audit.append({
+      id: this.ids.nextId("aud"),
+      eventType: "allergen.text_warning",
+      actor: "system",
+      entityType: "Conversation",
+      entityId: conversationId,
+      payload: redact({
+        matches: textCheck.matches,
+        matchedClauseIndexes: textCheck.matchedClauseIndexes,
+      }),
+      createdAt: this.clock.now().toISOString(),
+    });
+    const warning = `\n\n[安全警告] 检测到回复中提及您的已知过敏原（${matchedSummary}），已拦截相关执行提案，请勿食用或替换该食材。`;
+    await onEvent?.({ type: "text_delta", delta: warning });
+    return `${text}${warning}`;
+  }
+
+  private async persistToolMessages(
+    conversationId: string,
+    toolMessages: AgentTurnOutput["toolMessages"],
+  ): Promise<Message[]> {
+    const saved: Message[] = [];
+    for (const tm of toolMessages) {
+      saved.push(
+        await this.conversationsRepo.appendMessage({
+          id: this.ids.nextId("msg"),
+          conversationId,
+          role: "tool",
+          content: redactString(
+            typeof tm.result === "string"
+              ? tm.result
+              : JSON.stringify(tm.result),
+          ),
+          toolName: tm.toolName,
+          toolCallId: tm.toolCallId,
+          metadata: { isError: tm.isError },
+          createdAt: this.clock.now().toISOString(),
+        }),
+      );
+    }
+    return saved;
+  }
+
   async sendMessage(
     conversationId: string,
     rawContent: string,
@@ -100,11 +177,11 @@ export class AgentService {
       });
     }
 
+    // Derive expiringItems in-memory from active+low inventory instead of issuing a 3rd PG query.
     const [
       workingContext,
       latestSummary,
       profile,
-      expiringItems,
       activeItems,
       lowItems,
       recentMeals,
@@ -112,34 +189,36 @@ export class AgentService {
       this.conversationService.getWorkingContext(conversationId),
       this.conversationsRepo.getLatestContextSummary(conversationId),
       this.profileService.get(),
-      this.inventoryService.listExpiring({
-        withinDays: 3,
-        includeExpired: true,
-        limit: 10,
-      }),
       this.inventoryService.list({ status: "active" }),
       this.inventoryService.list({ status: "low" }),
       this.mealLogService.listRecent({ days: 5, limit: 10 }),
     ]);
 
-    const uncoveredMessages = await this.conversationsRepo.listMessagesAfter(
-      conversationId,
-      latestSummary?.coveredUntilMessageId ?? null,
-    );
-    const activeInventoryItems = [...activeItems, ...lowItems];
-
     const userNow = this.clock.now();
     const userNowIso = userNow.toISOString();
-    const userMessage = await this.conversationsRepo.appendMessage({
-      id: this.ids.nextId("msg"),
-      conversationId,
-      role: "user",
-      content: redactString(content),
-      toolName: null,
-      toolCallId: null,
-      metadata: null,
-      createdAt: userNowIso,
-    });
+    const activeInventoryItems = [...activeItems, ...lowItems];
+    const expiringItems = projectExpiringItems(activeInventoryItems, userNow, 3, 10);
+
+    const userMessageId = this.ids.nextId("msg");
+    const [rawUncoveredMessages, userMessage] = await Promise.all([
+      this.conversationsRepo.listMessagesAfter(
+        conversationId,
+        latestSummary?.coveredUntilMessageId ?? null,
+      ),
+      this.conversationsRepo.appendMessage({
+        id: userMessageId,
+        conversationId,
+        role: "user",
+        content: redactString(content),
+        toolName: null,
+        toolCallId: null,
+        metadata: null,
+        createdAt: userNowIso,
+      }),
+    ]);
+    const uncoveredMessages = rawUncoveredMessages.filter(
+      (m) => m.id !== userMessageId,
+    );
 
     const assembled = this.assembler.assemble({
       profile,
@@ -181,32 +260,12 @@ export class AgentService {
     if (turnResult.aborted) {
       const partialText = redactString(turnResult.assistantText).trim();
       if (partialText.length > 0) {
-        let finalPartialText = partialText;
-        const textCheck = checkAllergensInReplyText(
+        const finalPartialText = await this.guardReplyTextAllergens(
           profile.allergens,
-          finalPartialText,
+          conversationId,
+          partialText,
+          options?.onEvent,
         );
-        if (textCheck.blocked) {
-          const matchedSummary = textCheck.matches
-            .map((m) => `${m.allergen}(${m.matchedTerm})`)
-            .join("、");
-          await this.audit.append({
-            id: this.ids.nextId("aud"),
-            eventType: "allergen.text_warning",
-            actor: "system",
-            entityType: "Conversation",
-            entityId: conversationId,
-            payload: redact({
-              matches: textCheck.matches,
-              matchedClauseIndexes: textCheck.matchedClauseIndexes,
-            }),
-            createdAt: this.clock.now().toISOString(),
-          });
-          const warning = `\n\n[安全警告] 检测到回复中提及您的已知过敏原（${matchedSummary}），已拦截相关执行提案，请勿食用或替换该食材。`;
-          finalPartialText = `${finalPartialText}${warning}`;
-          await options?.onEvent?.({ type: "text_delta", delta: warning });
-        }
-
         const assistantNowIso = this.clock.now().toISOString();
         const nextTitle = deriveConversationTitle({
           currentTitle: conversation.title,
@@ -215,23 +274,7 @@ export class AgentService {
         });
 
         const assistantMessage = await runInOptionalTx(this.tx, async () => {
-          for (const tm of turnResult.toolMessages) {
-            await this.conversationsRepo.appendMessage({
-              id: this.ids.nextId("msg"),
-              conversationId,
-              role: "tool",
-              content: redactString(
-                typeof tm.result === "string"
-                  ? tm.result
-                  : JSON.stringify(tm.result),
-              ),
-              toolName: tm.toolName,
-              toolCallId: tm.toolCallId,
-              metadata: { isError: tm.isError },
-              createdAt: this.clock.now().toISOString(),
-            });
-          }
-
+          await this.persistToolMessages(conversationId, turnResult.toolMessages);
           const msg = await this.conversationsRepo.appendMessage({
             id: this.ids.nextId("msg"),
             conversationId,
@@ -247,13 +290,11 @@ export class AgentService {
             },
             createdAt: assistantNowIso,
           });
-
           await this.conversationsRepo.updateConversation({
             ...conversation,
             title: nextTitle,
             updatedAt: assistantNowIso,
           });
-
           return msg;
         });
 
@@ -278,24 +319,9 @@ export class AgentService {
       }
 
       if (turnResult.toolMessages.length > 0) {
-        await runInOptionalTx(this.tx, async () => {
-          for (const tm of turnResult.toolMessages) {
-            await this.conversationsRepo.appendMessage({
-              id: this.ids.nextId("msg"),
-              conversationId,
-              role: "tool",
-              content: redactString(
-                typeof tm.result === "string"
-                  ? tm.result
-                  : JSON.stringify(tm.result),
-              ),
-              toolName: tm.toolName,
-              toolCallId: tm.toolCallId,
-              metadata: { isError: tm.isError },
-              createdAt: this.clock.now().toISOString(),
-            });
-          }
-        });
+        await runInOptionalTx(this.tx, () =>
+          this.persistToolMessages(conversationId, turnResult.toolMessages),
+        );
       }
 
       await options?.onEvent?.({
@@ -317,31 +343,12 @@ export class AgentService {
       };
     }
 
-    let finalAssistantText = redactString(turnResult.assistantText);
-    const textCheck = checkAllergensInReplyText(
+    const finalAssistantText = await this.guardReplyTextAllergens(
       profile.allergens,
-      finalAssistantText,
+      conversationId,
+      redactString(turnResult.assistantText),
+      options?.onEvent,
     );
-    if (textCheck.blocked) {
-      const matchedSummary = textCheck.matches
-        .map((m) => `${m.allergen}(${m.matchedTerm})`)
-        .join("、");
-      await this.audit.append({
-        id: this.ids.nextId("aud"),
-        eventType: "allergen.text_warning",
-        actor: "system",
-        entityType: "Conversation",
-        entityId: conversationId,
-        payload: redact({
-          matches: textCheck.matches,
-          matchedClauseIndexes: textCheck.matchedClauseIndexes,
-        }),
-        createdAt: this.clock.now().toISOString(),
-      });
-      const warning = `\n\n[安全警告] 检测到回复中提及您的已知过敏原（${matchedSummary}），已拦截相关执行提案，请勿食用或替换该食材。`;
-      finalAssistantText = `${finalAssistantText}${warning}`;
-      await options?.onEvent?.({ type: "text_delta", delta: warning });
-    }
 
     const assistantNowIso = this.clock.now().toISOString();
     const nextTitle = deriveConversationTitle({
@@ -353,25 +360,10 @@ export class AgentService {
     const { assistantMessage, compactionQueued } = await runInOptionalTx(
       this.tx,
       async () => {
-        const persistedToolMsgs: Message[] = [];
-        for (const tm of turnResult.toolMessages) {
-          const savedTool = await this.conversationsRepo.appendMessage({
-            id: this.ids.nextId("msg"),
-            conversationId,
-            role: "tool",
-            content: redactString(
-              typeof tm.result === "string"
-                ? tm.result
-                : JSON.stringify(tm.result),
-            ),
-            toolName: tm.toolName,
-            toolCallId: tm.toolCallId,
-            metadata: { isError: tm.isError },
-            createdAt: this.clock.now().toISOString(),
-          });
-          persistedToolMsgs.push(savedTool);
-        }
-
+        const persistedToolMsgs = await this.persistToolMessages(
+          conversationId,
+          turnResult.toolMessages,
+        );
         const msg = await this.conversationsRepo.appendMessage({
           id: this.ids.nextId("msg"),
           conversationId,

@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -14,9 +13,11 @@ import {
   InventoryService,
   ReminderService,
   StdoutJsonLogSink,
+  createCryptoIdGenerator,
   redact,
   redactString,
   runWithTraceContext,
+  sleep,
   type Clock,
   type CompactionConfig,
   type ContextSummarizer,
@@ -60,18 +61,6 @@ const ReminderDuePayloadSchema = z.object({
   userId: z.string().min(1).optional(),
   traceId: z.string().min(1).optional(),
 });
-
-function createIdGenerator(): IdGenerator {
-  return {
-    nextId(prefix = "id") {
-      return `${prefix}_${crypto.randomBytes(8).toString("hex")}`;
-    },
-  };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export interface WorkerAsyncOptions {
   pgPools?: PgPools;
@@ -136,7 +125,7 @@ export function createWorkerAsync(
   const outboxRepo = new PgOutboxRepository(txManager);
 
   const clock: Clock = options.clock ?? { now: () => new Date() };
-  const ids = options.ids ?? createIdGenerator();
+  const ids = options.ids ?? createCryptoIdGenerator();
   const logSink =
     options.logSink ??
     new StdoutJsonLogSink({ defaultService: "worker-async" });
@@ -243,42 +232,46 @@ export function createWorkerAsync(
       outboxBatchSize,
       clock.now().toISOString(),
     );
-    for (const event of batch) {
-      if (shuttingDown) break;
-      try {
-        await kafkaBus.publish(
-          KAFKA_TOPICS.OUTBOX_EVENTS,
-          event.userId ?? event.aggregateId,
-          event,
-          {
-            "x-event-type": event.eventType,
-            ...(event.userId ? { "x-user-id": event.userId } : {}),
-          },
-        );
-        await outboxRepo.markPublished(event.id, clock.now().toISOString());
-      } catch (err) {
-        const delayMs = Math.min(
-          300_000,
-          1_000 * 2 ** Math.min(event.retryCount, 8),
-        );
-        const nextRetryAt = new Date(
-          clock.now().getTime() + delayMs,
-        ).toISOString();
-        const safeErr = redactString(
-          err instanceof Error ? err.message : String(err),
-        ).slice(0, 500);
-        await outboxRepo.markRetryOrFailed(event.id, safeErr, nextRetryAt);
-        await logSink.write({
-          level: "warn",
-          code: "OUTBOX_RELAY_PUBLISH_FAILED",
-          outboxId: event.id,
-          eventType: event.eventType,
-          retryCount: event.retryCount + 1,
-          nextRetryAt,
-          error: safeErr,
-        });
-      }
-    }
+    if (batch.length === 0 || shuttingDown) return 0;
+
+    await Promise.all(
+      batch.map(async (event) => {
+        if (shuttingDown) return;
+        try {
+          await kafkaBus.publish(
+            KAFKA_TOPICS.OUTBOX_EVENTS,
+            event.userId ?? event.aggregateId,
+            event,
+            {
+              "x-event-type": event.eventType,
+              ...(event.userId ? { "x-user-id": event.userId } : {}),
+            },
+          );
+          await outboxRepo.markPublished(event.id, clock.now().toISOString());
+        } catch (err) {
+          const delayMs = Math.min(
+            300_000,
+            1_000 * 2 ** Math.min(event.retryCount, 8),
+          );
+          const nextRetryAt = new Date(
+            clock.now().getTime() + delayMs,
+          ).toISOString();
+          const safeErr = redactString(
+            err instanceof Error ? err.message : String(err),
+          ).slice(0, 500);
+          await outboxRepo.markRetryOrFailed(event.id, safeErr, nextRetryAt);
+          await logSink.write({
+            level: "warn",
+            code: "OUTBOX_RELAY_PUBLISH_FAILED",
+            outboxId: event.id,
+            eventType: event.eventType,
+            retryCount: event.retryCount + 1,
+            nextRetryAt,
+            error: safeErr,
+          });
+        }
+      }),
+    );
     return batch.length;
   };
 

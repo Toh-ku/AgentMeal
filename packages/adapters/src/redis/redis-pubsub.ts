@@ -118,6 +118,41 @@ export class RedisPubSub implements PubSub {
     return Number(rpushResult[1] ?? 0);
   }
 
+  /**
+   * Single-RTT pipelined append + TTL refresh + Pub/Sub publish + optional active-key update
+   * for live SSE streaming tokens.
+   */
+  async appendAndPublishRunEvent(params: {
+    runId: string;
+    channel: string;
+    payload: string;
+    ttlSeconds?: number;
+    activeKey?: string;
+    activeValue?: string;
+    activeTtlSeconds?: number;
+  }): Promise<number> {
+    const key = `${this.runEventsKeyPrefix}${params.runId}`;
+    const ttl = Math.max(1, Math.floor(params.ttlSeconds ?? 600));
+    const pipeline = this.publisher.pipeline();
+    pipeline.rpush(key, params.payload);
+    pipeline.expire(key, ttl);
+    pipeline.publish(params.channel, params.payload);
+    if (params.activeKey && params.activeValue !== undefined) {
+      pipeline.set(
+        params.activeKey,
+        params.activeValue,
+        "EX",
+        Math.max(1, Math.floor(params.activeTtlSeconds ?? 120)),
+      );
+    }
+    const results = await pipeline.exec();
+    const rpushResult = results?.[0];
+    if (!rpushResult || rpushResult[0]) {
+      throw rpushResult?.[0] ?? new Error("Failed to append and publish run event");
+    }
+    return Number(rpushResult[1] ?? 0);
+  }
+
   async readRunEvents(
     runId: string,
     start: number = 0,

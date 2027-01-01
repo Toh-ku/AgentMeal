@@ -28,21 +28,29 @@ const ALLERGEN_ALIAS_GROUPS: ReadonlyArray<readonly string[]> = [
   ["芝麻", "芝麻酱", "白芝麻", "黑芝麻", "香油", "sesame"],
   ["芒果", "mango"],
   ["蚕豆", "胡豆", "fava bean"],
-];
+].map((group) => group.map((t) => t.toLowerCase()));
 
-function expandAllergenTerms(allergen: string): string[] {
+const EXPANDED_TERMS_CACHE = new Map<string, readonly string[]>();
+
+function expandAllergenTerms(allergen: string): readonly string[] {
   const normalized = allergen.trim().toLowerCase();
   if (!normalized) return [];
+  const cached = EXPANDED_TERMS_CACHE.get(normalized);
+  if (cached) return cached;
+
   const terms = new Set<string>([normalized]);
-  for (const group of ALLERGEN_ALIAS_GROUPS) {
-    const lowerGroup = group.map((t) => t.toLowerCase());
+  for (const lowerGroup of ALLERGEN_ALIAS_GROUPS) {
     if (lowerGroup.some((t) => t === normalized || normalized.includes(t))) {
       for (const term of lowerGroup) {
         terms.add(term);
       }
     }
   }
-  return [...terms];
+  const sorted = [...terms].sort((a, b) => b.length - a.length);
+  if (EXPANDED_TERMS_CACHE.size < 256) {
+    EXPANDED_TERMS_CACHE.set(normalized, sorted);
+  }
+  return sorted;
 }
 
 function collectStrings(value: unknown, out: string[]): void {
@@ -173,13 +181,15 @@ export function checkAllergensInReplyText(
   const negatedByAllergen = new Map<string, AllergenMatch>();
   const matchedClauseIndexSet = new Set<number>();
 
+  const expandedPerAllergen = allergens.map((allergen) => ({
+    allergen,
+    terms: expandAllergenTerms(allergen),
+  }));
+
   for (let clauseIdx = 0; clauseIdx < clauses.length; clauseIdx += 1) {
     const clauseLower = clauses[clauseIdx]!.toLowerCase();
 
-    for (const allergen of allergens) {
-      const terms = expandAllergenTerms(allergen).sort(
-        (a, b) => b.length - a.length,
-      );
+    for (const { allergen, terms } of expandedPerAllergen) {
       const coveredSpans: Array<{ start: number; end: number }> = [];
 
       for (const term of terms) {

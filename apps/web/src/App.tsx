@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   ChefHat,
   LogOut,
@@ -25,13 +25,20 @@ import { useThemePreference } from "./lib/theme";
 import { AuthGate } from "./components/AuthGate";
 import type { OnboardingFinishAction } from "./components/OnboardingGuide";
 import { SidebarConversations } from "./components/SidebarConversations";
-import { AdminView } from "./views/AdminView";
 import { ChatView } from "./views/ChatView";
-import { InventoryView } from "./views/InventoryView";
-import {
-  ProfileSettingsView,
-  type SettingsTabId,
-} from "./views/ProfileSettingsView";
+import type { SettingsTabId } from "./views/ProfileSettingsView";
+
+const AdminView = lazy(() =>
+  import("./views/AdminView").then((m) => ({ default: m.AdminView })),
+);
+const InventoryView = lazy(() =>
+  import("./views/InventoryView").then((m) => ({ default: m.InventoryView })),
+);
+const ProfileSettingsView = lazy(() =>
+  import("./views/ProfileSettingsView").then((m) => ({
+    default: m.ProfileSettingsView,
+  })),
+);
 
 type OverlayPanel = "inventory" | "settings" | "admin" | null;
 
@@ -532,27 +539,35 @@ function AuthenticatedAppShell({
             }`}
           >
             <div className="modal-handle" />
-            {activePanel === "inventory" ? (
-              <InventoryView
-                onClose={onClosePanel}
-                onDataMutated={onDataMutated}
-                onSubModalOpenChange={setInventorySubModalOpen}
-                autoOpenReceiptModal={openReceiptOnInventory}
-                onAutoOpenReceiptConsumed={onAutoOpenReceiptConsumed}
-              />
-            ) : activePanel === "settings" ? (
-              <ProfileSettingsView
-                initialTab={settingsInitialTab}
-                onClose={onClosePanel}
-                onReplayOnboarding={onReplayOnboarding}
-              />
-            ) : activePanel === "admin" && isAdmin && authStatus?.user ? (
-              <AdminView
-                currentUserId={authStatus.user.id}
-                onClose={onClosePanel}
-                onAdminDataUpdated={onDataMutated}
-              />
-            ) : null}
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-ink-3">
+                  正在加载…
+                </div>
+              }
+            >
+              {activePanel === "inventory" ? (
+                <InventoryView
+                  onClose={onClosePanel}
+                  onDataMutated={onDataMutated}
+                  onSubModalOpenChange={setInventorySubModalOpen}
+                  autoOpenReceiptModal={openReceiptOnInventory}
+                  onAutoOpenReceiptConsumed={onAutoOpenReceiptConsumed}
+                />
+              ) : activePanel === "settings" ? (
+                <ProfileSettingsView
+                  initialTab={settingsInitialTab}
+                  onClose={onClosePanel}
+                  onReplayOnboarding={onReplayOnboarding}
+                />
+              ) : activePanel === "admin" && isAdmin && authStatus?.user ? (
+                <AdminView
+                  currentUserId={authStatus.user.id}
+                  onClose={onClosePanel}
+                  onAdminDataUpdated={onDataMutated}
+                />
+              ) : null}
+            </Suspense>
           </div>
         </div>
       ) : null}

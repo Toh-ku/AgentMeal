@@ -36,5 +36,40 @@ export default defineConfig({
   build: {
     outDir: path.resolve(webDir, "dist"),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, "/");
+          if (!normalized.includes("/node_modules/")) return undefined;
+          if (
+            normalized.includes("/node_modules/react/") ||
+            normalized.includes("/node_modules/react-dom/") ||
+            normalized.includes("/node_modules/scheduler/")
+          ) {
+            return "vendor-react";
+          }
+          if (normalized.includes("/node_modules/lucide-react/")) {
+            return "vendor-icons";
+          }
+          if (normalized.includes("/node_modules/zod/")) {
+            return "vendor-zod";
+          }
+          if (
+            normalized.includes("/node_modules/remark") ||
+            normalized.includes("/node_modules/rehype") ||
+            normalized.includes("/node_modules/micromark") ||
+            normalized.includes("/node_modules/mdast") ||
+            normalized.includes("/node_modules/hast") ||
+            normalized.includes("/node_modules/unified/") ||
+            normalized.includes("/node_modules/unist") ||
+            normalized.includes("/node_modules/vfile") ||
+            normalized.includes("/node_modules/shiki")
+          ) {
+            return "vendor-markdown";
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });
