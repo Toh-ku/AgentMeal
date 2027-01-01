@@ -8,6 +8,8 @@ import {
   type AgentSseEvent,
   type AuthLoginInput,
   type AuthRegisterInput,
+  type AuthSendEmailCodeInput,
+  type AuthSendEmailCodeOutput,
   type AuthStatusView,
   type CancelConversationRunOutput,
   type ClearPurchasedShoppingListOutput,
@@ -232,6 +234,16 @@ export const api = {
 
   getAuthStatus(): Promise<AuthStatusView> {
     return requestJson<AuthStatusView>("/api/v1/auth/status");
+  },
+
+  sendRegistrationEmailCode(
+    input: AuthSendEmailCodeInput,
+  ): Promise<AuthSendEmailCodeOutput> {
+    return requestJsonBody<AuthSendEmailCodeOutput>(
+      "/api/v1/auth/register/email-code",
+      "POST",
+      input,
+    );
   },
 
   register(input: AuthRegisterInput): Promise<AuthStatusView> {

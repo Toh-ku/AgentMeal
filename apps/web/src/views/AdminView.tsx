@@ -86,7 +86,11 @@ export function AdminView({
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return users;
-    return users.filter((u) => u.username.toLowerCase().includes(q));
+    return users.filter(
+      (u) =>
+        u.username.toLowerCase().includes(q) ||
+        (u.email?.toLowerCase().includes(q) ?? false),
+    );
   }, [users, searchQuery]);
 
   async function handleAdjustUserCredits(user: AdminUserSummary) {
@@ -343,7 +347,7 @@ export function AdminView({
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜索用户名…"
+                    placeholder="搜索用户名或邮箱…"
                     className="input h-9 rounded-full pl-9 text-base md:h-8 md:text-xs"
                   />
                 </div>
@@ -410,6 +414,12 @@ export function AdminView({
                               )}
                             </div>
                             <p className="text-xs text-ink-3 tabular-nums">
+                              {u.email ? (
+                                <>
+                                  <span className="text-ink-2">{u.email}</span>
+                                  {" · "}
+                                </>
+                              ) : null}
                               可用额度：
                               <strong className="font-medium text-ink">
                                 {formatCredits(availableCredits)}

@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  CheckCircle2,
   ChefHat,
   Eye,
   EyeOff,
   Loader2,
+  Mail,
   Monitor,
   Moon,
   Sun,
@@ -15,6 +17,7 @@ import { type ThemePreference, useThemePreference } from "../lib/theme";
 
 interface AuthGateProps {
   registrationEnabled: boolean;
+  emailVerificationRequired: boolean;
   onAuthenticated: (status: AuthStatusView) => void;
 }
 
@@ -29,13 +32,19 @@ const THEME_CYCLE: ReadonlyArray<{
 
 export function AuthGate({
   registrationEnabled,
+  emailVerificationRequired,
   onAuthenticated,
 }: AuthGateProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const effectiveMode = registrationEnabled ? mode : "login";
   const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [sendingCode, setSendingCode] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [themePref, setThemePref] = useThemePreference();
@@ -44,9 +53,40 @@ export function AuthGate({
   const currentThemeMeta =
     THEME_CYCLE[currentThemeIndex >= 0 ? currentThemeIndex : 0]!;
 
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSeconds]);
+
   function handleCycleTheme() {
     const next = THEME_CYCLE[(currentThemeIndex + 1) % THEME_CYCLE.length]!;
     setThemePref(next.value);
+  }
+
+  async function handleSendEmailCode() {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setErrorMsg("请先输入有效的邮箱地址。");
+      return;
+    }
+    setSendingCode(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      const res = await api.sendRegistrationEmailCode({ email: trimmedEmail });
+      setCooldownSeconds(res.cooldownSeconds);
+      const minutes = Math.max(1, Math.round(res.expiresInSeconds / 60));
+      setInfoMsg(`验证码已发送至邮箱，${minutes} 分钟内有效，请查收。`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "验证码发送失败，请稍后重试。",
+      );
+    } finally {
+      setSendingCode(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -59,12 +99,19 @@ export function AuthGate({
           ? await api.register({
               username: username.trim(),
               password,
+              ...(emailVerificationRequired
+                ? {
+                    email: email.trim(),
+                    verificationCode: verificationCode.trim(),
+                  }
+                : {}),
             })
           : await api.login({
               username: username.trim(),
               password,
             });
       setPassword("");
+      setVerificationCode("");
       onAuthenticated(status);
     } catch (err) {
       setErrorMsg(
@@ -74,6 +121,14 @@ export function AuthGate({
       setSubmitting(false);
     }
   }
+
+  const canSubmit =
+    !submitting &&
+    username.trim().length > 0 &&
+    password.length > 0 &&
+    (effectiveMode !== "register" ||
+      !emailVerificationRequired ||
+      (email.trim().length > 0 && /^\d{6}$/.test(verificationCode.trim())));
 
   return (
     <div className="relative flex min-h-[100dvh] flex-col items-center justify-center bg-canvas px-5 py-12">
@@ -96,7 +151,7 @@ export function AuthGate({
         </button>
       </div>
 
-      <div className="w-full max-w-[360px] animate-fade-in">
+      <div className="w-full max-w-[380px] animate-fade-in">
         {/* Brand header */}
         <div className="mb-8 text-center">
           <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-on-ink">
@@ -121,7 +176,7 @@ export function AuthGate({
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div>
               <label htmlFor="auth-username" className="label">
-                用户名
+                {effectiveMode === "register" ? "用户名" : "用户名或邮箱"}
               </label>
               <input
                 id="auth-username"
@@ -134,11 +189,76 @@ export function AuthGate({
                 placeholder={
                   effectiveMode === "register"
                     ? "3–32 位字母、数字或下划线"
-                    : "输入用户名"
+                    : "输入用户名或已验证邮箱"
                 }
                 className="input input-on-subtle"
               />
             </div>
+
+            {effectiveMode === "register" && emailVerificationRequired ? (
+              <>
+                <div>
+                  <label htmlFor="auth-email" className="label">
+                    邮箱
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    disabled={submitting || sendingCode}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@example.com"
+                    className="input input-on-subtle"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="auth-email-code" className="label">
+                    邮箱验证码
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="auth-email-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={verificationCode}
+                      disabled={submitting}
+                      onChange={(e) =>
+                        setVerificationCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                      }
+                      placeholder="6 位数字验证码"
+                      className="input input-on-subtle flex-1 tabular-nums tracking-[0.18em]"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        submitting ||
+                        sendingCode ||
+                        cooldownSeconds > 0 ||
+                        !email.trim()
+                      }
+                      onClick={() => void handleSendEmailCode()}
+                      className="btn btn-secondary h-[42px] shrink-0 px-3.5 text-xs whitespace-nowrap"
+                    >
+                      {sendingCode ? (
+                        <Loader2
+                          className="h-3.5 w-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {cooldownSeconds > 0
+                        ? `${cooldownSeconds}s 后重发`
+                        : "获取验证码"}
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : null}
 
             <div>
               <label htmlFor="auth-password" className="label">
@@ -176,6 +296,20 @@ export function AuthGate({
               </div>
             </div>
 
+            {infoMsg ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="notice notice-ok text-xs"
+              >
+                <CheckCircle2
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{infoMsg}</span>
+              </div>
+            ) : null}
+
             {errorMsg ? (
               <div role="alert" className="notice notice-danger text-xs">
                 <AlertTriangle
@@ -188,7 +322,7 @@ export function AuthGate({
 
             <button
               type="submit"
-              disabled={submitting || !username.trim() || !password}
+              disabled={!canSubmit}
               className="btn btn-primary btn-lg mt-1 w-full"
             >
               {submitting ? (
@@ -208,6 +342,7 @@ export function AuthGate({
                     onClick={() => {
                       setMode("register");
                       setErrorMsg(null);
+                      setInfoMsg(null);
                     }}
                     className="cursor-pointer rounded-lg px-2 py-1 font-medium text-ink transition-colors hover:bg-hover"
                   >
@@ -222,6 +357,7 @@ export function AuthGate({
                     onClick={() => {
                       setMode("login");
                       setErrorMsg(null);
+                      setInfoMsg(null);
                     }}
                     className="cursor-pointer rounded-lg px-2 py-1 font-medium text-ink transition-colors hover:bg-hover"
                   >

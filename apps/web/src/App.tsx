@@ -98,6 +98,7 @@ export function App() {
       setAuthStatus((prev) => ({
         authenticated: false,
         registrationEnabled: prev?.registrationEnabled ?? true,
+        emailVerificationRequired: prev?.emailVerificationRequired ?? true,
         user: null,
       }));
     });
@@ -153,6 +154,7 @@ export function App() {
       setAuthStatus({
         authenticated: false,
         registrationEnabled: authStatus?.registrationEnabled ?? true,
+        emailVerificationRequired: authStatus?.emailVerificationRequired ?? true,
         user: null,
       });
     } finally {
@@ -178,6 +180,7 @@ export function App() {
     return (
       <AuthGate
         registrationEnabled={authStatus.registrationEnabled}
+        emailVerificationRequired={authStatus.emailVerificationRequired}
         onAuthenticated={(next) => {
           setAuthStatus(next);
           setRefreshToken((n) => n + 1);
