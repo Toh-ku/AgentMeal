@@ -9,6 +9,9 @@ import {
   ShoppingListService,
   StdoutJsonLogSink,
   VISION_ESTIMATED_FREEZE_CREDITS,
+  createCryptoIdGenerator,
+  parseNonNegativeIntEnv,
+  parsePositiveIntEnv,
   redact,
   runWithTraceContext,
   type Clock,
@@ -52,26 +55,6 @@ const CRON_LOCK_RENEW_INTERVAL_MS = 40_000;
 const DEFAULT_RECEIPT_JOB_STALE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const DEFAULT_AUDIT_RETENTION_DAYS = 180;
 const ORPHAN_OBJECT_GRACE_MS = 24 * 60 * 60 * 1000; // 24 hours
-
-function createIdGenerator(): IdGenerator {
-  return {
-    nextId(prefix = "id") {
-      return `${prefix}_${crypto.randomBytes(8).toString("hex")}`;
-    },
-  };
-}
-
-function parsePositiveIntEnv(raw?: string): number | undefined {
-  if (!raw || !raw.trim()) return undefined;
-  const val = Number(raw);
-  return Number.isFinite(val) && val > 0 ? Math.floor(val) : undefined;
-}
-
-function parseNonNegativeIntEnv(raw?: string): number | undefined {
-  if (raw === undefined || raw.trim() === "") return undefined;
-  const val = Number(raw);
-  return Number.isFinite(val) && val >= 0 ? Math.floor(val) : undefined;
-}
 
 const FAIL_CLOSED_VISION_PROVIDER: VisionIntakeProvider = {
   async extractReceipt() {
@@ -166,7 +149,7 @@ export function createCronRunner(options: CronRunnerOptions = {}): CronRunner {
     new MinioObjectStorage(options.objectStorageOptions);
 
   const clock: Clock = options.clock ?? { now: () => new Date() };
-  const ids = options.ids ?? createIdGenerator();
+  const ids = options.ids ?? createCryptoIdGenerator();
   const logSink =
     options.logSink ?? new StdoutJsonLogSink({ defaultService: "cron" });
 

@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { Hono } from "hono";
 import {
   ReceiptJobPayloadSchema,
@@ -13,10 +12,13 @@ import {
   ShoppingListService,
   StdoutJsonLogSink,
   VISION_ESTIMATED_FREEZE_CREDITS,
+  createCryptoIdGenerator,
   createDefaultReceiptPipeline,
+  parsePositiveIntEnv,
   redact,
   redactString,
   runWithTraceContext,
+  sleep,
   type Clock,
   type EventBusSubscription,
   type IdGenerator,
@@ -50,24 +52,6 @@ const DEFAULT_SHUTDOWN_GRACE_MS = 10_000;
 
 export function buildReceiptJobChannel(jobId: string): string {
   return `receipt:job:${jobId}`;
-}
-
-function createIdGenerator(): IdGenerator {
-  return {
-    nextId(prefix = "id") {
-      return `${prefix}_${crypto.randomBytes(8).toString("hex")}`;
-    },
-  };
-}
-
-function parsePositiveIntEnv(raw?: string): number | undefined {
-  if (!raw || !raw.trim()) return undefined;
-  const val = Number(raw);
-  return Number.isFinite(val) && val > 0 ? Math.floor(val) : undefined;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export interface WorkerReceiptOptions {
@@ -127,7 +111,7 @@ export function createWorkerReceipt(
     });
 
   const clock: Clock = options.clock ?? { now: () => new Date() };
-  const ids = options.ids ?? createIdGenerator();
+  const ids = options.ids ?? createCryptoIdGenerator();
   const logSink =
     options.logSink ??
     new StdoutJsonLogSink({ defaultService: "worker-receipt" });

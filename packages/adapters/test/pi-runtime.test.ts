@@ -3,6 +3,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AgentSseEvent, AuditEvent } from "@agent-meal/protocol";
 import {
   AppError,
+  extractJsonObject,
   type AuditRepository,
   type Clock,
   type IdGenerator,
@@ -11,7 +12,6 @@ import {
   AGENT_TOOL_JSON_SCHEMAS,
   PiAgentRuntime,
   createDefaultVirtualModel,
-  extractJsonObject,
 } from "../src/index.js";
 import { createFakePiStreamFn } from "./helpers/fake-stream.js";
 

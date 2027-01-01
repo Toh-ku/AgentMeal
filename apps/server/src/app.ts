@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { ZodError } from "zod";
@@ -21,7 +20,10 @@ import {
   ReminderService,
   ShoppingListService,
   StdoutJsonLogSink,
+  createCryptoIdGenerator,
   getTraceContext,
+  parseNonNegativeIntEnv,
+  parsePositiveIntEnv,
   redact,
   type AuditRepository,
   type Clock,
@@ -217,20 +219,6 @@ export interface ServerAppContext {
   close: () => Promise<void>;
 }
 
-function parsePositiveIntEnv(raw: string | undefined): number | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
-  const val = Number(trimmed);
-  return Number.isFinite(val) && val > 0 ? Math.floor(val) : undefined;
-}
-
-function parseNonNegativeIntEnv(raw: string | undefined): number | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
-  const val = Number(trimmed);
-  return Number.isFinite(val) && val >= 0 ? Math.floor(val) : undefined;
-}
-
 function parseBooleanEnv(
   raw: string | undefined,
   defaultValue: boolean,
@@ -267,10 +255,7 @@ export function createServerApp(
     options.trustProxy ?? process.env.AGENTMEAL_TRUST_PROXY === "1";
 
   const clock: Clock = options.clock ?? { now: () => new Date() };
-  const ids: IdGenerator = options.ids ?? {
-    nextId: (prefix = "id") =>
-      `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`,
-  };
+  const ids: IdGenerator = options.ids ?? createCryptoIdGenerator();
   const logSink: LogSink =
     options.logSink ?? new StdoutJsonLogSink({ defaultService: "server" });
 

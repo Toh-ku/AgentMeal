@@ -5,8 +5,6 @@ export * from "./webhook/stored-webhook-gateway.js";
 export * from "./pi/zod-json-schema.js";
 export * from "./pi/model-factory.js";
 export * from "./pi/pi-agent-runtime.js";
-export * from "./pi/pi-vision-provider.js";
-export * from "./pi/pi-context-summarizer.js";
 export * from "./llm-gateway-client/index.js";
 export * from "./postgres/index.js";
 export * from "./s3/index.js";

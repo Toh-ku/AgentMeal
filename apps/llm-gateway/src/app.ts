@@ -10,7 +10,9 @@ import {
 import {
   AppError,
   StdoutJsonLogSink,
+  createCryptoIdGenerator,
   estimateTokens,
+  extractJsonObject,
   redact,
   redactString,
   runWithTraceContext,
@@ -129,70 +131,13 @@ const EmbeddingsRequestSchema = z.object({
   dimensions: z.number().int().positive().optional(),
 });
 
-export function extractJsonObject(rawText: string): unknown {
-  const trimmed = rawText.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1]!.trim() : trimmed;
-
-  const tryParse = (
-    text: string,
-  ): { ok: true; value: unknown } | { ok: false; err: unknown } => {
-    try {
-      return { ok: true, value: JSON.parse(text) };
-    } catch (err) {
-      return { ok: false, err };
-    }
-  };
-
-  const direct = tryParse(candidate);
-  if (direct.ok) return direct.value;
-
-  const start = candidate.indexOf("{");
-  const end = candidate.lastIndexOf("}");
-  if (start >= 0 && end > start) {
-    const sliced = candidate.slice(start, end + 1);
-    const slicedRes = tryParse(sliced);
-    if (slicedRes.ok) return slicedRes.value;
-
-    const repaired = sliced
-      .replace(/,\s*([}\]])/g, "$1")
-      .replace(/}\s*\r?\n?\s*{/g, "},{");
-    const repairedRes = tryParse(repaired);
-    if (repairedRes.ok) return repairedRes.value;
-
-    throw new AppError({
-      code: "VLM_EXTRACTION_FAILED",
-      message: `模型 JSON 解析失败: ${
-        repairedRes.err instanceof Error
-          ? repairedRes.err.message
-          : String(repairedRes.err)
-      }`,
-      statusCode: 502,
-      retryable: true,
-    });
-  }
-
-  throw new AppError({
-    code: "VLM_EXTRACTION_FAILED",
-    message: `模型未返回可解析 JSON: ${trimmed.slice(0, 120)}`,
-    statusCode: 502,
-    retryable: true,
-  });
-}
+export { extractJsonObject };
 
 function timingSafeTokenMatch(provided: string, expected: string): boolean {
   if (!expected) return false;
   const providedDigest = crypto.createHash("sha256").update(provided, "utf8").digest();
   const expectedDigest = crypto.createHash("sha256").update(expected, "utf8").digest();
   return crypto.timingSafeEqual(providedDigest, expectedDigest);
-}
-
-function createIdGenerator(): IdGenerator {
-  return {
-    nextId(prefix = "id") {
-      return `${prefix}_${crypto.randomBytes(8).toString("hex")}`;
-    },
-  };
 }
 
 function getRequestMetadata(c: Context, ids: IdGenerator): {
@@ -297,7 +242,7 @@ export function createLlmGatewayApp(
     config: options.rateLimitConfig,
   });
   const clock = options.clock ?? { now: () => new Date() };
-  const ids = options.ids ?? createIdGenerator();
+  const ids = options.ids ?? createCryptoIdGenerator();
 
   let shuttingDown = false;
   let inFlightCount = 0;
