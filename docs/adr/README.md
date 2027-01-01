@@ -60,3 +60,4 @@
 | [0050](0050-semantic-dual-theme-and-no-fouc-boot.md) | 语义双主题 Token 体系、三态深色模式与 CSP 兼容首帧防闪白 | 01, 04 | Accepted |
 | [0051](0051-collapsible-chat-history-sidebar-and-settings-shell.md) | 升级 ChatGPT 风格应用外壳、侧栏内嵌会话历史与全站交互布局 | — | Superseded by 0052 |
 | [0052](0052-minimal-chat-shell-modal-settings-and-drop-archive.md) | 采用极简单主舞台对话外壳、账号入口收口弹窗与移除会话归档状态 | 01, 04, 08 | Accepted |
+| [0053](0053-email-verification-for-registration.md) | 注册接入邮箱验证码校验与可插拔邮件发送端口 | 01, 02, 03, 04, 08 | Accepted |

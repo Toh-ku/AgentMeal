@@ -21,7 +21,8 @@
 | **审计事件** | `AuditEvent` | 记录关键状态变更、确认/拒绝操作、过敏原拦截与失败降级的脱敏审计条目 | 操作记录、调试日志 |
 | **PostgreSQL 双角色连接池** | `PgPools` | 封装 `agentmeal_system`（`systemPool`，`BYPASSRLS`）与 `agentmeal_tenant`（`tenantPool`，`NOBYPASSRLS` + `FORCE RLS`）的异步数据库池抽象，配合 `PgTransactionManager` 传播 `app.current_user_id` | `SqliteDatabase`、单库连接、裸 DB 句柄 |
 | **租户作用域仓储集合** | `TenantRepositories` | 通过 `createPgTenantRepositories(txManager, userId)` 为单次请求或 Worker 任务构造并绑定固定 `userId`（自动包裹 `SET LOCAL app.current_user_id`）的异步仓储集合 | 用户容器、子服务、裸 DB 句柄 |
-| **用户账号** | `UserAccount` | 系统认证主体（`id`、`username`、`role`、`status`） | 成员、租户实体 |
+| **用户账号** | `UserAccount` | 系统认证主体（`id`、`username`、`email`、`emailVerifiedAt`、`role`、`status`），支持用户名或已绑定邮箱加密码登录 | 成员、租户实体 |
+| **邮箱验证挑战仓储与发信端口** | `EmailVerificationStore` / `EmailSender` | 位于 `packages/core` 的注册前 6 位数字验证码状态管理与可插拔邮件发送端口；生产环境由 Redis 原子 Lua 仓储与 `packages/adapters/src/email/`（SMTP / Resend）实现 | 短信服务、激活表、第三方 SDK 直连 |
 | **用户角色** | `UserRole` | 账号权限枚举：`admin`（管理员，可使用全部饮食功能并访问轻运维后台、调额与吊销用户）与 `user`（普通终端用户） | 权限组、等级 |
 | **账号 Token 额度账户** | `CreditAccount` | 归属单个用户的 Token 积分账户（`balanceCredits`、`frozenCredits`、`totalGrantedCredits`、`totalConsumedCredits`），支持任务发起前预冻结与完成后按真实成本结算或失败全额退还 | 每日配额、套餐、计费档位 |
 | **额度流水条目** | `CreditLedgerEntry` | `credit_ledger` 中的不可变额度变动记录（`initial_grant` / `freeze` / `settle` / `refund` / `admin_adjust`），按业务单据幂等去重 | 扣费日志、余额明细 |

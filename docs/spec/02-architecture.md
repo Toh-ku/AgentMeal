@@ -1,6 +1,6 @@
 # 02. 架构规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0032](../adr/0032-operator-based-receipt-intake-pipeline.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0035](../adr/0035-adopt-minio-object-storage-and-presigned-direct-upload.md)、[0036](../adr/0036-adopt-kafka-event-bus-and-redis-coordination.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0043](../adr/0043-extract-one-shot-bootstrap-command.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)、[0045](../adr/0045-remove-static-web-hosting-from-api.md)、[0046](../adr/0046-split-api-routes-and-drop-webhook-memory-cache.md)、[0047](../adr/0047-simplify-container-bind-host-and-drop-cloudflared.md)、[0048](../adr/0048-redis-session-cache-and-supersede-adr-0013.md)、[0049](../adr/0049-standardize-docker-compose-delivery-and-drop-kubernetes.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0003](../adr/0003-vlm-draft-confirm-ingestion.md)、[0004](../adr/0004-four-layer-context-and-tool-gate.md)、[0005](../adr/0005-adopt-pi-sdk-for-agent-loop-and-model-runtime.md)、[0009](../adr/0009-http-hardening-model-timeouts-and-sse-keepalive.md)、[0017](../adr/0017-first-run-user-onboarding-in-profile.md)、[0018](../adr/0018-client-receipt-precompression-and-multi-image-merge.md)、[0019](../adr/0019-shopping-list-and-receipt-reconciliation.md)、[0020](../adr/0020-expiring-webhook-reminder-and-ssrf-guard.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0032](../adr/0032-operator-based-receipt-intake-pipeline.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0035](../adr/0035-adopt-minio-object-storage-and-presigned-direct-upload.md)、[0036](../adr/0036-adopt-kafka-event-bus-and-redis-coordination.md)、[0037](../adr/0037-decompose-stateless-api-async-workers-and-cronjob.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0043](../adr/0043-extract-one-shot-bootstrap-command.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)、[0045](../adr/0045-remove-static-web-hosting-from-api.md)、[0046](../adr/0046-split-api-routes-and-drop-webhook-memory-cache.md)、[0047](../adr/0047-simplify-container-bind-host-and-drop-cloudflared.md)、[0048](../adr/0048-redis-session-cache-and-supersede-adr-0013.md)、[0049](../adr/0049-standardize-docker-compose-delivery-and-drop-kubernetes.md)、[0053](../adr/0053-email-verification-for-registration.md)。
 
 ## 1. 系统拓扑与分层数据流
 
@@ -79,7 +79,7 @@ apps/
 packages/
   protocol/               # 共享 Zod Schema、实体/API/事件契约与错误码（零内部依赖）
   core/                   # 领域服务、CreditService、ReceiptPipeline、四层上下文引擎、TraceContext、脱敏器与异步端口定义
-  adapters/               # postgres / redis / kafka / s3 / security / pi / webhook / llm-gateway-client 具体适配器
+  adapters/               # postgres / redis / kafka / s3 / security / pi / webhook / llm-gateway-client / email 具体适配器
 tests/
   fixtures/               # 脱敏黄金小票评测集（receipt-golden-dataset.ts）与离线夹具
   e2e/distributed/        # 针对真实 PG/Redis/Kafka/MinIO 容器的多副本分布式 E2E
@@ -91,7 +91,7 @@ tests/
 - **彻底移除 `packages/fakes`：** 仓库严禁存在 `packages/fakes` 或 `@agent-meal/fakes` 引用；测试采用纯函数单测、容器集成测试与协议级 `MockLlmServer`（见 [ADR 0041](../adr/0041-remove-fakes-and-test-against-real-containers.md)）。
 - **`packages/protocol`：** 不依赖仓库内任何其他业务包，仅依赖 `zod`。
 - **`packages/core`：** 仅依赖 `@agent-meal/protocol` 与自身 `src/ports/index.ts` 定义的异步端口接口（全部返回 `Promise<T>`），**严格禁止**导入 `node:sqlite`、`pg`、`ioredis`、`kafkajs`、`@aws-sdk/*`、`hono`、`react`、`@earendil-works/pi-*`、`@agent-meal/adapters` 或任何 `apps/*`。
-- **`packages/adapters`：** 8 个同级子目录（`postgres`、`redis`、`kafka`、`s3`、`security`、`pi`、`webhook`、`llm-gateway-client`）之间**严禁相互导入**，全部仅依赖 `@agent-meal/core` 与 `@agent-meal/protocol`，由各 `apps/*` 组装根注入串联。
+- **`packages/adapters`：** 9 个同级子目录（`postgres`、`redis`、`kafka`、`s3`、`security`、`pi`、`webhook`、`llm-gateway-client`、`email`）之间**严禁相互导入**，全部仅依赖 `@agent-meal/core` 与 `@agent-meal/protocol`，由各 `apps/*` 组装根注入串联。
 - **应用进程边界：** `apps/web` 仅依赖 `@agent-meal/protocol`；`apps/server` 禁止导入 `@earendil-works/pi-*`；`apps/llm-gateway` 禁止导入 `@agent-meal/server`、业务领域服务（`InventoryService`、`AgentService`、`CreditService` 等）或 `@earendil-works/pi-agent-core`；各 Worker / Cron 禁止导入 `@agent-meal/server`。
 
 ## 4. 核心 HTTP / SSE 协议与幂等契约
@@ -114,7 +114,7 @@ tests/
 | `PATCH /api/v1/conversations/:id/working-context`、`POST /api/v1/pending-actions/:id/decision` | 更新当餐约束与批准/拒绝待确认写操作 | 批准支持微调参数，PG 单事务执行并幂等 |
 | `GET /api/v1/credits` | 查询当前账号 Token 余额、冻结中额度与近期流水 | 数据源自 `credit_accounts` & `credit_ledger` |
 | `GET /api/v1/privacy/receipts`、`POST /api/v1/privacy/receipts/purge` | 原图占用统计与手动清理已确认/失败原图 | 物理删除 MinIO 对象并保留元数据，保护 `pending_review` 草稿 |
-| `GET /api/v1/auth/status`、`POST /api/v1/auth/{register,login,logout}` | 认证与注册开关查询、用户名密码自助注册、账密登录与退出 | 滑窗限流（`429`）；受 `AUTH_REGISTRATION_ENABLED` 控制（关闭返回 `403`）；签发 `HttpOnly` Cookie；注册自动发放可配置初始额度 |
+| `GET /api/v1/auth/status`、`POST /api/v1/auth/register/email-code`、`POST /api/v1/auth/{register,login,logout}` | 认证与开关查询、注册邮箱 6 位验证码发送、自助注册、用户名/邮箱账密登录与退出 | 跨副本 Redis 滑窗限流（IP + 邮箱双维度，`429`）；受 `AUTH_REGISTRATION_ENABLED`（关闭 `403`）与 `AUTH_EMAIL_VERIFICATION_ENABLED`（默认 `true`，未配发信通道 Fail-closed 返回 `503`）控制；签发 `HttpOnly` Cookie 并发放初始额度 |
 | `GET /api/v1/admin/overview`、`GET / PATCH /api/v1/admin/users`、`POST /api/v1/admin/users/:id/credits` | 管理员概览（探测 `llm-gateway/readyz`）、用户启停、用户额度增减 | 强校验 `role === "admin"`；管理员由环境变量声明式初始化；禁用用户即时吊销会话、清除会话缓存并取消活跃 Run |
 | `GET /healthz`、`GET /readyz` | 进程存活与依赖就绪探针 | `/readyz` 检查 PG/Redis/Kafka/MinIO/Gateway，优雅停机期间返回 `503` |
 

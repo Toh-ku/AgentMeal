@@ -70,3 +70,4 @@
 | [022](022-docker-kustomize-hpa-specs-and-full-e2e-verification.md) | 交付多服务 Docker、Kubernetes（Kustomize + HPA）编排与 v1.0.0 全量文档/E2E 闭环 | M12（v1.0.0） | M | plan 018–021, ADR 0040, ADR 0041 | DONE |
 | [023](023-self-service-registration-and-declarative-admin.md) | 落地自助注册（用户名 + 密码）与声明式管理员初始化（移除邀请码与网页抢注） | v1.0.1 | M | ADR 0042 | DONE |
 | [024](024-web-ui-redesign-dual-theme-and-sidebar-shell.md) | 全量重设计 Web UI 交互布局与浅色/深色双主题系统 | v1.0.9 | L | ADR 0007, ADR 0028, ADR 0050, ADR 0051 | DONE |
+| [025](025-registration-email-verification.md) | 注册接入邮箱 6 位验证码校验、可插拔 SMTP/Resend 发信端口与用户名/邮箱双标识登录 | v1.0.11 | M | ADR 0042, ADR 0048, ADR 0053 | DONE |

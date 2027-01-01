@@ -1,8 +1,8 @@
 # 08. PostgreSQL 数据库结构与 RLS 隔离规范
 
-适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)、[0052](../adr/0052-minimal-chat-shell-modal-settings-and-drop-archive.md)。
+适用 ADR：[0001](../adr/0001-record-architecture-decisions.md)、[0022](../adr/0022-encrypted-secret-tables-with-key-rotation.md)、[0034](../adr/0034-adopt-postgresql-with-rls-and-async-ports.md)、[0038](../adr/0038-extract-stateless-llm-gateway-with-usage-ledger.md)、[0039](../adr/0039-replace-daily-count-quota-with-account-token-credits.md)、[0042](../adr/0042-self-service-registration-and-declarative-admin.md)、[0044](../adr/0044-remove-unused-system-secrets-store.md)、[0052](../adr/0052-minimal-chat-shell-modal-settings-and-drop-archive.md)、[0053](../adr/0053-email-verification-for-registration.md)。
 
-本规范汇总 AgentMeal v1.0.10 PostgreSQL 16（`pgvector/pgvector:pg16`）数据库的全部 **25 张表**（控制面 3 表 + 租户业务 16 表 + 密文密钥 1 表 + 额度/用量账本与 Outbox 4 表 + 迁移元表 1 表）、双角色 `FORCE RLS` 策略、复合外键、跨租户触发器、FTS/向量预留列与索引契约；权威 DDL 以 `packages/adapters/src/postgres/migrations/`（`0001_init.sql`、`0002_rls_policies.sql`、`0003_drop_conversation_archive.sql`）与 `infra/postgres/init-roles.sql` 为准。
+本规范汇总 AgentMeal v1.0.11 PostgreSQL 16（`pgvector/pgvector:pg16`）数据库的全部 **25 张表**（控制面 3 表 + 租户业务 16 表 + 密文密钥 1 表 + 额度/用量账本与 Outbox 4 表 + 迁移元表 1 表）、双角色 `FORCE RLS` 策略、复合外键、跨租户触发器、FTS/向量预留列与索引契约；权威 DDL 以 `packages/adapters/src/postgres/migrations/`（`0001_init.sql`、`0002_rls_policies.sql`、`0003_drop_conversation_archive.sql`、`0004_user_email_verification.sql`）与 `infra/postgres/init-roles.sql` 为准。
 
 ## 1. 运行时引擎、双角色连接池与 RLS 隔离机制
 
@@ -66,6 +66,8 @@ erDiagram
 | --- | --- | --- |
 | `id` | `TEXT PRIMARY KEY` | 用户 ID（`usr_<16位hex>`） |
 | `username` | `TEXT NOT NULL` | 用户名；配合唯一函数索引 `idx_users_username_lower ON users (LOWER(username))` 实现大小写不敏感唯一 |
+| `email` | `TEXT` | 可空绑定邮箱；配合部分唯一索引 `idx_users_email_lower ON users (LOWER(email)) WHERE email IS NOT NULL` 实现大小写不敏感唯一，兼容存量账号与声明式管理员 |
+| `email_verified_at` | `TIMESTAMPTZ` | 邮箱验证码核验完成时间（可空） |
 | `password_hash` | `TEXT NOT NULL` | 异步 `scrypt` + 16 字节随机盐哈希 |
 | `role` | `TEXT NOT NULL CHECK (IN ('admin','user'))` | 账号角色 |
 | `status` | `TEXT NOT NULL CHECK (IN ('active','disabled'))` | 启用/禁用状态 |
@@ -397,7 +399,7 @@ erDiagram
 
 ### `schema_migrations`（迁移元表）
 
-记录已执行的 SQL 迁移文件版本（`0001_init`、`0002_rls_policies`、`0003_drop_conversation_archive`）及 `applied_at TIMESTAMPTZ`。
+记录已执行的 SQL 迁移文件版本（`0001_init`、`0002_rls_policies`、`0003_drop_conversation_archive`、`0004_user_email_verification`）及 `applied_at TIMESTAMPTZ`。
 
 ## 6. 数据库级防串户机制总结
 
