@@ -1,7 +1,7 @@
 export const REDACTED_PLACEHOLDER = "«redacted»" as const;
 
 const SENSITIVE_KEY_PATTERN =
-  /(key|token|secret|password|authorization|phone|mobile|address|cookie|webhookurl|webhook_url)/i;
+  /(key|token|secret|password|authorization|phone|mobile|address|cookie|webhookurl|webhook_url|verificationcode|verification_code|smtppass|smtp_pass|emailpass|email_pass|otp)/i;
 
 const SECRET_VALUE_PATTERNS: RegExp[] = [
   /\b(sk-[A-Za-z0-9_-]{8,})\b/g,
@@ -35,6 +35,23 @@ export function maskSecret(secret: string | null | undefined): string | null {
   const prefix = trimmed.slice(0, 3);
   const suffix = trimmed.slice(-4);
   return `${prefix}***${suffix}`;
+}
+
+export function maskEmail(email: string | null | undefined): string | null {
+  if (!email || email.trim().length === 0) {
+    return null;
+  }
+  const trimmed = email.trim().toLowerCase();
+  const atIdx = trimmed.indexOf("@");
+  if (atIdx <= 0 || atIdx === trimmed.length - 1) {
+    return "***";
+  }
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx + 1);
+  if (local.length <= 2) {
+    return `${local[0] ?? "*"}***@${domain}`;
+  }
+  return `${local.slice(0, 2)}***@${domain}`;
 }
 
 export function redact<T>(value: T): T {

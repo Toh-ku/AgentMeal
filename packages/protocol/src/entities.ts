@@ -322,6 +322,8 @@ export type UserStatus = z.infer<typeof UserStatusSchema>;
 export const UserAccountSchema = z.object({
   id: z.string().regex(/^usr_[a-f0-9]{16}$/),
   username: z.string().regex(/^[a-zA-Z0-9_]{3,32}$/),
+  email: z.string().email().max(254).nullable().default(null),
+  emailVerifiedAt: IsoDateStringSchema.nullable().default(null),
   role: UserRoleSchema,
   status: UserStatusSchema,
   createdAt: IsoDateStringSchema,

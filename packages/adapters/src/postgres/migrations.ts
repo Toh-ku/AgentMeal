@@ -9,6 +9,7 @@ const MIGRATION_FILES = [
   "0001_init.sql",
   "0002_rls_policies.sql",
   "0003_drop_conversation_archive.sql",
+  "0004_user_email_verification.sql",
 ] as const;
 
 export interface MigrationRunResult {

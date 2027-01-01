@@ -144,6 +144,7 @@ const adapterPeers = [
   "pi",
   "webhook",
   "llm-gateway-client",
+  "email",
 ];
 for (const peer of adapterPeers) {
   for (const file of listTsFiles(path.join("packages/adapters/src", peer))) {

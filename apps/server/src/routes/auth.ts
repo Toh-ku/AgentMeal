@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
@@ -7,15 +8,46 @@ import {
 } from "../http-utils.js";
 import type { ServerHonoApp, ServerRouteDeps } from "./types.js";
 
+function hashRateLimitKey(raw: string): string {
+  return crypto
+    .createHash("sha256")
+    .update(raw.trim().toLowerCase(), "utf8")
+    .digest("hex")
+    .slice(0, 32);
+}
+
 export function registerAuthRoutes(
   app: ServerHonoApp,
   deps: ServerRouteDeps,
 ): void {
-  const { authService, authRateLimitCfg, enforceRateLimit, trustProxy } = deps;
+  const {
+    authService,
+    authRateLimitCfg,
+    emailCodeRateLimitCfg,
+    enforceRateLimit,
+    trustProxy,
+  } = deps;
 
   app.get("/api/v1/auth/status", async (c) => {
     const token = extractSessionToken(c.req.raw.headers);
     return c.json(await authService.getAuthStatus(token));
+  });
+
+  app.post("/api/v1/auth/register/email-code", async (c) => {
+    const ip = resolveClientIp(c.req.raw.headers, trustProxy);
+    await enforceRateLimit(`auth:email_code_ip:${ip}`, emailCodeRateLimitCfg);
+    const body = (await c.req.json()) as { email?: unknown };
+    if (typeof body.email === "string" && body.email.trim().length > 0) {
+      await enforceRateLimit(
+        `auth:email_code_addr:${hashRateLimitKey(body.email)}`,
+        emailCodeRateLimitCfg,
+      );
+    }
+    const result = await authService.sendRegistrationEmailCode(
+      body as { email: string },
+      c.req.raw.signal,
+    );
+    return c.json(result, 200);
   });
 
   app.post("/api/v1/auth/register", async (c) => {
@@ -29,6 +61,7 @@ export function registerAuthRoutes(
       {
         authenticated: true,
         registrationEnabled: authService.isRegistrationEnabled(),
+        emailVerificationRequired: authService.isEmailVerificationRequired(),
         user,
       },
       201,
@@ -53,6 +86,7 @@ export function registerAuthRoutes(
     return c.json({
       authenticated: true,
       registrationEnabled: authService.isRegistrationEnabled(),
+      emailVerificationRequired: authService.isEmailVerificationRequired(),
       user,
     });
   });
@@ -65,6 +99,7 @@ export function registerAuthRoutes(
     return c.json({
       authenticated: false,
       registrationEnabled: authService.isRegistrationEnabled(),
+      emailVerificationRequired: authService.isEmailVerificationRequired(),
       user: null,
     });
   });

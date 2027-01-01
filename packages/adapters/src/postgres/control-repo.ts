@@ -15,6 +15,8 @@ import type { PgTransactionManager } from "./transaction-manager.js";
 interface UserRow {
   id: string;
   username: string;
+  email: string | null;
+  email_verified_at: Date | string | null;
   password_hash: string;
   role: StoredUserRecord["role"];
   status: UserStatus;
@@ -45,6 +47,8 @@ function mapUserRow(row: UserRow): StoredUserRecord {
   return {
     id: row.id,
     username: row.username,
+    email: row.email ?? null,
+    emailVerifiedAt: toNullableIsoString(row.email_verified_at),
     passwordHash: row.password_hash,
     role: row.role,
     status: row.status,
@@ -92,13 +96,15 @@ export class PgControlRepository implements ControlRepository {
     return this.txManager.withSystemClient(async (client) => {
       const res = await client.query<UserRow>(
         `INSERT INTO users (
-           id, username, password_hash, role, status, created_at, updated_at
+           id, username, email, email_verified_at, password_hash, role, status, created_at, updated_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING id, username, password_hash, role, status, created_at, updated_at`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, username, email, email_verified_at, password_hash, role, status, created_at, updated_at`,
         [
           user.id,
           user.username,
+          user.email ?? null,
+          user.emailVerifiedAt ?? null,
           user.passwordHash,
           user.role,
           user.status,
@@ -113,7 +119,7 @@ export class PgControlRepository implements ControlRepository {
   async findUserById(id: string): Promise<StoredUserRecord | null> {
     return this.txManager.withSystemClient(async (client) => {
       const res = await client.query<UserRow>(
-        `SELECT id, username, password_hash, role, status, created_at, updated_at
+        `SELECT id, username, email, email_verified_at, password_hash, role, status, created_at, updated_at
          FROM users
          WHERE id = $1`,
         [id],
@@ -125,7 +131,7 @@ export class PgControlRepository implements ControlRepository {
   async findUserByUsername(username: string): Promise<StoredUserRecord | null> {
     return this.txManager.withSystemClient(async (client) => {
       const res = await client.query<UserRow>(
-        `SELECT id, username, password_hash, role, status, created_at, updated_at
+        `SELECT id, username, email, email_verified_at, password_hash, role, status, created_at, updated_at
          FROM users
          WHERE LOWER(username) = LOWER($1)`,
         [username],
@@ -134,10 +140,22 @@ export class PgControlRepository implements ControlRepository {
     });
   }
 
+  async findUserByEmail(email: string): Promise<StoredUserRecord | null> {
+    return this.txManager.withSystemClient(async (client) => {
+      const res = await client.query<UserRow>(
+        `SELECT id, username, email, email_verified_at, password_hash, role, status, created_at, updated_at
+         FROM users
+         WHERE email IS NOT NULL AND LOWER(email) = LOWER($1)`,
+        [email],
+      );
+      return res.rows[0] ? mapUserRow(res.rows[0]) : null;
+    });
+  }
+
   async listUsers(): Promise<StoredUserRecord[]> {
     return this.txManager.withSystemClient(async (client) => {
       const res = await client.query<UserRow>(
-        `SELECT id, username, password_hash, role, status, created_at, updated_at
+        `SELECT id, username, email, email_verified_at, password_hash, role, status, created_at, updated_at
          FROM users
          ORDER BY created_at ASC, id ASC`,
       );
@@ -155,7 +173,7 @@ export class PgControlRepository implements ControlRepository {
          SET status = COALESCE($2, status),
              updated_at = $3
          WHERE id = $1
-         RETURNING id, username, password_hash, role, status, created_at, updated_at`,
+         RETURNING id, username, email, email_verified_at, password_hash, role, status, created_at, updated_at`,
         [id, patch.status ?? null, patch.updatedAt],
       );
       return res.rows[0] ? mapUserRow(res.rows[0]) : null;

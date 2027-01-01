@@ -91,6 +91,8 @@ export class AdminService {
       return {
         id: user.id,
         username: user.username,
+        email: user.email,
+        emailVerifiedAt: user.emailVerifiedAt,
         role: user.role,
         status: user.status,
         createdAt: user.createdAt,
@@ -165,6 +167,8 @@ export class AdminService {
     return {
       id: updated.id,
       username: updated.username,
+      email: updated.email,
+      emailVerifiedAt: updated.emailVerifiedAt,
       role: updated.role,
       status: updated.status,
       createdAt: updated.createdAt,

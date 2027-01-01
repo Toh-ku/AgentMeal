@@ -29,6 +29,8 @@ import {
   type ConversationRepository,
   type CreditRepository,
   type DistributedLock,
+  type EmailSender,
+  type EmailVerificationStore,
   type EventBus,
   type IdGenerator,
   type IdempotencyStore,
@@ -64,6 +66,7 @@ import {
   PgReceiptJobRepository,
   PgTransactionManager,
   RedisDistributedLock,
+  RedisEmailVerificationStore,
   RedisIdempotencyStore,
   RedisPubSub,
   RedisSessionCache,
@@ -71,6 +74,7 @@ import {
   ScryptPasswordHasher,
   SecretEnvelopeCipher,
   StoredWebhookGateway,
+  createEmailSenderFromEnv,
   createPgPools,
   createPgTenantRepositories,
   createRedisClient,
@@ -140,8 +144,15 @@ export interface CreateServerAppOptions {
   secretsMasterKey?: string | null;
   previousSecretsMasterKeys?: string | string[] | null;
   authRateLimit?: Partial<RateLimitConfig>;
+  emailCodeRateLimit?: Partial<RateLimitConfig>;
   reminderTestRateLimit?: Partial<RateLimitConfig>;
   registrationEnabled?: boolean;
+  emailVerificationRequired?: boolean;
+  emailVerificationStore?: EmailVerificationStore;
+  emailSender?: EmailSender;
+  emailCodeTtlSeconds?: number;
+  emailCodeCooldownSeconds?: number;
+  emailCodeMaxAttempts?: number;
   seedAdmin?: { username: string; password: string };
   allowInsecureWebhookLocalForTest?: boolean;
 
@@ -326,6 +337,16 @@ export function createServerApp(
     options.sessionCache ??
     (defaultRedis ? new RedisSessionCache(defaultRedis) : undefined);
 
+  const emailVerificationStore: EmailVerificationStore | undefined =
+    "emailVerificationStore" in options
+      ? options.emailVerificationStore
+      : defaultRedis
+        ? new RedisEmailVerificationStore(defaultRedis)
+        : undefined;
+
+  const emailSender: EmailSender | undefined =
+    "emailSender" in options ? options.emailSender : createEmailSenderFromEnv();
+
   const conversationRunStore: ConversationRunRedisStore =
     options.conversationRunStore ??
     createRedisConversationRunStore(defaultRedis!);
@@ -483,6 +504,9 @@ export function createServerApp(
   const registrationEnabled =
     options.registrationEnabled ??
     parseBooleanEnv(process.env.AUTH_REGISTRATION_ENABLED, true);
+  const emailVerificationRequired =
+    options.emailVerificationRequired ??
+    parseBooleanEnv(process.env.AUTH_EMAIL_VERIFICATION_ENABLED, true);
   const authService = new AuthService(
     controlRepo,
     txManager,
@@ -492,6 +516,14 @@ export function createServerApp(
     creditService,
     {
       registrationEnabled,
+      emailVerificationRequired,
+      emailVerificationStore,
+      emailSender,
+      verificationCodeSecret:
+        options.secretsMasterKey ?? process.env.AGENTMEAL_SECRETS_MASTER_KEY,
+      emailCodeTtlSeconds: options.emailCodeTtlSeconds,
+      emailCodeCooldownSeconds: options.emailCodeCooldownSeconds,
+      emailCodeMaxAttempts: options.emailCodeMaxAttempts,
       sessionCache,
       sessionCacheTtlSeconds: options.sessionCacheTtlSeconds,
     },
@@ -533,6 +565,13 @@ export function createServerApp(
   const authRateLimitCfg: RateLimitConfig = {
     windowMs: Math.max(1_000, options.authRateLimit?.windowMs ?? 60_000),
     maxRequests: Math.max(1, options.authRateLimit?.maxRequests ?? 15),
+  };
+  const emailCodeRateLimitCfg: RateLimitConfig = {
+    windowMs: Math.max(
+      1_000,
+      options.emailCodeRateLimit?.windowMs ?? 15 * 60_000,
+    ),
+    maxRequests: Math.max(1, options.emailCodeRateLimit?.maxRequests ?? 10),
   };
   const reminderTestRateLimitCfg: RateLimitConfig = {
     windowMs: Math.max(
@@ -850,6 +889,7 @@ export function createServerApp(
     ids,
     activeSseControllers,
     authRateLimitCfg,
+    emailCodeRateLimitCfg,
     reminderTestRateLimitCfg,
     enforceRateLimit,
     buildTenantServices,

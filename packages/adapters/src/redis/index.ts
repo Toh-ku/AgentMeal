@@ -5,6 +5,7 @@ export * from "./redis-rate-limiter.js";
 export * from "./redis-idempotency.js";
 export * from "./redis-pubsub.js";
 export * from "./redis-session-cache.js";
+export * from "./redis-email-verification-store.js";
 
 export interface CreateRedisClientOptions {
   url?: string;

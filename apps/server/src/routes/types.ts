@@ -56,6 +56,7 @@ export interface ServerRouteDeps {
   ids: IdGenerator;
   activeSseControllers: Set<AbortController>;
   authRateLimitCfg: RateLimitConfig;
+  emailCodeRateLimitCfg: RateLimitConfig;
   reminderTestRateLimitCfg: RateLimitConfig;
   enforceRateLimit: (key: string, cfg: RateLimitConfig) => Promise<void>;
   buildTenantServices: (userId: string) => TenantServices;

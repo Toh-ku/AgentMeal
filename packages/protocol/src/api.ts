@@ -276,6 +276,7 @@ export type AdminAdjustCreditsInput = z.infer<
 export const AuthStatusViewSchema = z.object({
   authenticated: z.boolean(),
   registrationEnabled: z.boolean(),
+  emailVerificationRequired: z.boolean(),
   user: UserAccountSchema.nullable(),
 });
 export type AuthStatusView = z.infer<typeof AuthStatusViewSchema>;
@@ -285,19 +286,62 @@ const UsernameInputSchema = z
   .trim()
   .regex(/^[a-zA-Z0-9_]{3,32}$/, "用户名需为 3–32 位字母、数字或下划线");
 
+export const EmailInputSchema = z
+  .string()
+  .trim()
+  .min(3, "请输入有效的邮箱地址")
+  .max(254, "邮箱长度不能超过 254 位")
+  .email("请输入有效的邮箱地址")
+  .transform((value) => value.toLowerCase());
+
+export const EmailVerificationCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, "请输入 6 位数字验证码");
+
+const LoginIdentifierInputSchema = z
+  .string()
+  .trim()
+  .min(3, "请输入有效的用户名或邮箱")
+  .max(254, "用户名或邮箱长度不能超过 254 位")
+  .refine(
+    (value) =>
+      /^[a-zA-Z0-9_]{3,32}$/.test(value) ||
+      z.string().email().safeParse(value).success,
+    "请输入有效的用户名或邮箱",
+  );
+
 const PasswordInputSchema = z
   .string()
   .min(8, "密码长度至少 8 位")
   .max(128, "密码长度不能超过 128 位");
 
+export const AuthSendEmailCodeInputSchema = z.object({
+  email: EmailInputSchema,
+});
+export type AuthSendEmailCodeInput = z.infer<
+  typeof AuthSendEmailCodeInputSchema
+>;
+
+export const AuthSendEmailCodeOutputSchema = z.object({
+  sent: z.literal(true),
+  expiresInSeconds: z.number().int().positive(),
+  cooldownSeconds: z.number().int().positive(),
+});
+export type AuthSendEmailCodeOutput = z.infer<
+  typeof AuthSendEmailCodeOutputSchema
+>;
+
 export const AuthRegisterInputSchema = z.object({
   username: UsernameInputSchema,
   password: PasswordInputSchema,
+  email: EmailInputSchema.optional(),
+  verificationCode: EmailVerificationCodeSchema.optional(),
 });
 export type AuthRegisterInput = z.infer<typeof AuthRegisterInputSchema>;
 
 export const AuthLoginInputSchema = z.object({
-  username: UsernameInputSchema,
+  username: LoginIdentifierInputSchema,
   password: z.string().min(1).max(128),
 });
 export type AuthLoginInput = z.infer<typeof AuthLoginInputSchema>;

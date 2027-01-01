@@ -2,8 +2,11 @@ import crypto from "node:crypto";
 import {
   AuthLoginInputSchema,
   AuthRegisterInputSchema,
+  AuthSendEmailCodeInputSchema,
   type AuthLoginInput,
   type AuthRegisterInput,
+  type AuthSendEmailCodeInput,
+  type AuthSendEmailCodeOutput,
   type AuthStatusView,
   type UserAccount,
 } from "@agent-meal/protocol";
@@ -12,26 +15,35 @@ import { AppError } from "../errors.js";
 import type {
   Clock,
   ControlRepository,
+  EmailSender,
+  EmailVerificationPurpose,
+  EmailVerificationStore,
   IdGenerator,
   PasswordHasher,
   SessionCache,
   StoredUserRecord,
   TransactionManager,
 } from "../ports/index.js";
-import { redact } from "../security/redact.js";
+import { maskEmail, redact } from "../security/redact.js";
 
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 export const DEFAULT_SESSION_CACHE_TTL_SECONDS = 300; // 5 minutes
+export const DEFAULT_EMAIL_CODE_TTL_SECONDS = 10 * 60; // 10 minutes
+export const DEFAULT_EMAIL_CODE_COOLDOWN_SECONDS = 60; // 60 seconds
+export const DEFAULT_EMAIL_CODE_MAX_ATTEMPTS = 5;
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
+const DEFAULT_OTP_HMAC_DOMAIN = "agentmeal:email-otp:v1";
 
-// Valid scrypt-formatted dummy hash executed when username does not exist to
-// equalize login response timing and mitigate username enumeration (ADR 0023).
+// Valid scrypt-formatted dummy hash executed when username/email does not exist to
+// equalize login response timing and mitigate account enumeration (ADR 0023).
 const DUMMY_PASSWORD_HASH = `scrypt$${"00".repeat(16)}$${"00".repeat(64)}`;
 
 function toPublicUser(record: StoredUserRecord): UserAccount {
   return {
     id: record.id,
     username: record.username,
+    email: record.email ?? null,
+    emailVerifiedAt: record.emailVerifiedAt ?? null,
     role: record.role,
     status: record.status,
     createdAt: record.createdAt,
@@ -43,18 +55,76 @@ export function hashSessionToken(rawToken: string): string {
   return crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
 }
 
+export function hashEmailVerificationCode(
+  purpose: EmailVerificationPurpose,
+  normalizedEmail: string,
+  code: string,
+  secret?: string | null,
+): string {
+  const key =
+    secret && secret.trim().length > 0
+      ? secret.trim()
+      : DEFAULT_OTP_HMAC_DOMAIN;
+  return crypto
+    .createHmac("sha256", key)
+    .update(`${purpose}:${normalizedEmail.trim().toLowerCase()}:${code.trim()}`, "utf8")
+    .digest("hex");
+}
+
+function generateSixDigitCode(): string {
+  return String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+}
+
 function generateUserId(): string {
   return `usr_${crypto.randomBytes(8).toString("hex")}`;
 }
 
+function buildRegistrationVerificationEmail(
+  code: string,
+  ttlSeconds: number,
+): { subject: string; text: string; html: string } {
+  const minutes = Math.max(1, Math.round(ttlSeconds / 60));
+  const subject = `【AgentMeal】注册邮箱验证码：${code}`;
+  const text = [
+    "你好，",
+    "",
+    `你正在注册 AgentMeal 账号，邮箱验证码为：${code}`,
+    "",
+    `验证码将在 ${minutes} 分钟后失效，请勿向他人泄露。如非本人操作，请忽略此邮件。`,
+  ].join("\n");
+  const html = [
+    `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111827;">`,
+    `<h2 style="margin:0 0 12px;font-size:18px;">AgentMeal 注册邮箱验证</h2>`,
+    `<p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#374151;">你正在注册 AgentMeal 账号，请输入以下 6 位验证码完成验证：</p>`,
+    `<div style="margin:20px 0;padding:16px 20px;background:#f3f4f6;border-radius:12px;text-align:center;font-size:28px;font-weight:700;letter-spacing:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${code}</div>`,
+    `<p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280;">验证码将在 ${minutes} 分钟后失效，请勿向他人泄露。如非本人操作，请忽略此邮件。</p>`,
+    `</div>`,
+  ].join("");
+  return { subject, text, html };
+}
+
 export interface AuthServiceOptions {
   registrationEnabled?: boolean;
+  emailVerificationRequired?: boolean;
+  emailVerificationStore?: EmailVerificationStore;
+  emailSender?: EmailSender;
+  verificationCodeSecret?: string | null;
+  emailCodeTtlSeconds?: number;
+  emailCodeCooldownSeconds?: number;
+  emailCodeMaxAttempts?: number;
   sessionCache?: SessionCache;
   sessionCacheTtlSeconds?: number;
 }
 
 export class AuthService {
   private readonly registrationEnabled: boolean;
+  private readonly emailVerificationRequired: boolean;
+  private readonly emailVerificationStore?: EmailVerificationStore;
+  private readonly emailSender?: EmailSender;
+  private readonly verificationCodeSecret?: string | null;
+  private readonly emailCodeTtlSeconds: number;
+  private readonly emailCodeCooldownSeconds: number;
+  private readonly emailCodeMaxAttempts: number;
   private readonly sessionCache?: SessionCache;
   private readonly sessionCacheTtlSeconds: number;
 
@@ -68,6 +138,30 @@ export class AuthService {
     options?: AuthServiceOptions,
   ) {
     this.registrationEnabled = options?.registrationEnabled ?? true;
+    this.emailVerificationRequired =
+      options?.emailVerificationRequired ?? false;
+    this.emailVerificationStore = options?.emailVerificationStore;
+    this.emailSender = options?.emailSender;
+    this.verificationCodeSecret = options?.verificationCodeSecret;
+    this.emailCodeTtlSeconds = Math.max(
+      60,
+      Math.floor(
+        options?.emailCodeTtlSeconds ?? DEFAULT_EMAIL_CODE_TTL_SECONDS,
+      ),
+    );
+    this.emailCodeCooldownSeconds = Math.max(
+      1,
+      Math.floor(
+        options?.emailCodeCooldownSeconds ??
+          DEFAULT_EMAIL_CODE_COOLDOWN_SECONDS,
+      ),
+    );
+    this.emailCodeMaxAttempts = Math.max(
+      1,
+      Math.floor(
+        options?.emailCodeMaxAttempts ?? DEFAULT_EMAIL_CODE_MAX_ATTEMPTS,
+      ),
+    );
     this.sessionCache = options?.sessionCache;
     this.sessionCacheTtlSeconds = Math.max(
       1,
@@ -81,11 +175,16 @@ export class AuthService {
     return this.registrationEnabled;
   }
 
+  isEmailVerificationRequired(): boolean {
+    return this.emailVerificationRequired;
+  }
+
   async getAuthStatus(sessionToken: string | null): Promise<AuthStatusView> {
     const user = sessionToken ? await this.verifySession(sessionToken) : null;
     return {
       authenticated: user !== null,
       registrationEnabled: this.registrationEnabled,
+      emailVerificationRequired: this.emailVerificationRequired,
       user,
     };
   }
@@ -120,6 +219,8 @@ export class AuthService {
       const created = await this.control.createUser({
         id: generateUserId(),
         username: input.username,
+        email: null,
+        emailVerifiedAt: null,
         role: "admin",
         status: "active",
         passwordHash,
@@ -145,6 +246,123 @@ export class AuthService {
     });
   }
 
+  async sendRegistrationEmailCode(
+    rawInput: AuthSendEmailCodeInput,
+    signal?: AbortSignal,
+  ): Promise<AuthSendEmailCodeOutput> {
+    if (!this.registrationEnabled) {
+      throw new AppError({
+        code: "FORBIDDEN",
+        message: "当前系统已暂停新用户注册，请联系管理员。",
+        statusCode: 403,
+      });
+    }
+
+    if (!this.emailVerificationRequired) {
+      throw new AppError({
+        code: "VALIDATION_ERROR",
+        message: "当前系统未启用邮箱验证，可直接注册。",
+        statusCode: 400,
+      });
+    }
+
+    if (!this.emailSender || !this.emailVerificationStore) {
+      throw new AppError({
+        code: "SERVICE_UNAVAILABLE",
+        message: "邮件验证服务尚未配置，请联系管理员。",
+        statusCode: 503,
+        retryable: false,
+      });
+    }
+
+    const input = AuthSendEmailCodeInputSchema.parse(rawInput);
+
+    if (await this.control.findUserByEmail(input.email)) {
+      throw new AppError({
+        code: "CONFLICT",
+        message: "该邮箱已被注册，请直接登录或更换其他邮箱。",
+        statusCode: 409,
+      });
+    }
+
+    const acquired = await this.emailVerificationStore.acquireCooldown(
+      "register",
+      input.email,
+      this.emailCodeCooldownSeconds,
+    );
+    if (!acquired) {
+      throw new AppError({
+        code: "RATE_LIMITED",
+        message: `验证码发送过于频繁，请 ${this.emailCodeCooldownSeconds} 秒后再试。`,
+        statusCode: 429,
+        retryable: true,
+        details: { cooldownSeconds: this.emailCodeCooldownSeconds },
+      });
+    }
+
+    const code = generateSixDigitCode();
+    const codeHash = hashEmailVerificationCode(
+      "register",
+      input.email,
+      code,
+      this.verificationCodeSecret,
+    );
+
+    try {
+      await this.emailVerificationStore.saveChallenge(
+        "register",
+        input.email,
+        codeHash,
+        this.emailCodeTtlSeconds,
+        this.emailCodeMaxAttempts,
+      );
+
+      const emailPayload = buildRegistrationVerificationEmail(
+        code,
+        this.emailCodeTtlSeconds,
+      );
+      await this.emailSender.send({
+        to: input.email,
+        subject: emailPayload.subject,
+        text: emailPayload.text,
+        html: emailPayload.html,
+        signal,
+      });
+    } catch (err) {
+      await this.emailVerificationStore
+        .releaseCooldown("register", input.email)
+        .catch(() => {});
+      if (err instanceof AppError) {
+        throw err;
+      }
+      throw new AppError({
+        code: "EMAIL_DELIVERY_FAILED",
+        message: "验证码邮件发送失败，请稍后重试或检查邮箱地址。",
+        statusCode: 503,
+        retryable: true,
+      });
+    }
+
+    await this.control.appendAdminAudit({
+      id: this.ids.nextId("aaud"),
+      eventType: "auth.email_code_sent",
+      actor: "user",
+      entityType: "EmailVerification",
+      entityId: null,
+      payload: redact({
+        email: maskEmail(input.email),
+        provider: this.emailSender.providerName,
+      }),
+      createdAt: this.clock.now().toISOString(),
+    });
+
+    return {
+      sent: true,
+      expiresInSeconds: this.emailCodeTtlSeconds,
+      cooldownSeconds: this.emailCodeCooldownSeconds,
+    };
+  }
+
   async register(rawInput: AuthRegisterInput): Promise<{
     user: UserAccount;
     sessionToken: string;
@@ -159,7 +377,25 @@ export class AuthService {
 
     const input = AuthRegisterInputSchema.parse(rawInput);
 
-    // Pre-check before expensive async scrypt so duplicate usernames fail fast
+    if (this.emailVerificationRequired) {
+      if (!this.emailSender || !this.emailVerificationStore) {
+        throw new AppError({
+          code: "SERVICE_UNAVAILABLE",
+          message: "邮件验证服务尚未配置，暂时无法注册，请联系管理员。",
+          statusCode: 503,
+          retryable: false,
+        });
+      }
+      if (!input.email || !input.verificationCode) {
+        throw new AppError({
+          code: "VALIDATION_ERROR",
+          message: "注册需要填写邮箱并输入 6 位邮箱验证码。",
+          statusCode: 400,
+        });
+      }
+    }
+
+    // Pre-check uniqueness before expensive async scrypt and before consuming OTP
     if (await this.control.findUserByUsername(input.username)) {
       throw new AppError({
         code: "CONFLICT",
@@ -167,8 +403,51 @@ export class AuthService {
         statusCode: 409,
       });
     }
+    if (input.email && (await this.control.findUserByEmail(input.email))) {
+      throw new AppError({
+        code: "CONFLICT",
+        message: "该邮箱已被注册，请直接登录或更换其他邮箱。",
+        statusCode: 409,
+      });
+    }
 
     const passwordHash = await this.hasher.hash(input.password);
+
+    if (this.emailVerificationRequired) {
+      const codeHash = hashEmailVerificationCode(
+        "register",
+        input.email!,
+        input.verificationCode!,
+        this.verificationCodeSecret,
+      );
+      const verifyResult = await this.emailVerificationStore!.verifyAndConsume(
+        "register",
+        input.email!,
+        codeHash,
+      );
+      if (verifyResult.status === "not_found") {
+        throw new AppError({
+          code: "EMAIL_VERIFICATION_INVALID",
+          message: "验证码不存在或已过期，请重新获取。",
+          statusCode: 400,
+        });
+      }
+      if (verifyResult.status === "locked") {
+        throw new AppError({
+          code: "EMAIL_VERIFICATION_INVALID",
+          message: "验证码错误次数过多已失效，请重新获取。",
+          statusCode: 400,
+        });
+      }
+      if (verifyResult.status === "invalid") {
+        throw new AppError({
+          code: "EMAIL_VERIFICATION_INVALID",
+          message: `验证码错误，还可尝试 ${verifyResult.remainingAttempts} 次。`,
+          statusCode: 400,
+          details: { remainingAttempts: verifyResult.remainingAttempts },
+        });
+      }
+    }
 
     return this.tx.runInTransaction(async () => {
       const existing = await this.control.findUserByUsername(input.username);
@@ -179,12 +458,22 @@ export class AuthService {
           statusCode: 409,
         });
       }
+      if (input.email && (await this.control.findUserByEmail(input.email))) {
+        throw new AppError({
+          code: "CONFLICT",
+          message: "该邮箱已被注册，请直接登录或更换其他邮箱。",
+          statusCode: 409,
+        });
+      }
 
       const now = this.clock.now();
       const nowIso = now.toISOString();
       const created = await this.control.createUser({
         id: generateUserId(),
         username: input.username,
+        email: input.email ?? null,
+        emailVerifiedAt:
+          input.email && this.emailVerificationRequired ? nowIso : null,
         role: "user",
         status: "active",
         passwordHash,
@@ -203,7 +492,11 @@ export class AuthService {
         actor: "user",
         entityType: "UserAccount",
         entityId: created.id,
-        payload: redact({ username: created.username }),
+        payload: redact({
+          username: created.username,
+          email: maskEmail(created.email),
+          emailVerified: created.emailVerifiedAt !== null,
+        }),
         createdAt: nowIso,
       });
 
@@ -216,7 +509,10 @@ export class AuthService {
     sessionToken: string;
   }> {
     const input = AuthLoginInputSchema.parse(rawInput);
-    const record = await this.control.findUserByUsername(input.username);
+    const isEmailIdentifier = input.username.includes("@");
+    const record = isEmailIdentifier
+      ? await this.control.findUserByEmail(input.username.toLowerCase())
+      : await this.control.findUserByUsername(input.username);
 
     // Always run hasher.verify even when user is absent to equalize timing
     const passwordOk = await this.hasher.verify(
@@ -234,12 +530,16 @@ export class AuthService {
         actor: "user",
         entityType: "UserAccount",
         entityId: record?.id ?? null,
-        payload: redact({ username: input.username }),
+        payload: redact({
+          identifier: isEmailIdentifier
+            ? maskEmail(input.username)
+            : input.username,
+        }),
         createdAt: nowIso,
       });
       throw new AppError({
         code: "UNAUTHORIZED",
-        message: "用户名或密码错误。",
+        message: "用户名、邮箱或密码错误。",
         statusCode: 401,
       });
     }

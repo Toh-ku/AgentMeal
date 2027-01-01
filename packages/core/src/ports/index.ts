@@ -349,6 +349,7 @@ export interface ControlRepository {
   createUser(user: StoredUserRecord): Promise<StoredUserRecord>;
   findUserById(id: string): Promise<StoredUserRecord | null>;
   findUserByUsername(username: string): Promise<StoredUserRecord | null>;
+  findUserByEmail(email: string): Promise<StoredUserRecord | null>;
   listUsers(): Promise<StoredUserRecord[]>;
   updateUser(
     id: string,
@@ -520,6 +521,51 @@ export interface SessionCache {
   ): Promise<void>;
   delete(tokenHash: string, userId?: string): Promise<void>;
   deleteAllForUser(userId: string): Promise<void>;
+}
+
+export type EmailVerificationPurpose = "register";
+
+export type VerifyEmailCodeResult =
+  | { status: "verified" }
+  | { status: "not_found" }
+  | { status: "invalid"; remainingAttempts: number }
+  | { status: "locked" };
+
+export interface EmailVerificationStore {
+  acquireCooldown(
+    purpose: EmailVerificationPurpose,
+    normalizedEmail: string,
+    ttlSeconds: number,
+  ): Promise<boolean>;
+  releaseCooldown(
+    purpose: EmailVerificationPurpose,
+    normalizedEmail: string,
+  ): Promise<void>;
+  saveChallenge(
+    purpose: EmailVerificationPurpose,
+    normalizedEmail: string,
+    codeHash: string,
+    ttlSeconds: number,
+    maxAttempts: number,
+  ): Promise<void>;
+  verifyAndConsume(
+    purpose: EmailVerificationPurpose,
+    normalizedEmail: string,
+    codeHash: string,
+  ): Promise<VerifyEmailCodeResult>;
+}
+
+export interface SendEmailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  signal?: AbortSignal;
+}
+
+export interface EmailSender {
+  readonly providerName: string;
+  send(message: SendEmailMessage): Promise<void>;
 }
 
 export interface OutboxRepository {

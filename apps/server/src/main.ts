@@ -11,11 +11,13 @@ import {
   PgReceiptJobRepository,
   PgTransactionManager,
   RedisDistributedLock,
+  RedisEmailVerificationStore,
   RedisIdempotencyStore,
   RedisPubSub,
   RedisSessionCache,
   RedisSlidingWindowRateLimiter,
   SecretEnvelopeCipher,
+  createEmailSenderFromEnv,
   createPgPools,
   createPgTenantRepositories,
   createRedisClient,
@@ -44,6 +46,8 @@ const distributedLock = new RedisDistributedLock(redis);
 const rateLimiter = new RedisSlidingWindowRateLimiter(redis);
 const idempotencyStore = new RedisIdempotencyStore(redis);
 const sessionCache = new RedisSessionCache(redis);
+const emailVerificationStore = new RedisEmailVerificationStore(redis);
+const emailSender = createEmailSenderFromEnv();
 const conversationRunStore = createRedisConversationRunStore(redis);
 
 const objectStorage = new MinioObjectStorage();
@@ -75,6 +79,8 @@ const server = createServerApp({
   rateLimiter,
   idempotencyStore,
   sessionCache,
+  emailVerificationStore,
+  emailSender,
   pubSub,
   conversationRunStore,
   gatewayClient,
@@ -112,6 +118,9 @@ const httpServer = serve(
       code: "SERVER_STARTED",
       message: `AgentMeal stateless Core API listening on http://${hostname}:${info.port}`,
       registrationEnabled: server.authService.isRegistrationEnabled(),
+      emailVerificationRequired:
+        server.authService.isEmailVerificationRequired(),
+      emailProvider: emailSender?.providerName ?? null,
       hasSecretsMasterKey: server.hasSecretsMasterKey,
     });
   },

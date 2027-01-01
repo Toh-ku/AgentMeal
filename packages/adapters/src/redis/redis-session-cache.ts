@@ -7,20 +7,38 @@ export interface RedisSessionCacheOptions {
   userIndexMinTtlSeconds?: number;
 }
 
-function isValidCachedSessionEntry(value: unknown): value is CachedSessionEntry {
-  if (!value || typeof value !== "object") return false;
+function normalizeCachedSessionEntry(value: unknown): CachedSessionEntry | null {
+  if (!value || typeof value !== "object") return null;
   const obj = value as Record<string, unknown>;
-  if (typeof obj.expiresAt !== "string" || !obj.expiresAt) return false;
-  if (!obj.user || typeof obj.user !== "object") return false;
+  if (typeof obj.expiresAt !== "string" || !obj.expiresAt) return null;
+  if (!obj.user || typeof obj.user !== "object") return null;
   const user = obj.user as Record<string, unknown>;
-  return (
-    typeof user.id === "string" &&
-    typeof user.username === "string" &&
-    (user.role === "admin" || user.role === "user") &&
-    (user.status === "active" || user.status === "disabled") &&
-    typeof user.createdAt === "string" &&
-    typeof user.updatedAt === "string"
-  );
+  if (
+    typeof user.id !== "string" ||
+    typeof user.username !== "string" ||
+    (user.role !== "admin" && user.role !== "user") ||
+    (user.status !== "active" && user.status !== "disabled") ||
+    typeof user.createdAt !== "string" ||
+    typeof user.updatedAt !== "string"
+  ) {
+    return null;
+  }
+  const email = typeof user.email === "string" ? user.email : null;
+  const emailVerifiedAt =
+    typeof user.emailVerifiedAt === "string" ? user.emailVerifiedAt : null;
+  return {
+    expiresAt: obj.expiresAt,
+    user: {
+      id: user.id,
+      username: user.username,
+      email,
+      emailVerifiedAt,
+      role: user.role,
+      status: user.status,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    },
+  };
 }
 
 /**
@@ -60,7 +78,7 @@ export class RedisSessionCache implements SessionCache {
     if (!raw) return null;
     try {
       const parsed: unknown = JSON.parse(raw);
-      return isValidCachedSessionEntry(parsed) ? parsed : null;
+      return normalizeCachedSessionEntry(parsed);
     } catch {
       return null;
     }
