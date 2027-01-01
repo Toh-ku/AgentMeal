@@ -3,7 +3,7 @@
 - 状态：Proposed | Accepted | Superseded by NNNN | Rejected
 - 日期：YYYY-MM-DD
 - 影响规范：01, 02
-- 关联：[docs/spec/00-baseline.md](../spec/00-baseline.md)
+- 关联：[docs/SPEC.md](../SPEC.md)
 
 ## 背景（Context）
 
